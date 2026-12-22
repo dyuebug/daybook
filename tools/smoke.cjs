@@ -1,0 +1,547 @@
+const { chromium } = require('playwright')
+const { spawn, execFileSync } = require('node:child_process')
+const fs = require('node:fs')
+const assert = require('node:assert/strict')
+const path = require('node:path')
+const artifacts = path.join(__dirname, '../artifacts')
+fs.mkdirSync(artifacts, { recursive: true })
+const dir = fs.mkdtempSync(path.join(artifacts, 'smoke-'))
+const servers = []
+async function start(executable, args) {
+  const child = spawn(executable, ['-port', '0', ...args], { windowsHide: true })
+  servers.push(child)
+  let timer
+  try {
+    return await new Promise((resolve, reject) => {
+      let output = ''
+      timer = setTimeout(() => reject(new Error(executable + ' startup timed out')), 10000)
+      child.once('error', reject)
+      child.once('close', (code) => reject(new Error(executable + ' exited (' + code + '): ' + output)))
+      child.stderr.setEncoding('utf8')
+      child.stderr.on('data', function onData(chunk) {
+        output += chunk
+        const match = output.match(/http:\/\/127\.0\.0\.1:\d+(?=[/\s])/)
+        if (match) {
+          child.stderr.removeListener('data', onData)
+          resolve(match[0])
+        }
+      })
+    })
+  } finally {
+    clearTimeout(timer)
+  }
+}
+function stopServers() {
+  while (servers.length) {
+    const child = servers.pop()
+    if (child.pid && child.exitCode === null && !child.killed) child.kill()
+  }
+}
+function reportMemory(stage) {
+  if (process.platform !== 'win32') return
+  const [server] = servers
+  const raw = execFileSync(
+    'powershell.exe',
+    [
+      '-NoProfile',
+      '-Command',
+      `Get-Process -Id ${server.pid} | Select-Object WorkingSet64,PrivateMemorySize64 | ConvertTo-Json -Compress`,
+    ],
+    { windowsHide: true, encoding: 'utf8' },
+  )
+  const { WorkingSet64, PrivateMemorySize64 } = JSON.parse(raw)
+  const mib = (bytes) => (bytes / 1048576).toFixed(2)
+  console.log(stage, 'server working set', mib(WorkingSet64), 'MiB, private', mib(PrivateMemorySize64), 'MiB')
+}
+async function main() {
+  console.log('Smoke artifacts:', dir)
+  const backend = await start(process.argv[2] || path.join(__dirname, '../daybook.exe'), ['-data', dir])
+  let url = backend
+  if (process.argv[3]) {
+    for (const path of ['/', '/app.js', '/index.html']) {
+      const response = await fetch(backend + path, { signal: AbortSignal.timeout(5000) })
+      assert.equal(response.status, 404, 'standalone backend should not serve ' + path)
+    }
+    url = await start(process.argv[3], ['-api-port', new URL(backend).port])
+  }
+  const headers = { 'X-Daybook': '1', Origin: url }
+  const invalid = await fetch(url + '/api/info', {
+    headers: { ...headers, Origin: 'https://other.invalid' },
+    signal: AbortSignal.timeout(5000),
+  })
+  assert.equal(invalid.status, 403)
+  const settings = await fetch(url + '/api/settings', { headers, signal: AbortSignal.timeout(5000) })
+  assert.equal(settings.status, 200)
+  const { feed } = await settings.json()
+  const calendar = await fetch(url + '/calendar/' + feed + '.ics', { signal: AbortSignal.timeout(5000) })
+  assert.equal(calendar.status, 200)
+  assert.match(await calendar.text(), /^BEGIN:VCALENDAR\r\n/)
+  const browser = await chromium.launch({ channel: 'msedge', headless: true })
+  const page = await browser.newPage({ viewport: { width: 1440, height: 960 } })
+  page.setDefaultTimeout(3500)
+  const issues = []
+  page.on('pageerror', (e) => issues.push(e.message))
+  page.on('response', (r) => {
+    if (r.status() >= 400 && !r.headers()['x-daybook-mock']) issues.push(r.status() + ' ' + r.url())
+  })
+  let cancelExit = false
+  page.on('dialog', (d) => (cancelExit ? d.dismiss() : d.accept()))
+  const mockError = (route, status, error) =>
+    route.fulfill({
+      status,
+      headers: { 'x-daybook-mock': '1' },
+      json: { error },
+    })
+  const probes = []
+  let simulateChannels = false
+  let releaseProbe
+  const holdProbe = new Promise((resolve) => {
+    releaseProbe = resolve
+  })
+  await page.route('**/api/settings', async (route) => {
+    const req = route.request()
+    if (req.method() === 'GET' && simulateChannels) {
+      return route.fulfill({
+        json: {
+          channels: {
+            wecom: 'ready',
+            feishu: 'queued',
+            dingtalk: 'sent',
+            qq: 'ready',
+            email: 'ready',
+          },
+        },
+      })
+    }
+    if (req.method() !== 'POST' || req.postDataJSON().action !== 'test') return route.continue()
+    const body = req.postDataJSON()
+    probes.push(body)
+    if (probes.length === 1) {
+      await holdProbe
+      return mockError(route, 502, '未收到 QQ 消息回执，请检查网络、机器人凭据、目标 OpenID 和主动发送权限')
+    }
+    if (body.kind === 'feishu') return mockError(route, 504, '测试超时，未确认是否送达，请先检查接收端')
+    return route.fulfill({ json: { ok: true } })
+  })
+  const click = (a) =>
+    page
+      .locator('[data-act="' + a + '"]:visible')
+      .first()
+      .click()
+  const fill = (k, v) => page.locator('dialog [name="' + k + '"]').fill(v)
+  const wait = (t) => page.getByText(t, { exact: true }).first().waitFor()
+  const submit = async () => {
+    await page.locator('dialog .primary').click()
+    await page.locator('dialog').waitFor({ state: 'hidden' })
+  }
+  const snap = async (name) => {
+    await page.waitForTimeout(280)
+    await page.screenshot({ path: path.join(dir, name + '.png'), fullPage: true })
+    assert.ok(
+      await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+      name + ' overflow',
+    )
+  }
+  const go = async (k) => {
+    await page.goto(url + '/#' + k)
+    await page.locator('#side [data-act="go:' + k + '"].selected').waitFor()
+  }
+  const jump = async (day) => {
+    await click('jump')
+    await fill('date', day)
+    await submit()
+    await page.locator('.chosen[data-act="day:' + day + '"]').waitFor()
+  }
+  const create = async (k, v) => {
+    await click('new:choose')
+    await page.locator('dialog [data-act="new:' + k + '"]').click()
+    for (const [key, value] of Object.entries(v)) await fill(key, value)
+    await submit()
+  }
+  const checkWriter = async () => {
+    assert.ok(
+      await page
+        .locator('#writer')
+        .evaluate(
+          (form) =>
+            form.clientWidth === innerWidth &&
+            form.clientHeight === innerHeight &&
+            form.scrollWidth <= innerWidth &&
+            form.scrollHeight <= innerHeight,
+        ),
+    )
+  }
+  const title = '沿河走到旧书店'
+  const prose =
+    '早晨出门时，河面上还有一层很薄的雾。桥下有人在钓鱼，身边放着半杯热茶。\n\n顺着河堤一直走，到第二棵梧桐树再拐进去，就能看见那家旧书店。老板把一摞新收来的书搬到门口的长凳上，最上面压着一片银杏叶。\n\n下次去，记得带上那本读完的诗集。'
+  async function notebookTest() {
+    await go('note')
+    await page.click('.notebook-cover button')
+    await checkWriter()
+    assert.ok(await page.locator('#writer .danger').isHidden())
+    await fill('title', title)
+    await page.keyboard.press('Enter')
+    assert.ok(await page.locator('#writer textarea:focus').count())
+    await fill('body', '\n一 二🌿')
+    await wait('3 字')
+    await click('font:up')
+    await wait('20 px')
+    let releaseSave
+    const holdSave = new Promise((resolve) => {
+      releaseSave = resolve
+    })
+    await page.route(
+      '**/api/save',
+      async (route) => {
+        await holdSave
+        await route.continue()
+      },
+      { times: 1 },
+    )
+    await page.keyboard.press('Control+s')
+    await wait('保存中…')
+    await fill('body', '\n' + prose)
+    await wait('保存中…')
+    releaseSave()
+    await wait('未保存')
+    await page.route('**/api/save', (route) => mockError(route, 503, '保存失败，请重试'), { times: 1 })
+    await click('save-note')
+    await wait('保存失败，请重试')
+    assert.equal(await page.inputValue('#writer textarea'), '\n' + prose)
+    cancelExit = true
+    await page.keyboard.press('Escape')
+    await page.waitForTimeout(100)
+    cancelExit = false
+    assert.equal(await page.inputValue('dialog[open] textarea'), '\n' + prose)
+    await page.keyboard.press('Control+s')
+    await wait('已保存')
+    await page.keyboard.press('Escape')
+    await page.getByText(title, { exact: true }).click()
+    assert.equal(await page.inputValue('#writer textarea'), '\n' + prose)
+    await fill('body', prose)
+    await click('save-note')
+    await wait('已保存')
+    await snap('writer')
+    await click('focus-mode')
+    await page.locator('#writer.focused').waitFor()
+    assert.ok(await page.locator('.writer-footer').isHidden())
+    assert.ok(await page.locator('#writer .primary').isHidden())
+    assert.ok(await page.locator('.writer-status').isVisible())
+    await snap('writer-focus')
+    await page.keyboard.press('Escape')
+    await page.locator('dialog[open] .writer-footer').waitFor()
+    const previousDate = await page.inputValue('#writer [name=date]')
+    await fill('date', '')
+    await click('focus-mode')
+    await page.keyboard.press('Control+s')
+    await page.locator('dialog[open] .writer-footer').waitFor()
+    await fill('date', previousDate)
+    await click('close')
+    await page.locator('dialog').waitFor({ state: 'hidden' })
+    await page.reload()
+    await wait(title)
+    assert.equal(await page.locator('.note-card').count(), 2)
+    assert.ok((await page.locator('.note-grid').innerText()).includes('<b>路线</b>'))
+    await snap('notebook')
+  }
+  async function testNotifications() {
+    assert.equal(await page.locator('[data-act^="test:"]').count(), 0)
+    simulateChannels = true
+    await page.reload()
+    const row = (k) => page.locator('.channel-row:has([data-act="test:' + k + '"])')
+    await click('test:qq')
+    await row('qq').locator('.pending').waitFor()
+    assert.ok(await row('qq').locator('.soft').isDisabled())
+    assert.ok(await row('qq').locator('.danger').isDisabled())
+    assert.ok(await row('email').locator('.soft').isEnabled())
+    releaseProbe()
+    await row('qq').locator('.failure').waitFor()
+    assert.match(await row('qq').innerText(), /OpenID/)
+    for (const k of ['qq', 'email', 'wecom', 'feishu', 'dingtalk']) {
+      await click('test:' + k)
+      await row(k)
+        .locator(k === 'feishu' ? '.failure' : '.success')
+        .waitFor()
+    }
+    assert.match(await row('email').innerText(), /收件箱/)
+    assert.match(await row('qq').innerText(), /\d\d:\d\d:\d\d · 测试消息已获平台受理/)
+    assert.match(await row('feishu').innerText(), /等待发送[\s\S]*测试超时/)
+    assert.deepEqual(
+      probes,
+      ['qq', 'qq', 'email', 'wecom', 'feishu', 'dingtalk'].map((kind) => ({ action: 'test', kind })),
+    )
+    await snap('notification-test')
+    await page.setViewportSize({ width: 320, height: 680 })
+    await snap('mobile-notification-test')
+    await page.setViewportSize({ width: 1440, height: 960 })
+    simulateChannels = false
+    await page.reload()
+    await page.locator('[data-act="connect:qq"]').waitFor()
+    assert.equal(await page.locator('.test-result').count(), 0)
+  }
+  async function testQQBinding() {
+    // 模拟分批到达的网关结果，首条记录到达后必须可以操作，不能等到连接关闭。
+    await page.evaluate(() => {
+      const original = window.fetch
+      window.fetch = (url, options) => {
+        if (url !== '/api/qq/bind') return original(url, options)
+        const stream = new ReadableStream({
+          start(controller) {
+            const send = (text) => controller.enqueue(new TextEncoder().encode(text))
+            window.binding = { ...options, send }
+            send('{"code":"0123')
+            send('4567"}\n')
+          },
+        })
+        return Promise.resolve(new Response(stream))
+      }
+    })
+    const button = page.locator('.qq-bind button')
+    const openid = page.locator('#connection [name=openid]')
+    const save = page.locator('#connection .primary')
+    const open = async () => {
+      await click('connect:qq')
+      await fill('appId', '123456')
+      await fill('secret', 'fake-qq-secret')
+    }
+    const start = async (target) => {
+      await page.selectOption('#connection [name=target]', target)
+      await button.click()
+      await wait('01234567')
+      assert.match(await page.locator('.qq-bind').innerText(), target === 'group' ? /@机器人/ : /私聊/)
+      assert.ok(await openid.isDisabled())
+      assert.ok(await save.isDisabled())
+      assert.ok(await page.locator('#connection [name=target]').isDisabled())
+      assert.deepEqual(await page.evaluate(() => JSON.parse(window.binding.body)), {
+        appID: '123456',
+        secret: 'fake-qq-secret',
+        target,
+      })
+    }
+    await open()
+    await start('group')
+    await page.setViewportSize({ width: 320, height: 680 })
+    await snap('mobile-qq-binding')
+    assert.ok(await page.locator('#modal').evaluate((m) => m.scrollWidth <= m.clientWidth))
+    await page.setViewportSize({ width: 1440, height: 960 })
+    await button.click()
+    assert.ok(await page.evaluate(() => window.binding.signal.aborted))
+    await page.evaluate(() => window.binding.send('{"openID":"late-id"}\n'))
+    assert.equal(await openid.inputValue(), '')
+    await start('c2c')
+    await page.keyboard.press('Escape')
+    await page.waitForFunction(() => window.binding.signal.aborted)
+    await open()
+    await start('group')
+    await page.evaluate(() => window.binding.send('{"error":"绑定码已过期"}\n'))
+    await wait('绑定码已过期')
+    assert.ok(await openid.isEnabled())
+    assert.equal(await openid.inputValue(), '')
+    for (const target of ['group', 'c2c']) {
+      await start(target)
+      await page.evaluate(() => window.binding.send('{"openID":"bound-id"}\n'))
+      await wait('确认收到并保存')
+      assert.equal(await openid.inputValue(), 'bound-id')
+      assert.equal(await page.locator('[data-act="disconnect:qq"]').count(), 0)
+      if (target === 'group') {
+        await page.selectOption('#connection [name=target]', 'c2c')
+        assert.equal(await openid.inputValue(), '')
+      }
+    }
+    const request = page.waitForRequest((r) => r.url().endsWith('/api/settings') && r.method() === 'POST')
+    await submit()
+    assert.deepEqual((await request).postDataJSON(), {
+      action: 'connect',
+      kind: 'qq',
+      config: { appId: '123456', secret: 'fake-qq-secret', target: 'c2c', openid: 'bound-id' },
+    })
+    await click('disconnect:qq')
+    await page.locator('[data-act="disconnect:qq"]').waitFor({ state: 'detached' })
+    await page.reload()
+    await page.locator('[data-act="connect:qq"]').waitFor()
+  }
+  try {
+    await page.goto(url)
+    await wait('今日待办')
+    await snap('empty')
+    reportMemory('Empty dashboard')
+    await page.click('.idle img')
+    assert.ok(await page.locator('#quick input:focus').count())
+    await click('jump')
+    const selected = await page.inputValue('#jump [name=date]')
+    const otherDay = selected === '2027-12-31' ? '2028-01-01' : '2027-12-31'
+    await fill('date', otherDay)
+    await submit()
+    await wait('当日待办')
+    await click('today')
+    await wait('今日待办')
+    for (const title of ['整理本周项目计划', '预约周末羽毛球场地', '给阳台的花浇水']) {
+      await page.fill('#quick input', title)
+      await page.press('#quick input', 'Enter')
+      await wait(title)
+    }
+    await click('mark:3')
+    await page.locator('.done.task').waitFor()
+    assert.equal(await page.locator('.panel-task em').innerText(), '1 / 3')
+    await click('template:0')
+    await wait('打卡')
+    await click('mark:4')
+    await wait('已打卡')
+    await create('habit', { title: '睡前冥想', time: '22:30' })
+    await create('med', { title: '模拟用药记录', tag: '测试剂量' })
+    await click('drink')
+    await wait('已记录 250 mL')
+    await create('water', { amount: '1000' })
+    await create('weight', { amount: '62.5' })
+    await create('sport', { title: '骑行', amount: '45', distance: '11.8', kcal: '215' })
+    await create('count', {
+      title: '新年假期',
+      date: new Date(Date.now() + 10 * 86400000).toISOString().slice(0, 10),
+    })
+    await create('note', { title: '旅行灵感', body: '城郊骑行 <b>路线</b>' })
+    await wait('旅行灵感')
+    await page.waitForTimeout(2600)
+    await snap('dashboard')
+    await notebookTest()
+    await go('stats')
+    await click('chart:sport')
+    await wait('运动趋势 · 分钟')
+    await snap('stats')
+    await go('calendar')
+    await page.locator('.grid button').first().waitFor()
+    await wait('今日运势')
+    await wait('仅供娱乐')
+    const reading = await page.locator('.fortune').innerText()
+    assert.equal(await page.locator('.grid .now i').count(), 7)
+    await snap('calendar')
+    await jump('2026-12-31')
+    await page.locator('button.holiday-line').click()
+    await wait('元旦放假 · 共 3 天')
+    await click('next')
+    await wait('2027年2月')
+    await click('day:2027-02-06')
+    await wait('农历正月初一 · 丁未羊年')
+    await wait('春节放假 · 共 9 天')
+    assert.equal(await page.locator('.grid .rest').count(), 9)
+    await snap('calendar-spring')
+    await page.locator('.agenda [data-act="new:choose"]').click()
+    await page.locator('dialog [data-act="new:task"]').click()
+    assert.equal(await page.inputValue('dialog [name=date]'), '2027-02-06')
+    await click('close')
+    await click('day:2027-02-14')
+    await wait('春节调休 · 补班日')
+    await page.locator('.chosen .work').waitFor()
+    await jump('2028-01-01')
+    await wait('本年度放假调休安排暂未收录')
+    assert.equal(await page.locator('.chosen .rest').count(), 0)
+    await click('today')
+    await wait('今日运势')
+    assert.equal(await page.locator('.fortune').innerText(), reading)
+    await go('settings')
+    await testNotifications()
+    await testQQBinding()
+    for (const k of ['wecom', 'feishu', 'dingtalk', 'email']) {
+      await click('connect:' + k)
+      await click('close')
+    }
+    for (const target of ['group', 'c2c']) {
+      await click('connect:qq')
+      await fill('appId', '123456')
+      await fill('secret', 'fake-qq-secret')
+      await page.selectOption('dialog [name="target"]', target)
+      await fill('openid', 'example-openid')
+      if (target === 'group') await snap('qq-settings')
+      await submit()
+      await page.locator('[data-act="disconnect:qq"]').waitFor()
+      await click('connect:qq')
+      assert.equal(await page.inputValue('dialog [name="secret"]'), '')
+      assert.equal(await page.inputValue('dialog [name="openid"]'), '')
+      await click('close')
+      await click('disconnect:qq')
+      await page.locator('[data-act="disconnect:qq"]').waitFor({ state: 'detached' })
+    }
+    await page.fill('#goal input', '2200')
+    await page.click('#goal button')
+    await wait('饮水目标已更新')
+    await page.waitForTimeout(2650)
+    await page.setViewportSize({ width: 390, height: 844 })
+    for (const k of [
+      'home',
+      'calendar',
+      'stats',
+      'task',
+      'habit',
+      'med',
+      'weight',
+      'sport',
+      'water',
+      'count',
+      'note',
+      'settings',
+    ]) {
+      await go(k)
+      await snap('mobile-' + k)
+      if (k === 'note') {
+        await page.getByText(title, { exact: true }).click()
+        await checkWriter()
+        await snap('mobile-writer')
+        await page.setViewportSize({ width: 320, height: 680 })
+        await checkWriter()
+        await snap('compact-writer')
+        await click('focus-mode')
+        await checkWriter()
+        await click('focus-mode')
+        await click('close')
+        await page.setViewportSize({ width: 390, height: 844 })
+      }
+      if (k === 'calendar') {
+        await jump('2027-02-05')
+        await wait('农历腊月廿九 · 丙午马年')
+        await snap('mobile-spring')
+        await page.locator('.almanac').evaluate((element) => element.scrollIntoView({ block: 'start' }))
+        await page.screenshot({ path: path.join(dir, 'mobile-details.png') })
+        await page.evaluate(() => window.scrollTo(0, 0))
+        await page.setViewportSize({ width: 320, height: 680 })
+        await snap('compact-spring')
+        await page.setViewportSize({ width: 390, height: 844 })
+        await click('today')
+      }
+    }
+    await click('search')
+    await fill('q', '骑行')
+    await submit()
+    await wait('旅行灵感')
+    await page.getByText('旅行灵感', { exact: true }).click()
+    await fill('title', '骑行计划')
+    await submit()
+    await wait('骑行计划')
+    await page.getByText('骑行计划', { exact: true }).click()
+    await page.click('.actions .danger')
+    await page.locator('dialog').waitFor({ state: 'hidden' })
+    await page.getByText('骑行计划', { exact: true }).waitFor({ state: 'detached' })
+    await go('home')
+    await page.locator('[data-act="drink"]').scrollIntoViewIfNeeded()
+    await click('drink')
+    await page.reload()
+    await wait('今日待办')
+    assert.ok((await page.locator('#view').innerText()).includes('1500'))
+    assert.deepEqual(issues, [])
+    reportMemory('After desktop and mobile smoke')
+    console.log(
+      'Smoke passed: desktop + mobile, CRUD, all eight kinds, writer, QQ binding, 5 mocked notification channels, calendar, settings, stats, search, reload',
+    )
+  } catch (e) {
+    console.error(issues)
+    await snap('failed')
+    throw e
+  } finally {
+    await browser.close()
+  }
+}
+process.once('exit', stopServers)
+main()
+  .catch((e) => {
+    console.error(e)
+    process.exitCode = 1
+  })
+  .finally(stopServers)

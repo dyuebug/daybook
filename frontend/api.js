@@ -1,0 +1,63 @@
+let token = ''
+
+function request(path, body, { pair, signal } = {}) {
+  const headers = { 'X-Daybook': '1', 'Content-Type': 'application/json' }
+  if (pair) headers.Authorization = 'Bearer ' + pair
+  return fetch('/api/' + path, {
+    method: body ? 'POST' : 'GET',
+    keepalive: path === 'save' && body.kind === 'water' && !body.body,
+    headers,
+    body: body ? JSON.stringify(body) : undefined,
+    signal,
+  })
+}
+
+export async function api(path, body, pair = token) {
+  const res = await request(path, body, { pair })
+  if (res.status === 401) throw new Error('PAIR')
+  const data = await res.json()
+  if (!res.ok) throw new Error(data.error || '保存失败，请重试')
+  return data
+}
+
+export async function startSession(code = localStorage.getItem('pair') || '') {
+  const pair = code.trim()
+  const info = await api('info', undefined, pair)
+  token = info.local ? '' : pair
+  if (token) localStorage.setItem('pair', token)
+  return info
+}
+
+export function unpair() {
+  token = ''
+  localStorage.removeItem('pair')
+}
+
+export const calendarURL = (feed) => location.origin + '/calendar/' + feed + '.ics'
+export const records = (day, kind = '', offset = 0, q = '') =>
+  api('list?' + new URLSearchParams({ day, kind, offset, q }))
+export const metrics = (from, to) => api('metrics?' + new URLSearchParams({ from, to }))
+
+// 服务端先推送绑定码，匹配并收到测试消息回执后才推送 OpenID。
+export async function bindQQ(credentials, signal, onCode) {
+  const res = await request('qq/bind', credentials, { signal })
+  if (!res.ok) throw new Error((await res.json()).error || '无法开始绑定，请重试')
+  let pending = ''
+  let ready = false
+  for await (const chunk of res.body.pipeThrough(new TextDecoderStream())) {
+    const lines = (pending + chunk).split('\n')
+    pending = lines.pop()
+    for (const line of lines) {
+      if (!line.trim()) continue
+      const { error, code, openID } = JSON.parse(line)
+      if (error) throw new Error(error)
+      if (!ready && typeof code === 'string' && /^\d{8}$/.test(code)) {
+        onCode(code)
+        ready = true
+      } else if (ready && typeof openID === 'string' && /^[\w-]{1,256}$/.test(openID)) {
+        return openID
+      } else throw new Error('绑定响应无效，请重试')
+    }
+  }
+  throw new Error('绑定连接已中断，请检查接收端后重试')
+}

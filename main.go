@@ -1,0 +1,34 @@
+// 保留一键启动和手机 HTTPS 访问，使用与独立模式相同的 API。
+package main
+
+import (
+	"embed"
+	"flag"
+	"io/fs"
+	"log"
+	"net/http"
+	"os"
+
+	"daybook/backend"
+	"daybook/internal/site"
+)
+
+//go:embed frontend
+var assets embed.FS
+
+func main() {
+	var config backend.Config
+	config.Flags(8765)
+	dev := flag.Bool("dev", false, "从 frontend 读取前端资源")
+	flag.Parse()
+	files, err := fs.Sub(assets, "frontend")
+	if err != nil {
+		log.Fatal(err)
+	}
+	if *dev {
+		files = os.DirFS("frontend")
+	}
+	log.Fatal(config.Serve(func(api http.Handler, local bool) http.Handler {
+		return site.Handler(files, api, local)
+	}))
+}

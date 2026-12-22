@@ -1,0 +1,240 @@
+.notebook-cover {
+  padding: clamp(18px, 2.1vw, 30px) 3.2%;
+  border-radius: 18px;
+}
+.notebook-cover small,
+.note-card small {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #42695d;
+}
+.notebook-cover h2 {
+  margin: 8px 0 16px;
+  font: 750 clamp(22px, 2vw, 30px)/1.5 var(--display);
+}
+.note-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(310px, 100%), 1fr));
+  gap: var(--gap);
+  margin-top: var(--gap);
+}
+.note-card {
+  display: block;
+  text-align: left;
+  padding: 22px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 15px;
+  box-shadow: var(--shadow);
+  overflow-wrap: anywhere;
+}
+.note-card b,
+.note-card span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.note-card b {
+  -webkit-line-clamp: 2;
+  margin: 16px 0 8px;
+  font-size: 18px;
+}
+.note-card span {
+  -webkit-line-clamp: 3;
+  line-height: 1.8;
+  min-height: 5.4em;
+  font-size: 14px;
+  color: var(--sub);
+}
+.notebook-empty {
+  margin: 10vh auto;
+  color: var(--sub);
+  text-align: center;
+}
+body:has(dialog[open] #writer) {
+  overflow: hidden;
+}
+dialog:has(#writer) {
+  width: 100%;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border-radius: 0;
+  overflow: hidden;
+}
+#writer,
+.manuscript {
+  display: flex;
+  flex-direction: column;
+}
+#writer {
+  height: 100%;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
+    env(safe-area-inset-left);
+  background: #fffefa;
+}
+#writer [hidden],
+#writer output:empty,
+#writer.focused .writer-footer {
+  display: none;
+}
+.writer-bar,
+.writer-footer,
+.paper-date,
+.type-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.writer-bar,
+.writer-footer {
+  margin: 0;
+  padding: 12px clamp(12px, 3vw, 54px);
+  font-size: 14px;
+  color: var(--sub);
+}
+.writer-bar {
+  border-bottom: 1px solid var(--line);
+}
+.writer-tool,
+.writer-footer .danger {
+  gap: 6px;
+  min-height: 38px;
+  min-width: 36px;
+  padding: 0 9px;
+}
+.writer-status {
+  margin-right: auto;
+}
+#writer .save-here {
+  margin-left: auto;
+  color: var(--green);
+}
+.focused .writer-bar {
+  border-color: transparent;
+}
+.focused .writer-bar [data-act='close'],
+.focused .writer-bar .primary {
+  display: none;
+}
+.focused .writer-bar [data-act='focus-mode'] span {
+  display: inline;
+}
+.manuscript {
+  flex: 1;
+  min-height: 0;
+  width: min(820px, 92%);
+  margin: clamp(16px, 7vh, 90px) auto 16px;
+}
+#writer input,
+#writer textarea {
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  margin: 0;
+  padding: 0;
+  caret-color: var(--green);
+}
+.manuscript input {
+  font-size: clamp(25px, 3vw, 36px);
+  font-weight: 600;
+}
+#writer .manuscript textarea {
+  flex: 1;
+  min-height: 0;
+  margin-top: clamp(12px, 3vh, 32px);
+  resize: none;
+  line-height: 1.95;
+  letter-spacing: 0.025em;
+  padding-bottom: 2em;
+  scrollbar-width: thin;
+  scrollbar-color: #d8e0d9 transparent;
+}
+.manuscript :is(input, textarea):focus {
+  outline: none;
+}
+.manuscript :is(input, textarea)::placeholder {
+  color: #899790;
+}
+#writer output {
+  margin: 0;
+  padding: 10px 16px;
+  background: #fff0ea;
+  text-align: center;
+}
+.writer-footer {
+  border-top: 1px solid var(--line);
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+.paper-date {
+  margin-right: auto;
+}
+#writer .paper-date input {
+  width: auto;
+  min-height: 34px;
+  font-size: 14px;
+}
+.type-tools {
+  gap: 2px;
+  margin-left: 14px;
+}
+.type-tools button:disabled {
+  cursor: default;
+}
+.writer-footer .danger {
+  margin: 0;
+}
+@media (hover: hover) {
+  .note-card:hover {
+    border-color: #a9cdbb;
+    box-shadow: 0 4px 20px #1c564609;
+  }
+  .writer-tool:hover {
+    background: var(--light);
+    color: var(--green);
+  }
+}
+@media (max-width: 680px) {
+  .notebook-cover {
+    padding: 18px;
+  }
+  .writer-bar,
+  .writer-footer {
+    padding: 6px 10px;
+    gap: 4px;
+  }
+  .writer-bar [data-act] span {
+    display: none;
+  }
+  .writer-bar .writer-tool {
+    padding: 0 5px;
+  }
+  .manuscript {
+    width: calc(100% - 40px);
+    margin: 20px auto 8px;
+  }
+  .paper-date {
+    width: 100%;
+    justify-content: center;
+  }
+  .word-count {
+    margin: 0 auto 0 8px;
+  }
+}
+@media (max-height: 450px) {
+  .manuscript {
+    margin-block: 6px;
+  }
+  #writer .manuscript textarea {
+    margin-top: 4px;
+    padding-bottom: 0;
+  }
+  .writer-bar,
+  .writer-footer {
+    padding-block: 2px;
+  }
+}

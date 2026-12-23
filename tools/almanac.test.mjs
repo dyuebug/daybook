@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
-import { almanac, fortune, yearProgress } from '../frontend/almanac.js'
-import { lunarStarts, solarDays } from '../frontend/calendar-data.js'
-import { add, diff } from '../frontend/ui.js'
+import { almanac, fortune, yearProgress } from '../frontend/pages/calendar/almanac.js'
+import { lunarStarts, solarDays } from '../frontend/pages/calendar/calendar-data.js'
+import { add, diff } from '../frontend/shared/dates.js'
 
 assert.deepEqual(almanac('2026-02-16').events, ['除夕'])
 assert.equal(almanac('2026-02-16').moon.date, '腊月廿九')

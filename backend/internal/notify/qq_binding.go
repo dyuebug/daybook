@@ -17,7 +17,7 @@ import (
 )
 
 var (
-	errQQGateway      = errors.New("无法连接 QQ 事件网关，请检查网络和机器人事件订阅权限，或手动填写 OpenID")
+	errQQSession      = errors.New("QQ 网关会话无效（op=9），请检查机器人事件订阅配置后重试，或手动填写 OpenID")
 	errQQDisconnected = errors.New("QQ 事件连接中断，请重新绑定或手动填写 OpenID")
 	errQQExpired      = errors.New("绑定码已过期，请重新开始绑定")
 )
@@ -65,24 +65,62 @@ func QQBinding(ctx context.Context, c Config, ready func(string) error) (string,
 	return qqBot.bind(ctx, c, ready)
 }
 
+func validQQGateway(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "wss" || u.User != nil || u.Fragment != "" {
+		return false
+	}
+	// 只接受 QQ 返回的新旧网关域名，避免将登录凭证发往其他主机。
+	switch strings.ToLower(u.Host) {
+	case "api.bot.qq.com", "api.sgroup.qq.com", "api.bot.qq.com:443", "api.sgroup.qq.com:443":
+		return true
+	}
+	return false
+}
+
+func (q *qqClient) gateway(ctx context.Context, c Config) (string, string, error) {
+	path := "/gateway"
+	refreshed := false
+	for {
+		token, err := q.accessToken(ctx, c)
+		if err != nil {
+			return "", "", fmt.Errorf("QQ 鉴权失败（%w），请检查网络、AppID 和 AppSecret", err)
+		}
+		gw, err := q.request(ctx, http.MethodGet, path, token, nil)
+		if path == "/gateway" && (gw.Status == http.StatusNotFound || gw.Status == http.StatusMethodNotAllowed) {
+			path = "/gateway/bot"
+			continue
+		}
+		if gw.Status == http.StatusUnauthorized {
+			q.invalidateToken(token)
+			if !refreshed {
+				refreshed = true
+				continue
+			}
+		}
+		if err != nil {
+			return "", "", fmt.Errorf("获取 QQ 事件网关地址失败（%w），请稍后重试或手动填写 OpenID", err)
+		}
+		if !validQQGateway(gw.URL) {
+			return "", "", errors.New("QQ 返回的事件网关地址无效，已停止连接，请手动填写 OpenID")
+		}
+		return gw.URL, token, nil
+	}
+}
+
 func (q *qqClient) bind(ctx context.Context, c Config, ready func(string) error) (string, error) {
 	setup, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	token, err := q.accessToken(setup, c)
+	gateway, token, err := q.gateway(setup, c)
 	if err != nil {
-		return "", errors.New("QQ 鉴权失败，请检查网络、AppID 和 AppSecret")
+		return "", err
 	}
-	gw, err := q.request(setup, http.MethodGet, "/gateway/bot", token, nil)
+	conn, resp, err := websocket.Dial(setup, gateway, &websocket.DialOptions{HTTPClient: q.client})
 	if err != nil {
-		return "", errQQGateway
-	}
-	u, err := url.Parse(gw.URL)
-	if err != nil || u.Scheme != "wss" || u.User != nil || u.Host != "api.bot.qq.com" || u.Fragment != "" {
-		return "", errQQGateway
-	}
-	conn, _, err := websocket.Dial(setup, gw.URL, &websocket.DialOptions{HTTPClient: q.client})
-	if err != nil {
-		return "", errQQGateway
+		if resp != nil {
+			return "", fmt.Errorf("QQ 网关 WebSocket 握手失败（HTTP %d），请检查代理或手动填写 OpenID", resp.StatusCode)
+		}
+		return "", errors.New("无法建立 QQ 网关 WebSocket 连接，请检查网络和代理，或手动填写 OpenID")
 	}
 	defer conn.CloseNow()
 	conn.SetReadLimit(128 << 10)
@@ -103,6 +141,20 @@ func (q *qqClient) bind(ctx context.Context, c Config, ready func(string) error)
 	return waitQQ(wait, conn, interval, seq, c.Target, code)
 }
 
+func qqHandshakeError(stage string, err error) error {
+	code := websocket.CloseStatus(err)
+	switch code {
+	case 4014:
+		return errors.New("QQ 事件订阅权限不足（4014），请检查群聊和私聊事件权限，或手动填写 OpenID")
+	case 4013:
+		return errors.New("QQ 网关不接受当前事件类型（4013），请手动填写 OpenID")
+	case -1:
+		return fmt.Errorf("QQ 网关%s失败，请检查网络后重试或手动填写 OpenID", stage)
+	default:
+		return fmt.Errorf("QQ 网关%s时断开（关闭码 %d），请稍后重试或手动填写 OpenID", stage, code)
+	}
+}
+
 func identifyQQ(ctx context.Context, conn *websocket.Conn, token string) (time.Duration, *int64, error) {
 	var hello struct {
 		Op   int `json:"op"`
@@ -110,15 +162,26 @@ func identifyQQ(ctx context.Context, conn *websocket.Conn, token string) (time.D
 			Interval int `json:"heartbeat_interval"`
 		} `json:"d"`
 	}
-	if wsjson.Read(ctx, conn, &hello) != nil || hello.Op != 10 || hello.Data.Interval <= 0 || hello.Data.Interval > 120000 {
-		return 0, nil, errQQGateway
+	if err := wsjson.Read(ctx, conn, &hello); err != nil {
+		return 0, nil, qqHandshakeError("接收 Hello", err)
 	}
-	// 群 @ 和私聊共用 GROUP_AND_C2C_EVENT。
+	if hello.Op != 10 || hello.Data.Interval <= 0 || hello.Data.Interval > 120000 {
+		return 0, nil, errors.New("QQ 网关 Hello 响应无效，请稍后重试")
+	}
+	// 群 @ 和私聊共用 GROUP_AND_C2C_EVENT。单连接覆盖全部事件。
 	identity := map[string]any{"token": "QQBot " + token, "intents": 1 << 25, "shard": []int{0, 1}}
 	var event qqEvent
-	if wsjson.Write(ctx, conn, map[string]any{"op": 2, "d": identity}) != nil ||
-		wsjson.Read(ctx, conn, &event) != nil || event.Op != 0 || event.Type != "READY" {
-		return 0, nil, errQQGateway
+	if err := wsjson.Write(ctx, conn, map[string]any{"op": 2, "d": identity}); err != nil {
+		return 0, nil, qqHandshakeError("发送登录请求", err)
+	}
+	if err := wsjson.Read(ctx, conn, &event); err != nil {
+		return 0, nil, qqHandshakeError("等待登录确认", err)
+	}
+	if event.Op == 9 {
+		return 0, nil, errQQSession
+	}
+	if event.Op != 0 || event.Type != "READY" {
+		return 0, nil, errors.New("QQ 网关未确认登录，请稍后重试或手动填写 OpenID")
 	}
 	return time.Duration(hello.Data.Interval) * time.Millisecond, event.Seq, nil
 }
@@ -157,7 +220,9 @@ func waitQQ(ctx context.Context, conn *websocket.Conn, interval time.Duration, s
 				seq = event.Seq
 			}
 			switch event.Op {
-			case 7, 9:
+			case 9:
+				return "", errQQSession
+			case 7:
 				return "", errQQDisconnected
 			case 11:
 				awaitingAck = false

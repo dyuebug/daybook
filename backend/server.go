@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"log"
@@ -9,7 +10,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"daybook/backend/internal/notify"
+	"daybook/backend/internal/storage"
 	"daybook/internal/httpserver"
 )
 
@@ -40,7 +41,7 @@ func (c Config) Serve(wrap func(api http.Handler, local bool) http.Handler) erro
 	if err := os.MkdirAll(c.Data, 0700); err != nil {
 		return err
 	}
-	db, err := openDB(filepath.Join(c.Data, "daybook.db"))
+	db, err := storage.Open(filepath.Join(c.Data, "daybook.db"))
 	if err != nil {
 		return err
 	}
@@ -52,13 +53,17 @@ func (c Config) Serve(wrap func(api http.Handler, local bool) http.Handler) erro
 		}
 		return httpserver.New(addr, handler)
 	}
-	a := &App{db: db, local: true, testSender: notify.Send, bindQQ: notify.QQBinding}
+	a := newApp(db, true)
 	local := server(listener.Addr().String(), a)
 	if c.Share != "" {
-		remote := server(c.Share, &App{db: db})
+		remote := server(c.Share, newApp(db, false))
 		go func() { log.Fatal(remote.ListenAndServeTLS(c.Cert, c.Key)) }()
 	}
-	go a.scheduler()
+	a.assistant.RestoreWechat()
+	defer a.assistant.StopWechat()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go a.reminders.Run(ctx, a.assistant.SendReminder)
 	log.Println("日序已启动 http://" + local.Addr)
 	return local.Serve(listener)
 }

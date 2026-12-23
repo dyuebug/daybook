@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { covered, holiday, nextHoliday } from '../frontend/holidays.js'
+import { covered, holiday, nextHoliday } from '../frontend/pages/calendar/holidays.js'
 
 const expected = [
   [2025, 28, ['01-26', '02-08', '04-27', '09-28', '10-11']],

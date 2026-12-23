@@ -58,7 +58,7 @@ async function main() {
   const backend = await start(process.argv[2] || path.join(__dirname, '../daybook.exe'), ['-data', dir])
   let url = backend
   if (process.argv[3]) {
-    for (const path of ['/', '/app.js', '/index.html']) {
+    for (const path of ['/', '/app/main.js', '/index.html']) {
       const response = await fetch(backend + path, { signal: AbortSignal.timeout(5000) })
       assert.equal(response.status, 404, 'standalone backend should not serve ' + path)
     }
@@ -107,8 +107,16 @@ async function main() {
             wecom: 'ready',
             feishu: 'queued',
             dingtalk: 'sent',
-            qq: 'ready',
+            qq: 'failed',
             email: 'ready',
+          },
+          deliveries: {
+            qq: {
+              planned: '2026-12-22 01:23',
+              attempts: 3,
+              reason: 'QQ 消息发送失败 · HTTP 403，QQ 错误码 112233',
+            },
+            feishu: { planned: '2026-12-22 01:25', attempts: 1, reason: '请求超时' },
           },
         },
       })
@@ -265,6 +273,10 @@ async function main() {
     }
     assert.match(await row('email').innerText(), /收件箱/)
     assert.match(await row('qq').innerText(), /\d\d:\d\d:\d\d · 测试消息已获平台受理/)
+    assert.match(
+      await row('qq').innerText(),
+      /最近定时提醒 · 发送失败[\s\S]*01:23 · 已尝试 3 次[\s\S]*112233/,
+    )
     assert.match(await row('feishu').innerText(), /等待发送[\s\S]*测试超时/)
     assert.deepEqual(
       probes,
@@ -289,6 +301,12 @@ async function main() {
           start(controller) {
             const send = (text) => controller.enqueue(new TextEncoder().encode(text))
             window.binding = { ...options, send }
+            if (window.failQQGateway) {
+              window.failQQGateway = false
+              send('{"error":"QQ 事件订阅权限不足（4014），请检查群聊和私聊事件权限，或手动填写 OpenID"}\n')
+              controller.close()
+              return
+            }
             send('{"code":"0123')
             send('4567"}\n')
           },
@@ -319,6 +337,15 @@ async function main() {
       })
     }
     await open()
+    await page.evaluate(() => {
+      window.failQQGateway = true
+    })
+    await button.click()
+    await wait('QQ 事件订阅权限不足（4014），请检查群聊和私聊事件权限，或手动填写 OpenID')
+    assert.ok(await openid.isEnabled())
+    assert.ok(await save.isEnabled())
+    await openid.fill('manual-id')
+    assert.equal(await openid.inputValue(), 'manual-id')
     await start('group')
     await page.setViewportSize({ width: 320, height: 680 })
     await snap('mobile-qq-binding')
@@ -359,6 +386,96 @@ async function main() {
     await page.locator('[data-act="disconnect:qq"]').waitFor({ state: 'detached' })
     await page.reload()
     await page.locator('[data-act="connect:qq"]').waitFor()
+  }
+  async function testQQAssistant() {
+    await click('qq-setup')
+    await fill('appId', '123456')
+    await fill('secret', 'fake-assistant-secret')
+    // 生成本地测试图片，避免把真实机器人的添加码放入仓库。
+    const png = await page.evaluate(() => {
+      const canvas = document.createElement('canvas')
+      canvas.width = canvas.height = 128
+      const ctx = canvas.getContext('2d')
+      ctx.fillStyle = '#14785e'
+      ctx.fillRect(0, 0, 128, 128)
+      ctx.fillStyle = 'white'
+      ctx.font = '16px sans-serif'
+      ctx.fillText('测试图片', 32, 70)
+      return canvas.toDataURL().split(',')[1]
+    })
+    await page.locator('#qq-assistant [name=qr]').setInputFiles({
+      name: 'test.png',
+      mimeType: 'image/png',
+      buffer: Buffer.from(png, 'base64'),
+    })
+    await submit()
+    await wait('绑定助手')
+    await page.reload()
+    await wait('绑定助手')
+    await click('connect:qq')
+    const save = page.locator('#connection .primary')
+    const target = page.locator('#connection [name=target]')
+    assert.equal(await target.inputValue(), 'c2c')
+    assert.equal(await page.locator('#connection [name=secret],#connection [name=openid]').count(), 0)
+    await page.locator('canvas.qq-qr[width="128"]').waitFor()
+    assert.deepEqual(
+      await page
+        .locator('canvas.qq-qr')
+        .evaluate((el) => [...el.getContext('2d').getImageData(0, 0, 1, 1).data]),
+      [20, 120, 94, 255],
+    )
+    await click('qq-mode:custom')
+    assert.equal(await page.inputValue('#connection [name=secret]'), '')
+    await click('qq-mode:assistant')
+    assert.ok(await save.isDisabled())
+    const bindPath = '**/api/qq/bind'
+    const settingsPath = '**/api/settings'
+    const binds = []
+    await page.route(bindPath, (route) => {
+      binds.push(route.request().postDataJSON())
+      return route.fulfill({ body: '{"code":"01234567"}\n{"ticket":"mock-ticket"}\n' })
+    })
+    // 只有模拟绑定的确认与已绑定状态需要替换。设置、读回、断开、清除仍走真实后端。
+    let confirmed
+    const mockConfirmation = async (route) => {
+      const req = route.request()
+      if (req.method() === 'POST') {
+        confirmed = req.postDataJSON()
+        return route.fulfill({ json: { ok: true } })
+      }
+      return route.fulfill({
+        json: { channels: { qq: 'ready' }, qqAssistant: { ready: true, bound: true, target: 'group' } },
+      })
+    }
+    await page.route(settingsPath, mockConfirmation)
+    await page.click('.qq-bind button')
+    await wait('确认收到并保存')
+    await target.selectOption('group')
+    assert.ok(await save.isDisabled())
+    await page.click('.qq-bind button')
+    await wait('确认收到并保存')
+    assert.deepEqual(
+      binds,
+      ['c2c', 'group'].map((target) => ({ assistant: true, target })),
+    )
+    await page.setViewportSize({ width: 320, height: 680 })
+    await snap('mobile-qq-assistant')
+    assert.ok(await page.locator('#modal').evaluate((m) => m.scrollWidth <= m.clientWidth))
+    await submit()
+    await wait('解绑')
+    assert.match(await page.locator('#view').innerText(), /日序小助手 · QQ 群/)
+    assert.deepEqual(confirmed, { action: 'connect', kind: 'qq', ticket: 'mock-ticket' })
+    await page.unroute(settingsPath, mockConfirmation)
+    await page.unroute(bindPath)
+    await click('disconnect:qq')
+    await wait('绑定助手')
+    await snap('mobile-qq-ready')
+    await page.setViewportSize({ width: 1440, height: 960 })
+    await click('qq-setup')
+    assert.equal(await page.inputValue('#qq-assistant [name=secret]'), '')
+    await click('qq-clear')
+    await page.locator('#qq-assistant').waitFor({ state: 'hidden' })
+    await wait('设置日序小助手')
   }
   try {
     await page.goto(url)
@@ -440,6 +557,7 @@ async function main() {
     await go('settings')
     await testNotifications()
     await testQQBinding()
+    await testQQAssistant()
     for (const k of ['wecom', 'feishu', 'dingtalk', 'email']) {
       await click('connect:' + k)
       await click('close')
@@ -525,10 +643,11 @@ async function main() {
     await page.reload()
     await wait('今日待办')
     assert.ok((await page.locator('#view').innerText()).includes('1500'))
+    await require('./assistant-smoke.cjs')(page, snap)
     assert.deepEqual(issues, [])
     reportMemory('After desktop and mobile smoke')
     console.log(
-      'Smoke passed: desktop + mobile, CRUD, all eight kinds, writer, QQ binding, 5 mocked notification channels, calendar, settings, stats, search, reload',
+      'Smoke passed: desktop + mobile, CRUD, all eight kinds, writer, built-in and custom QQ binding, 5 mocked notification channels, calendar, settings, stats, search, reload',
     )
   } catch (e) {
     console.error(issues)

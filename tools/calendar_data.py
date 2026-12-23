@@ -53,7 +53,7 @@ def build():
         if b.year >= FIRST and a.year <= LAST:
             lines.append(f"  ['{a}', {starts[a]}],")
     lines.append(']')
-    (ROOT / 'frontend' / 'calendar-data.js').write_text('\n'.join(lines)+'\n', encoding='utf-8', newline='\n')
+    (ROOT / 'frontend' / 'pages' / 'calendar' / 'calendar-data.js').write_text('\n'.join(lines)+'\n', encoding='utf-8', newline='\n')
 
 
 if __name__ == '__main__':

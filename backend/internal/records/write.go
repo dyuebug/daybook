@@ -1,0 +1,64 @@
+package records
+
+import (
+	"database/sql"
+	"errors"
+	"time"
+)
+
+// Save 在新增时回填 ID。更新须匹配原类别，习惯开始日不能晚于已有打卡。
+func Save(db *sql.DB, r *Record) error {
+	if e := r.validate(); e != nil {
+		return e
+	}
+	r.Updated = time.Now().Unix()
+	args := []any{r.Title, r.Date, r.Time, r.Body, r.Tag, r.Amount, r.Distance, r.Kcal, r.Done, r.Remind, r.Updated, r.Kind}
+	if r.ID == 0 {
+		return db.QueryRow(`INSERT INTO records(title,date,time,body,tag,amount,distance,kcal,done,remind,updated,kind)
+ VALUES(?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id`, args...).Scan(&r.ID)
+	}
+	result, e := db.Exec(`UPDATE records SET title=?,date=?,time=?,body=?,tag=?,amount=?,distance=?,kcal=?,done=?,remind=?,updated=?
+ WHERE kind=? AND id=? AND NOT EXISTS (SELECT 1 FROM checks WHERE record=records.id AND date<?)`, append(args, r.ID, r.Date)...)
+	if e != nil {
+		return e
+	}
+	if n, _ := result.RowsAffected(); n == 0 {
+		return errors.New("记录不存在，或开始日期晚于已有打卡")
+	}
+	return nil
+}
+
+// Mark 在同一事务内检查记录类型并写入，习惯按日期幂等打卡。
+func Mark(db *sql.DB, id int64, date string, done bool) error {
+	if !ValidDate(date) {
+		return errors.New("日期无效")
+	}
+	tx, e := db.Begin()
+	if e != nil {
+		return e
+	}
+	defer tx.Rollback()
+	var kind, start string
+	if e = tx.QueryRow("SELECT kind,date FROM records WHERE id=?", id).Scan(&kind, &start); e != nil {
+		return e
+	}
+	switch kind {
+	case "habit":
+		if date < start || date > time.Now().Format(time.DateOnly) {
+			return errors.New("只能在开始日至今天之间打卡")
+		}
+		if done {
+			_, e = tx.Exec("INSERT OR IGNORE INTO checks VALUES(?,?)", id, date)
+		} else {
+			_, e = tx.Exec("DELETE FROM checks WHERE record=? AND date=?", id, date)
+		}
+	case "task", "med":
+		_, e = tx.Exec("UPDATE records SET done=?,updated=? WHERE id=?", done, time.Now().Unix(), id)
+	default:
+		return errors.New("该记录无需打卡")
+	}
+	if e != nil {
+		return e
+	}
+	return tx.Commit()
+}

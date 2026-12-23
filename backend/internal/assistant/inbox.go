@@ -1,0 +1,149 @@
+package assistant
+
+import (
+	"context"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"path"
+	"slices"
+	"strings"
+	"time"
+
+	"daybook/backend/internal/weixin"
+)
+
+func (a *Service) wechatFailure(run context.Context, err error, problem string) {
+	w := &a.wx
+	w.Lock()
+	defer w.Unlock()
+	if run != w.running {
+		return
+	}
+	if errors.Is(err, weixin.ErrExpired) {
+		w.reset(true)
+		w.problem = weixin.ErrExpired.Error()
+		if a.saveWechat(wechatSession{}, true) != nil {
+			w.problem += "，无法清理本机连接"
+		}
+		return
+	}
+	w.problem = problem
+}
+
+func (a *Service) receiveWechat(ctx context.Context, client wechatClient, account weixin.Account, cursor string) {
+	delay := time.Duration(0)
+	for ctx.Err() == nil {
+		if delay > 0 {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(delay):
+			}
+		}
+		batch, next, err := client.Updates(ctx, account, cursor)
+		if ctx.Err() != nil {
+			return
+		}
+		if err != nil {
+			a.wechatFailure(ctx, err, "微信接收暂时中断，正在重试")
+			delay = min(60*time.Second, max(2*time.Second, 2*delay))
+			continue
+		}
+		delay = 500 * time.Millisecond
+		if err = a.consumeWechat(ctx, client, account, batch, cursor, next); err != nil {
+			a.wechatFailure(ctx, err, "无法保存微信消息进度，正在重试")
+			delay = 5 * time.Second
+			continue
+		}
+		cursor = next
+	}
+}
+
+func (a *Service) consumeWechat(ctx context.Context, client wechatClient, account weixin.Account, batch []weixin.Message, cursor, next string) error {
+	w := &a.wx
+	for _, m := range batch {
+		if m.From != account.UserID || m.ID == "" {
+			continue
+		}
+		// 先持久化消息编号，再处理有副作用的指令，避免重投时重复创建待办。
+		w.Lock()
+		if ctx != w.running {
+			w.Unlock()
+			return context.Canceled
+		}
+		s := w.session
+		if slices.Contains(s.Seen, m.ID) {
+			w.Unlock()
+			continue
+		}
+		first := len(s.Seen) == 0
+		s.Seen = append(s.Seen, m.ID)
+		s.Seen = s.Seen[max(0, len(s.Seen)-256):]
+		if m.ContextToken != "" {
+			s.Context = m.ContextToken
+		}
+		err := a.saveWechat(s, false)
+		w.Unlock()
+		if err != nil {
+			return err
+		}
+		reply := a.wechatReply(ctx, m, first)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		err = client.Send(ctx, account, m.From, m.ContextToken, fmt.Sprintf("%.2000s", reply))
+		if err != nil {
+			a.wechatFailure(ctx, err, "微信回复发送失败，可在消息记录中查看结果")
+		} else {
+			w.Lock()
+			if w.running == ctx {
+				w.problem = ""
+			}
+			w.Unlock()
+		}
+	}
+	w.Lock()
+	defer w.Unlock()
+	if w.running != ctx {
+		return context.Canceled
+	}
+	if w.problem == "微信接收暂时中断，正在重试" || w.problem == "无法保存微信消息进度，正在重试" {
+		w.problem = ""
+	}
+	if cursor == next {
+		return nil
+	}
+	s := w.session
+	s.Cursor = next
+	return a.saveWechat(s, false)
+}
+
+func (a *Service) wechatReply(ctx context.Context, m weixin.Message, first bool) string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if ctx.Err() != nil {
+		return ""
+	}
+	in := input{Action: "chat", Text: m.Text}
+	if m.Name != "" {
+		in.Action = "attachment"
+		in.Text = "收到附件 · " + m.Name
+		in.Name = m.Name
+		switch m.MIME {
+		case "text/plain":
+			ext := strings.ToLower(path.Ext(m.Name))
+			if ext == ".txt" || ext == ".md" {
+				in.Data = string(m.Data)
+			}
+		case "image/png", "image/jpeg":
+			in.Action = "photo"
+			in.Data = base64.StdEncoding.EncodeToString(m.Data)
+		}
+	}
+	answer, err := a.run(ctx, in, "wechat", first)
+	if err != nil {
+		return "处理未完成，请在日序中检查记录后重试。"
+	}
+	return answer
+}

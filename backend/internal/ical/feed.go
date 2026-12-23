@@ -1,0 +1,78 @@
+package ical
+
+import (
+	"context"
+	"database/sql"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"daybook/backend/internal/records"
+	"daybook/backend/internal/storage"
+	"daybook/backend/internal/webapi"
+)
+
+// ServeFeed 验证订阅令牌，固定本次读取上界，防止持续写入使响应无法结束。
+func ServeFeed(db *sql.DB, w http.ResponseWriter, r *http.Request) {
+	if !webapi.Match(strings.TrimSuffix(r.PathValue("token"), ".ics"), storage.Pref(db, "feed")) {
+		http.NotFound(w, r)
+		return
+	}
+	ctx := r.Context()
+	var last int64
+	if err := db.QueryRowContext(ctx, "SELECT coalesce(max(id),0) FROM records").Scan(&last); err != nil {
+		http.Error(w, "calendar unavailable", 500)
+		return
+	}
+	w.Header().Set("Content-Type", "text/calendar; charset=utf-8")
+	err := Stream(w, time.Local, func(emit func(Event) error) error {
+		var cursor int64
+		for cursor < last {
+			batch, next, err := calendarBatch(ctx, db, cursor, last)
+			if err != nil || len(batch) == 0 {
+				return err
+			}
+			for _, event := range batch {
+				if err := emit(event); err != nil {
+					return err
+				}
+			}
+			cursor = next
+		}
+		return nil
+	})
+	if err != nil {
+		// 可能已经写入部分响应，中止传输以免客户端接收残缺的日历。
+		panic(http.ErrAbortHandler)
+	}
+}
+
+// 先关闭游标再写网络，避免慢客户端长期占用唯一的数据库连接。
+func calendarBatch(ctx context.Context, db *sql.DB, after, last int64) ([]Event, int64, error) {
+	const size = 128
+	rows, err := db.QueryContext(ctx, "SELECT id,kind,title,date,time,updated,done FROM records WHERE id>? AND id<=? ORDER BY id LIMIT ?", after, last, size)
+	if err != nil {
+		return nil, after, err
+	}
+	defer rows.Close()
+	events := make([]Event, 0, size)
+	for rows.Next() {
+		var e Event
+		var kind string
+		var stamp int64
+		var done bool
+		if err = rows.Scan(&after, &kind, &e.Title, &e.Date, &e.Time, &stamp, &done); err != nil {
+			return nil, after, err
+		}
+		e.ID = kind + "-" + strconv.FormatInt(after, 10)
+		e.Updated = time.Unix(stamp, 0)
+		e.Daily = kind == "habit"
+		e.Title = records.PublicTitle(kind, e.Title, "记录")
+		if done {
+			e.Title = "✓ " + e.Title
+		}
+		events = append(events, e)
+	}
+	return events, after, rows.Err()
+}

@@ -1,0 +1,380 @@
+body.assistant-open :is(#side, #top, #bottom, .shade) { display: none; }
+body.assistant-open main {
+  margin: 0;
+  padding: 0;
+}
+body.assistant-open #view { max-width: none; }
+#assistant {
+  --blue: #3c56cf;
+  --ink: #13274c;
+  --sub: #536280;
+  --line: #e1e3ea;
+  --fill: #f4f5f8;
+  --paper: #fff;
+  min-height: 100dvh;
+  display: grid;
+  grid-template-columns: clamp(205px, 20.5vw, 250px) minmax(0, 1fr);
+  align-items: start;
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+#assistant :focus-visible { outline-color: var(--blue); }
+#assistant button {
+  border-radius: 6px;
+  min-height: 34px;
+}
+#assistant button:active { transform: none; }
+#assistant button:hover, .wx-side a:hover { background: #e8ebf4; }
+.wx-side {
+  background: #f1f1f4;
+  height: 100dvh;
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 0 10px 10px 14px;
+  border-right: 1px solid var(--line);
+  overflow: auto;
+  gap: 4px;
+  color: #425574;
+}
+.wx-brand, .wx-side a, .wx-head h1, #assistant h2, .wx-actions, .wx-head {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.wx-brand {
+  height: 48px;
+  flex-shrink: 0;
+  color: var(--ink);
+  font-weight: 600;
+  padding: 0 9px;
+}
+.wx-brand span {
+  font:
+    12px/1.5 Consolas,
+    monospace;
+  color: #9e5300;
+  background: #fffae7;
+  padding: 4px 8px;
+  border-radius: 6px;
+}
+.wx-logo { color: #089969; }
+.wx-side nav {
+  margin-bottom: auto;
+  display: grid;
+  gap: 2px;
+}
+#assistant .wx-side button, .wx-side a {
+  padding: 7px 10px;
+  justify-content: flex-start;
+  min-height: 36px;
+  text-align: left;
+  position: relative;
+}
+.wx-side a {
+  border-radius: 6px;
+  white-space: nowrap;
+}
+.wx-side button[aria-current] {
+  background: #fcfcfe;
+  color: var(--ink);
+  font-weight: 600;
+}
+.wx-side button[aria-current]::before {
+  content: '';
+  background: #526aff;
+  width: 3px;
+  border-radius: 4px;
+  position: absolute;
+  left: 0;
+  top: 8px;
+  bottom: 8px;
+}
+.wx-side [aria-current] svg, #assistant h2 svg, .wx-lookup span, .wx-row svg { color: var(--blue); }
+.wx-side [data-tab='help'][aria-current] svg { color: #d94261; }
+.wx-state {
+  background: #fafafd;
+  font-size: 13px;
+}
+.wx-state small {
+  font-size: 11px;
+  line-height: 1.3;
+}
+.wx-state > svg:last-child { margin-left: auto; }
+.wx-state:not(.wx-live) .wx-logo { color: var(--sub); }
+.wx-live {
+  color: #087a55;
+  background: #e8f6ef;
+}
+.wx-head {
+  height: 46px;
+  padding: 0 clamp(14px, 1.7vw, 28px);
+  gap: 8px;
+}
+#assistant .wx-head h1 {
+  font-size: 14px;
+  letter-spacing: 0;
+  margin-right: auto;
+}
+.wx-head small { font-size: 12px; }
+.wx-head button {
+  width: 32px;
+  color: var(--sub);
+}
+.wx-content {
+  padding: 18px clamp(20px, 3vw, 48px) 60px;
+  max-width: 1230px;
+}
+#assistant h2 {
+  font-size: 15px;
+  margin: 0 0 12px;
+}
+#assistant h3 {
+  font-size: 14px;
+  margin: 30px 0 8px;
+  font-weight: 500;
+}
+#assistant p {
+  margin: 6px 0 14px;
+  font-size: 13px;
+}
+.wx-steps {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+#assistant .wx-steps button {
+  text-align: left;
+  padding: 10px 12px;
+  justify-content: flex-start;
+  gap: 10px;
+  background: var(--fill);
+  font-size: 13px;
+  color: var(--sub);
+}
+#assistant .wx-steps button:hover {
+  background: #eef1fd;
+  color: var(--blue);
+}
+.wx-steps strong {
+  display: block;
+  color: var(--ink);
+  font-size: 14px;
+}
+.wx-steps b {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #4c64e8;
+  display: grid;
+  place-items: center;
+  color: white;
+  flex-shrink: 0;
+}
+.wx-welcome {
+  background: var(--fill);
+  padding: 14px;
+  border-radius: 6px;
+  color: var(--sub);
+  white-space: pre-wrap;
+  font-size: 13px;
+}
+#assistant .wx-lookup { margin-top: 50px; }
+.wx-lookup span {
+  font:
+    16px Consolas,
+    monospace;
+}
+.wx-commands {
+  border-collapse: collapse;
+  width: 100%;
+  text-align: left;
+  font-size: 13px;
+  color: var(--sub);
+  table-layout: fixed;
+}
+.wx-commands th, .wx-commands td {
+  border: 1px solid var(--line);
+  padding: 12px;
+}
+.wx-commands th {
+  background: #ececf0;
+  font-weight: 500;
+  padding-block: 10px;
+}
+.wx-commands th:first-child { width: 140px; }
+.wx-commands code {
+  color: var(--blue);
+  font:
+    14px/1.45 Consolas,
+    monospace;
+}
+.wx-feedback:not(:empty) {
+  padding: 9px 12px;
+  background: #f0f4ff;
+  color: #28429d;
+  margin-bottom: 15px;
+  border-radius: 6px;
+}
+#assistant [role='alert'] {
+  color: #a63130;
+  background: #fff2ed;
+  padding: 9px 12px;
+}
+#assistant :is(input, select, textarea) {
+  border-color: #d4d9e4;
+  border-radius: 6px;
+}
+#assistant label { margin: 0 0 14px; }
+#assistant details { margin: 0 0 16px; }
+#assistant summary {
+  cursor: pointer;
+  color: var(--blue);
+  margin-bottom: 12px;
+}
+#assistant form { max-width: 820px; }
+.wx-fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.wx-actions {
+  margin: 16px 0 10px;
+  flex-wrap: wrap;
+}
+.wx-actions small { flex: 1 1 220px; }
+#assistant .wx-button, #assistant .wx-primary {
+  border: 1px solid var(--line);
+  padding: 7px 14px;
+}
+#assistant .wx-primary {
+  color: #fff;
+  background: #425cdb;
+  border-color: #425cdb;
+}
+#assistant .wx-primary:hover { background: #3148b8; }
+#assistant .wx-danger { color: #ad3835; }
+.wx-qr {
+  display: block;
+  width: min(100%, 235px);
+  image-rendering: pixelated;
+  height: auto;
+  margin: 12px 0;
+}
+#assistant .wx-row {
+  width: 100%;
+  border-width: 0 0 1px 0;
+  justify-content: flex-start;
+  border-radius: 0;
+  padding: 13px 6px;
+  text-align: left;
+}
+.wx-row span {
+  flex: 1;
+  min-width: 0;
+}
+.wx-row small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wx-done span {
+  text-decoration: line-through;
+  color: var(--sub);
+}
+.wx-bar {
+  border-top: 1px solid var(--line);
+  padding-top: 18px;
+  margin-top: 24px;
+}
+#assistant .wx-bar h2 { margin: 0 auto 0 0; }
+#assistant .wx-bar button { font-size: 13px; }
+.wx-message {
+  padding: 13px 4px;
+  border-bottom: 1px solid var(--line);
+}
+.wx-message small {
+  font-size: 12px;
+  margin-bottom: 3px;
+}
+.wx-message div, .wx-body { white-space: pre-wrap; }
+.wx-body {
+  font-size: 15px;
+  line-height: 1.85;
+}
+#assistant .wx-empty { padding: 22px 0; }
+#wx-current {
+  max-height: 46dvh;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+#assistant #wx-chat {
+  max-width: none;
+  margin-top: 14px;
+}
+#wx-chat .wx-actions {
+  margin-top: 8px;
+  justify-content: flex-end;
+}
+@media (max-width: 760px) {
+  #assistant { display: block; }
+  .wx-side {
+    padding: 4px 10px;
+    display: grid;
+    grid-template-columns: 1fr auto auto;
+    height: auto;
+    position: static;
+    align-items: center;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .wx-brand {
+    height: 40px;
+    padding: 0;
+    gap: 6px;
+  }
+  .wx-brand span {
+    font-size: 10px;
+    padding: 2px 4px;
+  }
+  .wx-side nav {
+    grid-column: 1/-1;
+    grid-row: 2;
+    display: flex;
+    overflow-x: auto;
+    scrollbar-width: thin;
+  }
+  .wx-side nav button {
+    flex: none;
+    white-space: nowrap;
+  }
+  .wx-side a, .wx-state {
+    font-size: 12px;
+    gap: 4px;
+  }
+  #assistant .wx-side .wx-state, .wx-side a { padding: 4px 5px; }
+  .wx-state small, .wx-state svg:last-child { display: none; }
+  .wx-content { padding: 12px 14px 50px; }
+  .wx-commands th:first-child { width: 34%; }
+  .wx-commands td, .wx-commands th { padding: 10px 8px; }
+  #assistant .wx-lookup { margin-top: 32px; }
+  .wx-fields {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+  .wx-actions small, #assistant .wx-bar h2 { flex-basis: 100%; }
+  .wx-bar { gap: 6px; }
+  #assistant .wx-actions button { min-height: 42px; }
+}
+@media (max-width: 560px) {
+  .wx-steps { grid-template-columns: minmax(0, 1fr); }
+  .wx-head small { display: none; }
+  .wx-commands code { font-size: 13px; }
+}
+@media (max-width: 360px) {
+  .wx-brand span, .wx-state svg, .wx-side a svg { display: none; }
+}

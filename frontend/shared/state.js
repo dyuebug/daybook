@@ -1,0 +1,51 @@
+import { monthStart } from './dates.js'
+
+export const meta = {
+  home: ['今日概览', 'layout-dashboard'],
+  calendar: ['全局日历', 'calendar-days'],
+  stats: ['数据统计', 'chart-no-axes-combined'],
+  task: ['待办管理', 'circle-check-big'],
+  habit: ['习惯打卡', 'target'],
+  med: ['用药记录', 'pill'],
+  water: ['喝水记录', 'glass-water'],
+  weight: ['体重记录', 'scale'],
+  sport: ['运动打卡', 'bike'],
+  count: ['倒数日', 'timer'],
+  note: ['记事本', 'notebook-pen'],
+  assistant: ['微信助手', 'headset'],
+  settings: ['设置', 'settings'],
+  search: ['搜索结果', 'search'],
+}
+
+const labels = { task: '待办', habit: '习惯', med: '用药', water: '喝水', weight: '体重', sport: '运动', count: '倒数日', note: '笔记' }
+export const kinds = Object.keys(labels)
+export const label = (kind) => labels[kind]
+export const pageSize = 50
+export const s = {
+  page: 'home',
+  day: '',
+  today: '',
+  month: '',
+  offset: 0,
+  rows: [],
+  q: '',
+  span: 7,
+  chart: 'task',
+}
+
+// 月视图始终跟随选中日期，避免翻月和新建记录各自维护月份。
+export function selectDay(day) {
+  s.day = day
+  s.month = monthStart(day)
+}
+
+// 首页和统计按类别取数据，月历和趋势图按日期取数据。先分组，避免逐格扫描全部记录。
+export function groupBy(rows, key) {
+  const groups = new Map()
+  for (const row of rows) {
+    const value = row[key]
+    if (!groups.has(value)) groups.set(value, [])
+    groups.get(value).push(row)
+  }
+  return (value) => groups.get(value) || []
+}

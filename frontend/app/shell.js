@@ -1,0 +1,26 @@
+import { kinds, meta, s } from '../shared/state.js'
+import { $, btn, icon } from '../shared/ui.js'
+
+const nav = (k) => btn('go:' + k, icon(meta[k][1]) + meta[k][0], s.page === k ? 'selected' : '')
+export function shell() {
+  const group = (title, keys) =>
+    `<div class="group">${title ? `<small>${title}</small>` : ''}${keys.map(nav).join('')}</div>`
+  $('#side').innerHTML =
+    `<a class="brand" href="#home"><img src="/brand.svg" alt="">日序<span>Daybook</span></a>
+ ${group('', ['home', 'calendar', 'stats'])}${group('计划与记录', ['task', 'habit', 'count', 'note'])}${group('健康管理', ['water', 'med', 'weight', 'sport'])}
+ <div class="foot">${s.local ? nav('assistant') : ''}${nav('settings')}<small><i></i> ${s.local ? '本地存储' : '已配对设备'}</small></div>`
+  $('#top').innerHTML = `${btn('menu', icon('menu'), 'mobile', '打开导航')}<h1>${meta[s.page][0]}</h1>
+ ${btn('search', icon('search', 17) + '<span>搜索记录</span><kbd>Ctrl K</kbd>', 'search', '搜索记录')}
+ ${btn('alerts', icon('bell', 21), 'plain bell', '提醒中心')}
+ ${btn('new:' + (kinds.includes(s.page) ? s.page : 'choose'), icon('plus') + '新建', 'primary')}`
+  $('#bottom').innerHTML = ['home', 'task', 'habit', 'calendar', 'menu']
+    .map((k, i) =>
+      btn(
+        k === 'menu' ? 'menu' : 'go:' + k,
+        icon(meta[k]?.[1] || 'menu', 21) + ['今日', '待办', '习惯', '日历', '更多'][i],
+        s.page === k ? 'active' : '',
+      ),
+    )
+    .join('')
+  document.title = meta[s.page][0] + ' · 日序'
+}

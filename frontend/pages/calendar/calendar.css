@@ -1,0 +1,195 @@
+.month-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(290px, 27vw, 374px);
+  column-gap: var(--gap);
+}
+.calendar, .almanac {
+  display: flex;
+  flex-direction: column;
+}
+.jump {
+  min-height: 36px;
+  gap: 5px;
+}
+.jump svg, .jump:hover { color: var(--green); }
+.grid {
+  display: grid;
+  flex: 1;
+  grid-template-rows: auto repeat(6, 1fr);
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  margin-bottom: 18px;
+  text-align: center;
+  gap: 4px;
+}
+.grid button {
+  position: relative;
+  display: block;
+  min-height: 71px;
+  background: var(--canvas);
+  border: 1px solid transparent;
+}
+.grid small { padding-bottom: 10px; }
+.grid .out { opacity: 0.56; }
+.grid small:nth-child(n + 6), .grid .weekend:not(.now, :has(.work)) b { color: #a8593c; }
+.grid b {
+  display: inline-block;
+  width: 26px;
+  line-height: 26px;
+  border-radius: 50%;
+}
+.day-caption {
+  display: block;
+  font-size: 12px;
+  color: var(--sub);
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.festival .day-caption {
+  color: var(--green);
+  font-weight: 600;
+}
+.rest, .work {
+  font-size: 11px;
+  line-height: 17px;
+  width: 17px;
+  text-align: center;
+  border-radius: 5px;
+  color: #ae4a34;
+  background: #ffebe5;
+}
+.work {
+  color: #476498;
+  background: #e6ecfa;
+}
+.grid :is(.rest, .work) {
+  position: absolute;
+  right: 4px;
+  top: 4px;
+}
+.grid button.now b {
+  color: white;
+  background: var(--green);
+}
+.grid button div {
+  height: 14px;
+  display: flex;
+  justify-content: center;
+  gap: 1px 3px;
+  align-items: center;
+  align-content: center;
+  flex-wrap: wrap;
+}
+.grid i, .legend i {
+  background: var(--accent);
+  width: 6px;
+  height: 6px;
+  border-radius: 100%;
+  display: inline-block;
+}
+.legend {
+  font-size: 12px;
+  gap: 14px;
+  color: var(--sub);
+}
+.legend i { margin-right: 5px; }
+.almanac {
+  padding: 0;
+  overflow: hidden;
+}
+.date-leaf, .day-info, .fortune { padding: 22px; }
+.date-leaf, .year-detail, .holiday-line, .festivals, .suggestions, .luck {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.date-leaf {
+  min-height: 132px;
+  gap: 13px;
+  color: #174c3e;
+  background:
+    linear-gradient(90deg, #e2f5eb 10%, #e2f5ebc7 60%, transparent),
+    url(/landscape.svg) 76% bottom / auto 100% no-repeat;
+}
+.date-leaf strong {
+  font-size: 54px;
+  font-weight: 500;
+  line-height: 1;
+}
+.date-leaf small {
+  color: #335f50;
+  margin-top: 5px;
+}
+.festivals {
+  flex-wrap: wrap;
+  margin-bottom: 13px;
+}
+.festivals b {
+  color: var(--green);
+  background: var(--light);
+  font-size: 13px;
+  padding: 3px 10px;
+  border-radius: 7px;
+}
+.holiday-line {
+  font-size: 14px;
+  gap: 6px;
+}
+button.holiday-line {
+  color: var(--green);
+  min-height: 34px;
+  text-align: left;
+}
+.holiday-line b { flex-shrink: 0; }
+button.holiday-line:hover { text-decoration: underline; }
+.holiday-line + small { margin-top: 6px; }
+.year-detail {
+  justify-content: space-between;
+  margin-top: 18px;
+}
+.day-info .progress {
+  max-width: none;
+  background: #ebf3ef;
+}
+.day-info .progress i { background: #53af90; }
+.fortune {
+  flex: 1;
+  background: linear-gradient(145deg, #fffcf4, #fffcf400);
+  border-top: 1px solid #f4ecd9;
+}
+.fortune .section-title svg, .fortune > strong { color: #a4641f; }
+.fortune > strong {
+  font-size: 23px;
+  letter-spacing: 0.15em;
+}
+.fortune p {
+  margin: 6px 0 16px;
+  color: #4e605a;
+}
+.suggestions, .luck {
+  font-size: 13px;
+  flex-wrap: wrap;
+}
+.suggestions b {
+  padding: 2px 6px;
+  color: var(--green);
+  background: var(--light);
+  border-radius: 6px;
+}
+.suggestions b + b {
+  margin-left: 8px;
+  color: #995137;
+  background: #fceddf;
+}
+.luck {
+  margin-top: 18px;
+  gap: 6px;
+  color: var(--sub);
+}
+.luck i {
+  width: 12px;
+  height: 12px;
+  border-radius: 100%;
+}
+.luck span { margin-left: auto; }
+.luck b { color: var(--ink); }

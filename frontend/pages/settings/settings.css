@@ -1,0 +1,82 @@
+.qq-qr {
+  display: block;
+  width: min(180px, 100%);
+  height: auto;
+  max-height: 200px;
+  object-fit: contain;
+  margin: 0 auto 12px;
+  image-rendering: pixelated;
+}
+.qq-mode {
+  color: var(--green);
+  margin-top: 12px;
+  font-size: 14px;
+  min-height: 36px;
+}
+#qq-assistant .actions { flex-wrap: wrap; }
+#connection .primary:disabled { cursor: not-allowed; }
+.qq-bind {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  border-radius: 9px;
+  background: var(--canvas);
+  padding: 12px;
+}
+.qq-bind strong {
+  display: block;
+  color: var(--green);
+  font-size: 20px;
+  letter-spacing: 0.1em;
+  user-select: all;
+}
+.qq-bind .success { color: var(--green); }
+.qq-bind .failure, .channel-row .delivery-reason, .test-result.failure { color: #a33a30; }
+.channel-row + .channel-row { border-top: 1px solid var(--line); }
+.channel-row .row {
+  padding-block: 14px;
+  flex-wrap: wrap;
+}
+.channel-row .rowbody small { white-space: normal; }
+.channel-actions {
+  display: flex;
+  gap: 8px;
+  border: none;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.channel-actions .soft {
+  min-height: 38px;
+  font-size: 14px;
+}
+.channel-actions:disabled button { opacity: 0.6; }
+.test-result {
+  display: block;
+  margin: 0 0 14px;
+  padding: 9px 12px;
+  border-radius: 9px;
+  background: var(--canvas);
+  overflow-wrap: anywhere;
+}
+.test-result.success {
+  color: var(--green);
+  background: var(--light);
+}
+.test-result.failure { background: #fff1eb; }
+@media (max-width: 630px) {
+  .channel-actions:has([data-act='qq-setup']), .channel-actions:has(.soft) {
+    width: 100%;
+    gap: 4px;
+  }
+  .channel-actions button {
+    padding-inline: 7px;
+    font-size: 13px;
+  }
+}
+#goal {
+  align-items: flex-end;
+  max-width: 390px;
+}
+#goal label { margin-bottom: 0; }

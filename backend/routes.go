@@ -1,0 +1,73 @@
+// Package backend 组合独立 API 与单程序共用的业务服务和访问边界。
+package backend
+
+import (
+	"database/sql"
+	"net/http"
+	"strconv"
+	"time"
+
+	"daybook/backend/internal/assistant"
+	"daybook/backend/internal/ical"
+	"daybook/backend/internal/records"
+	"daybook/backend/internal/reminders"
+	"daybook/backend/internal/storage"
+	"daybook/backend/internal/webapi"
+	"daybook/internal/httpserver"
+)
+
+// 保留原有 Go 类型名和 JSON 字段，具体实现由记录模块维护。
+type Record = records.Record
+type Filter = records.Filter
+type Metric = records.Metric
+
+// App 为每个监听入口固定权限。只有本机实例启动后台任务。
+type App struct {
+	db        *sql.DB
+	local     bool
+	assistant *assistant.Service
+	reminders *reminders.Service
+}
+
+func newApp(db *sql.DB, local bool) *App {
+	a := &App{db: db, local: local}
+	if local {
+		a.assistant = &assistant.Service{DB: db}
+		a.reminders = reminders.New(db)
+	}
+	return a
+}
+
+func (a *App) routes() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /calendar/{token}", func(w http.ResponseWriter, r *http.Request) {
+		ical.ServeFeed(a.db, w, r)
+	})
+	api := webapi.Guard(a.db, a.local, http.HandlerFunc(a.api))
+	mux.Handle("GET /api/", api)
+	mux.Handle("POST /api/", api)
+	return httpserver.Protect(a.local, mux)
+}
+
+func (a *App) api(w http.ResponseWriter, r *http.Request) {
+	switch r.Method + " " + r.URL.Path {
+	case "GET /api/info":
+		goal, _ := strconv.Atoi(storage.Pref(a.db, "goal"))
+		now := time.Now()
+		webapi.Reply(w, map[string]any{"today": now.Format(time.DateOnly), "clock": now.Format("15:04"), "local": a.local, "goal": goal})
+	case "GET /api/assistant", "POST /api/assistant":
+		if !a.local {
+			webapi.Fail(w, 403, "请在电脑端管理助手")
+			return
+		}
+		a.assistant.ServeHTTP(w, r)
+	case "GET /api/settings", "POST /api/settings", "POST /api/qq/bind", "POST /api/qq/assistant":
+		if !a.local {
+			webapi.Fail(w, 403, "请在电脑端管理设置")
+			return
+		}
+		a.reminders.ServeHTTP(w, r)
+	default:
+		records.ServeHTTP(a.db, w, r)
+	}
+}

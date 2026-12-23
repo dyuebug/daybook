@@ -1,0 +1,60 @@
+.totals .chosen {
+  background: var(--tint);
+  border-color: var(--accent);
+}
+.totals {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px;
+}
+.totals button {
+  display: block;
+  text-align: left;
+  background: var(--canvas);
+  padding: 17px 15px;
+  border: 1px solid transparent;
+  font-size: 14px;
+}
+.totals svg {
+  vertical-align: middle;
+  margin-right: 8px;
+  color: var(--accent);
+}
+.totals b {
+  font-size: 23px;
+  display: block;
+  margin-top: 7px;
+}
+.bars, .axis {
+  display: flex;
+  justify-content: space-around;
+  gap: 2px;
+}
+.bars {
+  height: 220px;
+  border-bottom: 1px solid var(--line);
+  background: repeating-linear-gradient(0deg, transparent 0 54px, var(--line) 54px 55px);
+}
+.bars > div {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  flex: 1;
+}
+.bars i {
+  font-style: normal;
+  width: 75%;
+  max-width: 48px;
+  background: var(--accent);
+  position: relative;
+  border-radius: 5px 5px 0 0;
+}
+.bars b {
+  position: absolute;
+  bottom: 100%;
+  font-weight: 500;
+  font-size: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+}
+.axis { margin-top: 7px; }

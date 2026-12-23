@@ -1,0 +1,81 @@
+// Package storage 管理日序的 SQLite 初始化与全局偏好。
+package storage
+
+import (
+	"crypto/rand"
+	"database/sql"
+
+	_ "modernc.org/sqlite"
+)
+
+const schema = `
+PRAGMA journal_mode=WAL;
+PRAGMA busy_timeout=5000;
+PRAGMA foreign_keys=ON;
+PRAGMA cache_size=-2048;
+CREATE TABLE IF NOT EXISTS records(
+ id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, title TEXT NOT NULL, date TEXT NOT NULL, time TEXT NOT NULL,
+ body TEXT NOT NULL, tag TEXT NOT NULL, amount REAL NOT NULL, distance REAL NOT NULL, kcal REAL NOT NULL,
+ done INTEGER NOT NULL, remind INTEGER NOT NULL, updated INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS by_date ON records(date,time,id);
+CREATE INDEX IF NOT EXISTS by_kind ON records(kind,date,time,id);
+CREATE INDEX IF NOT EXISTS by_reminder ON records(time,date) WHERE remind=1;
+CREATE TABLE IF NOT EXISTS checks(
+ record INTEGER REFERENCES records(id) ON DELETE CASCADE, date TEXT NOT NULL, PRIMARY KEY(record,date)
+);
+CREATE INDEX IF NOT EXISTS check_date ON checks(date,record);
+CREATE TABLE IF NOT EXISTS prefs(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS channels(kind TEXT PRIMARY KEY,config TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS deliveries(
+ record INTEGER REFERENCES records(id) ON DELETE CASCADE, date TEXT NOT NULL, time TEXT NOT NULL,
+ channel TEXT NOT NULL, state TEXT NOT NULL, attempts INTEGER DEFAULT 0, next INTEGER DEFAULT 0,
+ PRIMARY KEY(record,date,time,channel)
+);
+CREATE INDEX IF NOT EXISTS by_delivery ON deliveries(state,next);
+`
+
+// Open 创建或复用库。PRAGMA 作用于当前连接，查询结束后须先关闭游标再执行其他 SQL。
+func Open(path string) (*sql.DB, error) {
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	if _, err = db.Exec(schema); err == nil {
+		_, err = db.Exec(`INSERT OR IGNORE INTO prefs VALUES ('feed',?),('pair',?),('goal','2000')`, rand.Text()+rand.Text(), rand.Text())
+	}
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	return db, nil
+}
+
+// Pref 对缺失值返回空字符串，鉴权时必须拒绝空令牌。
+func Pref(db *sql.DB, key string) string {
+	var s string
+	if db.QueryRow("SELECT value FROM prefs WHERE key=?", key).Scan(&s) != nil {
+		return ""
+	}
+	return s
+}
+
+// Query 在返回前释放唯一连接。成功且无记录时返回空切片，JSON 客户端始终收到数组。
+// scan 只做当前行的字段映射，不可在其中执行其他查询或网络请求。
+func Query[T any](db *sql.DB, query string, scan func(*sql.Rows, *T) error, args ...any) ([]T, error) {
+	rows, err := db.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []T{}
+	for rows.Next() {
+		var item T
+		if err := scan(rows, &item); err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}

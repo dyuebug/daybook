@@ -1,0 +1,75 @@
+import { api, metrics, records } from '../shared/api.js'
+import { add, date } from '../shared/dates.js'
+import { meta, pageSize, s, selectDay } from '../shared/state.js'
+import { $ } from '../shared/ui.js'
+import { home } from '../pages/home/overview.js'
+import { list } from '../pages/records/list.js'
+import { notebook } from '../pages/notebook/notebook.js'
+import { stats } from '../pages/stats/statistics.js'
+import { renderSettings } from '../pages/settings/channels.js'
+import { shell } from './shell.js'
+
+let closeAssistant, sequence = 0
+
+// 先并行取数，等确认本次导航仍然有效后再更新共享状态和 DOM。
+export async function render() {
+  const id = ++sequence
+  const page = s.page
+  let rows = [], view
+  if (page === 'assistant') {
+    if (closeAssistant) return
+    const { openAssistant } = await import('../pages/assistant/assistant.js')
+    if (id !== sequence) return
+    shell()
+    s.rows = []
+    closeAssistant = openAssistant($('#view'))
+    return
+  }
+  if (page === 'calendar') {
+    const start = add(s.month, -((date(s.month).getUTCDay() + 6) % 7))
+    const end = add(start, 41)
+    const [day, summary, { calendar }] = await Promise.all([
+      records(s.day),
+      metrics(start, end > '9998-12-31' ? '9998-12-31' : end),
+      import('../pages/calendar/calendar.js'),
+    ])
+    rows = day
+    view = () => calendar(summary, start)
+  } else if (page === 'home') {
+    const [day, upcoming] = await Promise.all([records(s.day), records(s.today, 'count')])
+    rows = day
+    view = () => home(upcoming)
+  } else if (page === 'stats') {
+    const summary = await metrics(add(s.today, 1 - s.span), s.today)
+    view = () => stats(summary)
+  } else if (page === 'settings') {
+    const config = s.local ? await api('settings') : {}
+    view = () => renderSettings(config)
+  } else {
+    const search = page === 'search'
+    const data = await records(s.day, search ? 'all' : page, s.offset, search ? s.q : '')
+    // API 多取一条来判断是否存在下一页。
+    rows = data.slice(0, pageSize)
+    view = () => (page === 'note' ? notebook : list)(data.length > pageSize)
+  }
+  if (id !== sequence) return
+  s.rows = rows
+  shell()
+  $('#view').innerHTML = view()
+}
+
+export function navigate(page) {
+  closeAssistant?.()
+  closeAssistant = null
+  document.body.classList.remove('open')
+  s.page = Object.hasOwn(meta, page) && (page !== 'assistant' || s.local) ? page : 'home'
+  s.offset = 0
+  selectDay(s.today)
+  window.scrollTo(0, 0)
+  return render()
+}
+
+export const go = (k) => {
+  if (location.hash === '#' + k) return navigate(k)
+  location.hash = k
+}

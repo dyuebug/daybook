@@ -1,0 +1,242 @@
+import { api } from '../../shared/api.js'
+import { icon } from '../../shared/ui.js'
+import { base64, paintQR } from '../../shared/images.js'
+import { messages, pages, sidebar, tabs } from './views.js'
+
+async function attachment({ name, text, file }, model) {
+  name = name.trim() || file.name || text.trim().split('\n')[0].slice(0, 60)
+  if (file.name && text.trim()) throw new Error('请只选择文件或填写文本，分两次导入。')
+  if (file.name) {
+    if (!file.size) throw new Error('文件为空，请重新选择。')
+    if (/\.(png|jpe?g)$/i.test(file.name)) {
+      if (!model) throw new Error('请在 Agent 助手中先配置本机视觉模型。')
+      if (file.size > 2 * 1024 * 1024) throw new Error('图片不能超过 2 MiB。')
+      return { action: 'image', name, data: base64(new Uint8Array(await file.arrayBuffer())) }
+    }
+    if (!/\.(txt|md)$/i.test(file.name) || file.size > 60000)
+      throw new Error('请选择 60 KB 内的 TXT、MD 文件，或上传 PNG、JPEG 图片。')
+    try {
+      text = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer())
+    } catch {
+      throw new Error('无法读取文本，请确认文件使用 UTF-8 编码。')
+    }
+  }
+  if (!text.trim()) throw new Error('请输入文本或链接，或选择一个文件。')
+  if (new TextEncoder().encode(text).length > 60000) throw new Error('正文超过 60 KB，请分段导入。')
+  return { action: 'import', name, text }
+}
+
+const success = {
+  configure: '助手设置已保存',
+  import: '文档已导入记事本',
+  image: '已将图片识别结果保存到记事本',
+  task: '待办已添加',
+  done: '任务状态已更新',
+  disconnect: '已断开微信',
+  cancel: '已取消连接',
+  notify: '微信提醒设置已更新',
+}
+
+export function openAssistant(view) {
+  document.body.classList.add('assistant-open')
+  view.innerHTML = `<div id="assistant"><div class="wx-side"></div>
+    <div class="wx-main"><div class="wx-head"></div>
+    <div class="wx-content"><div class="wx-feedback" role="status"></div><div class="wx-page"></div></div></div></div>`
+  const root = view.querySelector('#assistant')
+  const find = (selector) => root.querySelector(selector)
+  const panel = find('.wx-page')
+  let state, request, timer
+  let tab = 'help',
+    pending = false
+
+  function feedback(message = '', error = false) {
+    const box = find('.wx-feedback')
+    box.setAttribute('role', error ? 'alert' : 'status')
+    box.textContent = message
+  }
+  function stop() {
+    clearTimeout(timer)
+    request?.abort()
+  }
+  function logs() {
+    const query = find('#wx-search').value.trim().toLowerCase()
+    const hits = (state.logs || []).filter((m) => m.text.toLowerCase().includes(query))
+    find('#wx-logs').innerHTML =
+      messages(hits.slice().reverse()) || `<p>${query ? '未找到匹配的消息。' : '还没有消息记录。'}</p>`
+  }
+  function chrome() {
+    const [label, symbol, description] = tabs[tab]
+    find('.wx-side').innerHTML = sidebar(tab, state?.wechat)
+    find('.wx-head').innerHTML = `<h1>${icon(symbol, 15)}${label}</h1><small>${description}</small>
+      <button type="button" data-wx="refresh" aria-label="刷新助手" title="刷新助手">${icon('refresh-cw', 15)}</button>`
+    alignMenu()
+    document.title = label + ' · 微信助手 · 日序'
+  }
+  function alignMenu() {
+    const nav = find('.wx-side nav')
+    const selected = find('[aria-current=page]')
+    if (nav.scrollWidth > nav.clientWidth)
+      nav.scrollLeft = selected.offsetLeft - nav.offsetLeft - (nav.clientWidth - selected.offsetWidth) / 2
+  }
+  function updateChat(old) {
+    const form = find('#wx-config')
+    if (form.elements.agent.value === old.agent) form.elements.agent.value = state.agent
+    if (JSON.stringify(old.current) === JSON.stringify(state.current)) return
+    const box = find('#wx-current')
+    box.innerHTML = messages(state.current) || '<p>当前没有消息。</p>'
+    box.scrollTop = box.scrollHeight
+  }
+  function paint() {
+    const draft = find('#wx-chat textarea')?.value
+    chrome()
+    if (!state) return
+    panel.innerHTML = pages[tab](state)
+    const canvas = find('.wx-qr')
+    if (canvas)
+      paintQR(canvas, state.wechat.qr).catch(() => {
+        if (canvas.isConnected) feedback('二维码显示失败，请取消连接后重新获取。', true)
+      })
+    if (tab === 'logs') logs()
+    if (tab === 'agent') {
+      find('#wx-current').scrollTop = find('#wx-current').scrollHeight
+      if (draft) find('#wx-chat textarea').value = draft
+    }
+  }
+  function schedule() {
+    clearTimeout(timer)
+    if (tab === 'connect' && ['wait', 'scaned'].includes(state?.wechat.status)) {
+      timer = setTimeout(() => run({ action: 'poll' }, true), 900)
+    } else if (state?.wechat.status === 'connected' && ['connect', 'agent', 'logs'].includes(tab)) {
+      timer = setTimeout(() => (document.hidden ? schedule() : run(undefined, true)), 10000)
+    }
+  }
+
+  // 扫码长轮询可以被切页或取消打断。写入请求期间只允许退出工作区。
+  async function run(body, background = false, keepDraft = false) {
+    if (pending) return
+    stop()
+    request = new AbortController()
+    const { signal } = request
+    let focusChat = false
+    if (!background) {
+      pending = true
+      panel.inert = true
+      root.setAttribute('aria-busy', 'true')
+      feedback(
+        body?.action === 'upload' && /\.(png|jpe?g)$/i.test(body.file.name) ? '正在识别图片…' : '正在处理…',
+      )
+    }
+    try {
+      if (body?.action === 'upload') body = await attachment(body, state.model)
+      const data = await api('assistant', body, undefined, signal)
+      if (signal.aborted) return
+      if (!data?.wechat) throw new Error('助手状态读取失败，请刷新后重试。')
+      const old = state
+      state = data
+      if (background && tab === 'connect') {
+        if (find('.wx-feedback').getAttribute('role') === 'alert') feedback()
+        if (JSON.stringify(old.wechat) !== JSON.stringify(data.wechat)) {
+          feedback()
+          paint()
+        }
+      } else if (background) {
+        // 仅更新收到的消息，保留编辑中的欢迎语、草稿和搜索条件。
+        if (old.wechat.status !== data.wechat.status) chrome()
+        if (tab === 'logs' && JSON.stringify(old.logs) !== JSON.stringify(data.logs)) logs()
+        if (tab === 'agent') updateChat(old)
+      } else if (body?.action === 'chat') {
+        if (old.wechat.status !== data.wechat.status) chrome()
+        updateChat(old)
+        if (!keepDraft) find('#wx-chat').reset()
+        focusChat = true
+        feedback(!data.current.length ? data.logs.at(-1)?.text : '')
+      } else {
+        feedback(success[body?.action])
+        paint()
+      }
+      schedule()
+    } catch (err) {
+      if (signal.aborted) return
+      feedback(err instanceof TypeError ? '暂时无法连接日序后端，请检查后刷新。' : err.message, true)
+      if (background && !body) schedule()
+      if (background && body?.action === 'poll')
+        timer = setTimeout(() => run(undefined, true), 5000)
+    } finally {
+      if (!background && !signal.aborted) {
+        pending = false
+        panel.inert = false
+        root.removeAttribute('aria-busy')
+        if (focusChat) find('#wx-chat textarea').focus()
+      }
+    }
+  }
+  function select(key) {
+    stop()
+    tab = key === 'chat' ? 'agent' : key
+    feedback()
+    if (state) {
+      // 详情响应只用于这一次查看。
+      delete state.messages
+      delete state.document
+    }
+    paint()
+    if (!state) return run()
+    if (key === 'chat') find('#wx-chat textarea').focus()
+    if (['connect', 'logs', 'tasks', 'docs', 'sessions'].includes(tab))
+      return run()
+    schedule()
+  }
+  root.onclick = (e) => {
+    const btn = e.target.closest('button')
+    if (!btn || pending) return
+    const { wx, id, tab: page } = btn.dataset
+    if (page) return select(page)
+    if (!wx) return
+    if (wx === 'refresh') return run()
+    if (wx === 'chat' || Object.hasOwn(tabs, wx)) return select(wx)
+    if (wx === 'disconnect' && !confirm('断开微信并停止接收微信消息和发送微信提醒？')) return
+    if (wx === 'clear' && !confirm('确定清空当前对话上下文？本次对话不会归档。')) return
+    if (wx === 'new' || wx === 'clear') return run({ action: 'chat', text: '/' + wx }, false, true)
+    if (wx === 'session') return run({ action: wx, id })
+    if (wx === 'document') return run({ action: wx, id: +id })
+    if (wx === 'done')
+      return run({ action: wx, id: +id, enabled: !state.tasks.find((t) => t.id === +id).done })
+    if (wx === 'notify') return run({ action: wx, enabled: !state.wechat.notify })
+    run({ action: wx })
+  }
+  root.onsubmit = (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+    if (pending) return
+    const values = Object.fromEntries(new FormData(e.target))
+    const commands = {
+      'wx-config': 'configure',
+      'wx-chat': 'chat',
+      'wx-task': 'task',
+      'wx-import': 'upload',
+      'wx-verify': 'poll',
+    }
+    const action = commands[e.target.id]
+    if (action === 'chat' && values.text.trim() === '/clear' && !confirm('清空当前对话上下文且不归档？'))
+      return
+    if (action) run({ action, ...values })
+  }
+  root.oninput = (e) => {
+    if (e.target.id === 'wx-search') logs()
+  }
+  root.onkeydown = (e) => {
+    if (e.target.closest('#wx-chat') && (e.ctrlKey || e.metaKey) && !e.isComposing && e.key === 'Enter') {
+      e.preventDefault()
+      find('#wx-chat').requestSubmit()
+    }
+  }
+  chrome()
+  window.addEventListener('resize', alignMenu)
+  run()
+  return () => {
+    stop()
+    window.removeEventListener('resize', alignMenu)
+    root.remove()
+    document.body.classList.remove('assistant-open')
+  }
+}

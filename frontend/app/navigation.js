@@ -43,8 +43,11 @@ export async function render() {
     const summary = await metrics(add(s.today, 1 - s.span), s.today)
     view = () => stats(summary)
   } else if (page === 'settings') {
-    const config = s.local ? await api('settings') : {}
-    view = () => renderSettings(config)
+    const [config, assistant] = s.local
+      ? await Promise.all([api('settings'), api('assistant')])
+      : [{}, {}]
+    const modelService = { ...assistant.modelService, ...s.modelServiceDraft }
+    view = () => renderSettings(config, modelService, s.modelChoices || [])
   } else {
     const search = page === 'search'
     const data = await records(s.day, search ? 'all' : page, s.offset, search ? s.q : '')

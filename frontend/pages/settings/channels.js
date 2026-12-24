@@ -3,13 +3,50 @@ import { $ } from '../../shared/ui.js'
 import { modal, show, toast } from '../../app/dialog.js'
 import { assistantSetup, connection, settings } from './settings.js'
 import { assistantConfig, setupQQBinding } from './qq-binding.js'
+import { s } from '../../shared/state.js'
 
 export const tests = {}
 let config = {}, channel
 
-export function renderSettings(data) {
+function showModelChoices(models, selected = '') {
+  const select = $('#model-choice')
+  if (!select) return
+  select.replaceChildren(new Option('请选择模型', ''))
+  for (const name of models) select.add(new Option(name, name))
+  select.value = models.includes(selected) ? selected : ''
+}
+
+async function fetchModelChoices(form) {
+  const values = Object.fromEntries(new FormData(form))
+  return api('assistant', {
+    action: 'model-list',
+    provider: values.provider,
+    baseUrl: values.baseUrl,
+    model: values.model,
+    apiKey: values.apiKey,
+  })
+}
+
+export async function autoFetchModelChoices(form) {
+  const status = $('#model-list-status')
+  if (!form?.isConnected || !form.elements.baseUrl.value.trim()) return
+  const snapshot = ['provider', 'baseUrl', 'apiKey'].map((name) => form.elements[name].value)
+  if (status) status.textContent = '正在获取模型列表…'
+  try {
+    const response = await fetchModelChoices(form)
+    const current = ['provider', 'baseUrl', 'apiKey'].map((name) => form.elements[name].value)
+    if (!form.isConnected || snapshot.some((value, i) => value !== current[i])) return
+    s.modelChoices = response.models || []
+    showModelChoices(s.modelChoices, form.elements.model.value)
+    if (status) status.textContent = `已获取 ${s.modelChoices.length} 个模型`
+  } catch (error) {
+    if (form.isConnected && status) status.textContent = error.message === 'PAIR' ? '配对已失效，请重新连接' : `自动获取失败：${error.message}`
+  }
+}
+
+export function renderSettings(data, modelService, models = []) {
   config = data
-  return settings(config, tests)
+  return settings(config, tests, modelService, models)
 }
 
 function displayTest(kind, result) {
@@ -86,6 +123,21 @@ export async function settingsAction(cmd, arg, update) {
       )
     case 'test':
       return testChannel(arg)
+    case 'model-test':
+      return update('assistant', { action: 'model-test' }, '模型服务连接成功')
+    case 'model-list': {
+      const form = $('#model-service')
+      const response = await fetchModelChoices(form)
+      s.modelChoices = response.models || []
+      showModelChoices(s.modelChoices, form.elements.model.value)
+      $('#model-list-status').textContent = `已获取 ${s.modelChoices.length} 个模型`
+      toast(`已获取 ${s.modelChoices.length} 个模型`)
+      break
+    }
+    case 'model-clear':
+      if (confirm('确定清除模型服务设置和已保存的 API Key？'))
+        return update('assistant', { action: 'model-service-clear' }, '模型服务设置已清除')
+      break
     case 'disconnect': {
       const assistant = arg === 'qq' && config.qqAssistant?.bound
       if (
@@ -123,5 +175,14 @@ export async function saveSettings(form, v, update) {
       )
     case 'goal':
       return update('settings', { action: 'goal', goal: +v.goal }, '饮水目标已更新')
+    case 'model-service':
+      return update('assistant', {
+        action: 'model-service',
+        provider: v.provider,
+        baseUrl: v.baseUrl,
+        model: v.model,
+        apiKey: v.apiKey,
+        clearAPIKey: Boolean(v.clearAPIKey),
+      }, 'Agent 模型服务已保存')
   }
 }

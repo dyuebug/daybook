@@ -47,9 +47,12 @@ var commands = []commandInfo{
 	{"/done <编号>", "完成待办，例如 /done 12"},
 	{"/note <标题>", "换行输入正文，保存为助手文档"},
 	{"/docs [关键词]", "搜索已导入的文档，或直接发送链接收藏"},
+	{"自然语言操作", "配置模型后，可说「帮我添加待办，明天复习英语」或「记一下：今天的学习心得……」"},
 }
 
 func (a *Service) reply(ctx context.Context, s *state, text string, now time.Time) (string, error) {
+	original := text
+	text = strings.TrimSpace(text)
 	switch text {
 	case "/help", "菜单", "帮助", "功能":
 		var help strings.Builder
@@ -68,11 +71,15 @@ func (a *Service) reply(ctx context.Context, s *state, text string, now time.Tim
 		if model == "" {
 			model = "本地指令"
 		}
-		status := "未连接"
+		wechat := "未连接"
 		if a.wechatStatus().Status == "connected" {
-			status = "已连接"
+			wechat = "已连接"
 		}
-		return fmt.Sprintf("%s助手 · %s · 微信%s", s.Agent, model, status), nil
+		qq := "未连接"
+		if a.qqStatus().Status == "connected" {
+			qq = "已连接"
+		}
+		return fmt.Sprintf("%s助手 · %s · 微信%s · QQ%s", s.Agent, model, wechat, qq), nil
 	}
 	if name, ok := strings.CutPrefix(text, "/agent "); ok {
 		name = strings.TrimSpace(name)
@@ -89,12 +96,21 @@ func (a *Service) reply(ctx context.Context, s *state, text string, now time.Tim
 		return "无法识别该指令，请发送 /help 查看用法。", nil
 	}
 	if s.Model != "" {
+		// 意图识别和普通问答共用预算，避免两次模型调用超过网页写入期限。
+		ctx, cancel := context.WithTimeout(ctx, 100*time.Second)
+		defer cancel()
+		if looksLikeAgentAction(text) {
+			response, handled, err := a.handleAgentAction(ctx, s.Model, original, now)
+			if handled || err != nil {
+				return response, err
+			}
+		}
 		return a.modelReply(ctx, *s, text)
 	}
 	if s.Agent == "学习" {
 		return a.documentSummary(text)
 	}
-	return "当前使用本地指令。试试「今日待办」或「明天上午九点提醒我读书」。自由问答需在 Agent 助手中设置本机模型。", nil
+	return "当前使用本地指令。试试「今日待办」或「明天上午九点提醒我读书」。自然语言创建待办、记录笔记和自由问答需先在设置中配置 Agent 助手模型服务。", nil
 }
 
 // 仅消费可识别的指令，普通提问继续交由学习检索或本机模型处理。

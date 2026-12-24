@@ -1,0 +1,289 @@
+package assistant
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+
+	"daybook/backend/internal/credentials"
+	"daybook/backend/internal/notify"
+	"daybook/backend/internal/storage"
+)
+
+type qqView struct {
+	Status string `json:"status"`
+	Target string `json:"target,omitempty"`
+	Error  string `json:"error,omitempty"`
+}
+
+type qqSession struct {
+	Config   notify.Config
+	Seen     []string
+	Disabled bool
+}
+
+type qqRuntime struct {
+	sync.Mutex
+	session qqSession
+	running context.Context
+	cancel  context.CancelFunc
+	problem string
+}
+
+func (a *Service) loadQQSession() (qqSession, error) {
+	var channel struct {
+		notify.Config
+		Assistant bool
+	}
+	var raw string
+	err := a.DB.QueryRow("SELECT config FROM channels WHERE kind='qq'").Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return qqSession{}, nil
+	}
+	if err != nil {
+		return qqSession{}, err
+	}
+	if credentials.Decode(raw, &channel) != nil || !channel.Assistant {
+		return qqSession{}, nil
+	}
+	var saved qqSession
+	if credentials.Decode(storage.Pref(a.DB, "assistant.qq"), &saved) == nil && saved.Config.AppID == channel.AppID && saved.Config.OpenID == channel.OpenID && saved.Config.Target == channel.Target {
+		channel.Config = saved.Config
+		channel.Secret = ""
+		channel.AppID = saved.Config.AppID
+		saved.Config = channel.Config
+	}
+	var bot struct {
+		AppID  string `json:"appId"`
+		Secret string `json:"secret"`
+	}
+	if credentials.Decode(storage.Pref(a.DB, "qqAssistant"), &bot) != nil || bot.AppID == "" || bot.Secret == "" || bot.AppID != channel.AppID {
+		return qqSession{}, errors.New("QQ 小助手配置已更改，请重新绑定")
+	}
+	channel.Secret = bot.Secret
+	saved.Config = channel.Config
+	return saved, nil
+}
+
+func (a *Service) qqStatus() qqView {
+	q := &a.qq
+	q.Lock()
+	defer q.Unlock()
+	view := qqView{Status: "disconnected", Error: q.problem}
+	if q.session.Config.Target != "" {
+		view.Target = q.session.Config.Target
+	}
+	if q.running != nil {
+		view.Status = "connected"
+	} else if q.problem != "" {
+		view.Status = "error"
+	}
+	return view
+}
+
+func (a *Service) connectQQ() error {
+	q := &a.qq
+	q.Lock()
+	defer q.Unlock()
+	return a.connectQQLocked()
+}
+
+func (a *Service) connectQQLocked() error {
+	q := &a.qq
+	s, err := a.loadQQSession()
+	if err != nil {
+		q.problem = err.Error()
+		return err
+	}
+	if s.Config.AppID == "" {
+		return errors.New("请先在设置中配置并绑定 QQ 助手")
+	}
+	if s.Config.Target != "c2c" {
+		return errors.New("QQ 助手当前仅支持绑定私聊，避免群成员访问个人日程")
+	}
+	if s.Disabled {
+		s.Disabled = false
+		if err := a.saveQQ(s); err != nil {
+			return err
+		}
+	}
+	s.Disabled = false
+	if q.running != nil && q.session.Config.AppID == s.Config.AppID && q.session.Config.OpenID == s.Config.OpenID && q.session.Config.Target == s.Config.Target {
+		return nil
+	}
+	if q.cancel != nil {
+		q.cancel()
+	}
+	q.session, q.problem = s, ""
+	a.startQQLocked()
+	return nil
+}
+
+func (a *Service) RestoreQQ() {
+	q := &a.qq
+	q.Lock()
+	defer q.Unlock()
+	s, err := a.loadQQSession()
+	if err != nil {
+		q.problem = err.Error()
+		return
+	}
+	if s.Disabled {
+		q.session, q.problem = s, ""
+		return
+	}
+	_ = a.connectQQLocked()
+}
+
+func (a *Service) startQQLocked() {
+	q := &a.qq
+	q.running, q.cancel = context.WithCancel(context.Background())
+	run, session := q.running, q.session
+	go a.receiveQQ(run, session)
+}
+
+func (a *Service) disconnectQQ() error {
+	q := &a.qq
+	q.Lock()
+	defer q.Unlock()
+	if q.cancel != nil {
+		q.cancel()
+	}
+	q.cancel, q.running = nil, nil
+	s := q.session
+	if s.Config.AppID != "" {
+		s.Disabled = true
+		if err := a.saveQQ(s); err != nil {
+			q.problem = "无法保存 QQ 停止状态"
+			return err
+		}
+	}
+	q.problem = ""
+	return nil
+}
+
+func (a *Service) StopQQ() {
+	q := &a.qq
+	q.Lock()
+	defer q.Unlock()
+	if q.cancel != nil {
+		q.cancel()
+	}
+	q.cancel, q.running = nil, nil
+}
+
+func (a *Service) saveQQ(s qqSession) error {
+	raw, err := credentials.Encode(s)
+	if err != nil {
+		return err
+	}
+	if _, err = a.DB.Exec("INSERT OR REPLACE INTO prefs VALUES('assistant.qq',?)", raw); err == nil {
+		a.qq.session = s
+	}
+	return err
+}
+
+func (a *Service) receiveQQ(ctx context.Context, session qqSession) {
+	delay := time.Duration(0)
+	for ctx.Err() == nil {
+		if delay > 0 {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(delay):
+			}
+		}
+		err := notify.QQReceive(ctx, session.Config, nil, func(msg notify.QQMessage) error { return a.consumeQQ(ctx, msg) })
+		if ctx.Err() != nil {
+			return
+		}
+		q := &a.qq
+		q.Lock()
+		if q.running != ctx {
+			q.Unlock()
+			return
+		}
+		q.problem = "QQ 接收暂时中断，正在重试"
+		if err != nil {
+			q.problem = fmt.Sprintf("QQ 接收异常，正在重试（%s）", safeQQError(err))
+		}
+		q.Unlock()
+		delay = min(60*time.Second, max(2*time.Second, 2*delay))
+	}
+}
+
+func safeQQError(err error) string {
+	if reason := notify.QQFailureReason(err); reason != "" {
+		return reason
+	}
+	if err == nil {
+		return "连接已关闭"
+	}
+	return "连接中断"
+}
+
+func (a *Service) consumeQQ(ctx context.Context, msg notify.QQMessage) error {
+	q := &a.qq
+	q.Lock()
+	if q.running != ctx {
+		q.Unlock()
+		return context.Canceled
+	}
+	s := q.session
+	for _, id := range s.Seen {
+		if id == msg.ID {
+			q.Unlock()
+			return nil
+		}
+	}
+	first := len(s.Seen) == 0
+	s.Seen = append(s.Seen, msg.ID)
+	s.Seen = s.Seen[max(0, len(s.Seen)-256):]
+	if err := a.saveQQ(s); err != nil {
+		q.Unlock()
+		return err
+	}
+	q.Unlock()
+	a.mu.Lock()
+	answer, err := a.run(ctx, input{Action: "chat", Text: msg.Text}, "qq", first)
+	a.mu.Unlock()
+	if err != nil {
+		answer = "处理未完成，请在日序中检查记录后重试。"
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	reply := a.qqReply
+	if reply == nil {
+		reply = notify.QQReply
+	}
+	if err = reply(ctx, s.Config, msg.ID, fmt.Sprintf("%.2000s", answer)); err != nil {
+		q.Lock()
+		if q.running == ctx {
+			q.problem = "QQ 回复发送失败，请检查连接状态"
+		}
+		q.Unlock()
+	} else {
+		q.Lock()
+		if q.running == ctx {
+			q.problem = ""
+		}
+		q.Unlock()
+	}
+	return nil
+}
+
+func (a *Service) SendQQReminder(ctx context.Context, c notify.Config, text string) error {
+	q := &a.qq
+	q.Lock()
+	session, run := q.session, q.running
+	q.Unlock()
+	if run == nil || session.Config.OpenID != c.OpenID || session.Config.Target != c.Target {
+		return notify.Send(ctx, "qq", c, strings.TrimSpace(text))
+	}
+	return notify.Send(ctx, "qq", session.Config, strings.TrimSpace(text))
+}

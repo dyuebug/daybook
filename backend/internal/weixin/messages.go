@@ -98,8 +98,8 @@ func (c Client) Updates(ctx context.Context, account Account, cursor string) ([]
 		if ctx.Err() != nil {
 			return nil, cursor, ctx.Err()
 		}
-		m.Text = strings.TrimSpace(strings.Join(text, "\n"))
-		if m.Text != "" || m.Name != "" {
+		m.Text = strings.Join(text, "\n")
+		if strings.TrimSpace(m.Text) != "" || m.Name != "" {
 			messages = append(messages, m)
 		}
 	}

@@ -61,6 +61,8 @@ func (c Config) Serve(wrap func(api http.Handler, local bool) http.Handler) erro
 	}
 	a.assistant.RestoreWechat()
 	defer a.assistant.StopWechat()
+	a.assistant.RestoreQQ()
+	defer a.assistant.StopQQ()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go a.reminders.Run(ctx, a.assistant.SendReminder)

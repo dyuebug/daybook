@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"daybook/backend/internal/notify"
 	"daybook/backend/internal/records"
 	"daybook/backend/internal/storage"
 	"daybook/backend/internal/webapi"
@@ -22,24 +23,31 @@ type Service struct {
 	DB             *sql.DB
 	mu             sync.Mutex
 	wx             wechatRuntime
+	qq             qqRuntime
 	modelTransport http.RoundTripper
+	qqReply        func(context.Context, notify.Config, string, string) error
 }
 
 type input struct {
 	Action, Agent, Model, Welcome, Code, Text, Name, Data, Title, Date, Time string
+	Provider, BaseURL, APIKey                                                string
+	ClearAPIKey                                                              bool
 	ID                                                                       json.RawMessage
 	Enabled                                                                  bool
 }
 
 type workspace struct {
 	state
-	Wechat   wechatView       `json:"wechat"`
-	Agents   []profile        `json:"agents"`
-	Docs     []records.Record `json:"docs"`
-	Tasks    []records.Record `json:"tasks"`
-	Commands []commandInfo    `json:"commands"`
-	Messages []chatLine       `json:"messages,omitempty"`
-	Document *records.Record  `json:"document,omitempty"`
+	Wechat       wechatView       `json:"wechat"`
+	QQ           qqView           `json:"qq"`
+	ModelService modelServiceView `json:"modelService"`
+	Models       []string         `json:"models,omitempty"`
+	Agents       []profile        `json:"agents"`
+	Docs         []records.Record `json:"docs"`
+	Tasks        []records.Record `json:"tasks"`
+	Commands     []commandInfo    `json:"commands"`
+	Messages     []chatLine       `json:"messages,omitempty"`
+	Document     *records.Record  `json:"document,omitempty"`
 }
 
 // ServeHTTP 只在路由层完成本机权限校验后调用。操作成功时返回最新工作台。
@@ -71,6 +79,11 @@ func (a *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out.Wechat = a.wechatStatus()
+	out.QQ = a.qqStatus()
+	if out.ModelService, err = a.modelService(out.Model); err != nil {
+		webapi.Fail(w, 500, err.Error())
+		return
+	}
 	webapi.Reply(w, out)
 }
 
@@ -79,6 +92,55 @@ func (a *Service) applyAction(ctx context.Context, in input, out *workspace) err
 	switch in.Action {
 	case "login", "poll", "cancel", "disconnect", "notify":
 		return a.wechatAction(ctx, in)
+	case "qq-disconnect":
+		return a.disconnectQQ()
+	case "qq-connect":
+		return a.connectQQ()
+	case "model-service":
+		c := modelServiceConfig{Provider: in.Provider, BaseURL: in.BaseURL, Model: in.Model, APIKey: in.APIKey}
+		if c.APIKey == "" && !in.ClearAPIKey {
+			c.APIKey = "__KEEP__"
+		}
+		if err := a.saveModelService(c); err != nil {
+			return err
+		}
+		s, err := a.readState()
+		if err != nil {
+			return err
+		}
+		s.Model = c.Model
+		return a.saveSession(s, nil)
+	case "model-test":
+		s, err := a.readState()
+		if err != nil {
+			return err
+		}
+		_, err = a.askModel(ctx, s.Model, []modelLine{{Role: "user", Content: "请只回复：连接成功"}})
+		return err
+	case "model-list":
+		c := modelServiceConfig{Provider: in.Provider, BaseURL: in.BaseURL, Model: in.Model, APIKey: in.APIKey}
+		if c.APIKey == "" {
+			previous, err := a.readModelService(c.Model)
+			if err == nil && previous.Provider == c.Provider && previous.BaseURL == strings.TrimRight(strings.TrimSpace(c.BaseURL), "/") {
+				c.APIKey = previous.APIKey
+			}
+		}
+		models, err := a.fetchModels(ctx, c)
+		if err != nil {
+			return err
+		}
+		out.Models = models
+		return nil
+	case "model-service-clear":
+		if _, err := a.DB.Exec("DELETE FROM prefs WHERE key='assistant.model-service'"); err != nil {
+			return err
+		}
+		s, err := a.readState()
+		if err != nil {
+			return err
+		}
+		s.Model = ""
+		return a.saveSession(s, nil)
 	case "task":
 		if in.Time != "" && in.Date+" "+in.Time <= time.Now().Format("2006-01-02 15:04") {
 			return errors.New("提醒时间已过")

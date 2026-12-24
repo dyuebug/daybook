@@ -129,6 +129,19 @@ func TestDirectMessages(t *testing.T) {
 	}
 }
 
+func TestUpdatesPreserveNoteWhitespace(t *testing.T) {
+	client := Client{transport: responder(func(*http.Request) string {
+		return `{"get_updates_buf":"next","msgs":[
+			{"message_type":1,"from_user_id":"owner","message_id":1,"item_list":[{"type":1,"text_item":{"text":"记一下：\n  保留原文。  \n"}}]},
+			{"message_type":1,"from_user_id":"owner","message_id":2,"item_list":[{"type":1,"text_item":{"text":" \n\t "}}]}
+		]}`
+	})}
+	messages, _, err := client.Updates(context.Background(), account, "prev")
+	if err != nil || len(messages) != 1 || messages[0].Text != "记一下：\n  保留原文。  \n" {
+		t.Fatalf("微信应保留笔记空白且忽略空消息，messages=%+v err=%v", messages, err)
+	}
+}
+
 func TestErrorBoundaries(t *testing.T) {
 	ctx := context.Background()
 	for _, resp := range []string{`{"errcode":-14,"errmsg":"fake-token"}`, `{"ret":-5,"errmsg":"fake-token"}`, "fake-token", strings.Repeat("x", (2<<20)+1)} {

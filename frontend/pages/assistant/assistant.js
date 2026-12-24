@@ -9,7 +9,7 @@ async function attachment({ name, text, file }, model) {
   if (file.name) {
     if (!file.size) throw new Error('文件为空，请重新选择。')
     if (/\.(png|jpe?g)$/i.test(file.name)) {
-      if (!model) throw new Error('请在 Agent 助手中先配置本机视觉模型。')
+      if (!model) throw new Error('请先在设置中配置支持视觉输入的模型服务。')
       if (file.size > 2 * 1024 * 1024) throw new Error('图片不能超过 2 MiB。')
       return { action: 'image', name, data: base64(new Uint8Array(await file.arrayBuffer())) }
     }
@@ -33,6 +33,8 @@ const success = {
   task: '待办已添加',
   done: '任务状态已更新',
   disconnect: '已断开微信',
+  'qq-connect': 'QQ 助手已连接',
+  'qq-disconnect': '已停止 QQ 对话',
   cancel: '已取消连接',
   notify: '微信提醒设置已更新',
 }
@@ -66,11 +68,11 @@ export function openAssistant(view) {
   }
   function chrome() {
     const [label, symbol, description] = tabs[tab]
-    find('.wx-side').innerHTML = sidebar(tab, state?.wechat)
+    find('.wx-side').innerHTML = sidebar(tab, state?.wechat, state?.qq)
     find('.wx-head').innerHTML = `<h1>${icon(symbol, 15)}${label}</h1><small>${description}</small>
       <button type="button" data-wx="refresh" aria-label="刷新助手" title="刷新助手">${icon('refresh-cw', 15)}</button>`
     alignMenu()
-    document.title = label + ' · 微信助手 · 日序'
+    document.title = label + ' · 日序助手 · 日序'
   }
   function alignMenu() {
     const nav = find('.wx-side nav')
@@ -106,7 +108,7 @@ export function openAssistant(view) {
     clearTimeout(timer)
     if (tab === 'connect' && ['wait', 'scaned'].includes(state?.wechat.status)) {
       timer = setTimeout(() => run({ action: 'poll' }, true), 900)
-    } else if (state?.wechat.status === 'connected' && ['connect', 'agent', 'logs'].includes(tab)) {
+    } else if ((state?.wechat.status === 'connected' || state?.qq.status === 'connected') && ['connect', 'agent', 'logs'].includes(tab)) {
       timer = setTimeout(() => (document.hidden ? schedule() : run(undefined, true)), 10000)
     }
   }
@@ -130,22 +132,22 @@ export function openAssistant(view) {
       if (body?.action === 'upload') body = await attachment(body, state.model)
       const data = await api('assistant', body, undefined, signal)
       if (signal.aborted) return
-      if (!data?.wechat) throw new Error('助手状态读取失败，请刷新后重试。')
+      if (!data?.wechat || !data?.qq) throw new Error('助手状态读取失败，请刷新后重试。')
       const old = state
       state = data
       if (background && tab === 'connect') {
         if (find('.wx-feedback').getAttribute('role') === 'alert') feedback()
-        if (JSON.stringify(old.wechat) !== JSON.stringify(data.wechat)) {
+        if (JSON.stringify(old.wechat) !== JSON.stringify(data.wechat) || JSON.stringify(old.qq) !== JSON.stringify(data.qq)) {
           feedback()
           paint()
         }
       } else if (background) {
         // 仅更新收到的消息，保留编辑中的欢迎语、草稿和搜索条件。
-        if (old.wechat.status !== data.wechat.status) chrome()
+        if (old.wechat.status !== data.wechat.status || old.qq.status !== data.qq.status) chrome()
         if (tab === 'logs' && JSON.stringify(old.logs) !== JSON.stringify(data.logs)) logs()
         if (tab === 'agent') updateChat(old)
       } else if (body?.action === 'chat') {
-        if (old.wechat.status !== data.wechat.status) chrome()
+        if (old.wechat.status !== data.wechat.status || old.qq.status !== data.qq.status) chrome()
         updateChat(old)
         if (!keepDraft) find('#wx-chat').reset()
         focusChat = true
@@ -195,6 +197,7 @@ export function openAssistant(view) {
     if (wx === 'refresh') return run()
     if (wx === 'chat' || Object.hasOwn(tabs, wx)) return select(wx)
     if (wx === 'disconnect' && !confirm('断开微信并停止接收微信消息和发送微信提醒？')) return
+    if (wx === 'qq-disconnect' && !confirm('停止 QQ 对话接收？QQ 通知提醒仍保持可用。')) return
     if (wx === 'clear' && !confirm('确定清空当前对话上下文？本次对话不会归档。')) return
     if (wx === 'new' || wx === 'clear') return run({ action: 'chat', text: '/' + wx }, false, true)
     if (wx === 'session') return run({ action: wx, id })

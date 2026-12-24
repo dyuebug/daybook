@@ -28,7 +28,7 @@
 | `/api/info`、`/api/list`、`/api/metrics` | GET | 服务时间与权限、记录、统计 |
 | `/api/save`、`/api/check`、`/api/delete` | POST | 保存、打卡、删除 |
 | `/api/settings` | GET、POST | 仅本机管理通知、目标、订阅和配对 |
-| `/api/assistant` | GET、POST | 仅本机读取助手工作区、管理微信、对话与导入资料 |
+| `/api/assistant` | GET、POST | 仅本机读取助手工作区、管理微信和 QQ 对话、模型服务、会话与导入资料 |
 | `/api/qq/assistant` | POST | 仅本机设置、更新或清除助手凭据和可选的添加二维码 |
 | `/api/qq/bind` | POST | 仅本机，按行返回 JSON 绑定事件 |
 | `/calendar/{token}.ics` | GET | 按独立订阅令牌读取日历 |
@@ -47,7 +47,7 @@ frontend/index.html
 backend/server.go → routes.go
   ├─ webapi  校验来源、请求标识与配对码
   │   ├─ records    记录读写、打卡与统计
-  │   ├─ assistant  本机助手、微信会话 → records、weixin
+  │   ├─ assistant  本机助手、微信与 QQ 会话 → records、weixin、notify
   │   └─ reminders  本机设置、渠道与投递 → notify
   └─ ical    校验独立订阅令牌、分批编码
 ```
@@ -69,11 +69,11 @@ backend/server.go → routes.go
 - `qq_assistant.go` 维护受保护的本机凭据。解绑只移除接收目标。`qq_binding.go` 仅在绑定期间接收事件。内置模式测试通过后把目标保留在内存中 5 分钟，页面提交一次性凭证确认。配置、绑定、测试、确认和解绑共享 QQ 互斥控制。
 - `channels.go` 解析投递配置。内置模式仅保存 AppID、目标类型、OpenID 和助手标志，发送时核对 AppID 并补齐密钥。自定义渠道兼容原有格式。QQ 群接收目标不授予群成员读写记录的权限。
 
-### 微信助手
+### 微信与 QQ 助手
 
-`backend/internal/assistant` 处理网页与微信共用的对话、指令、资料和待办。配置、会话存档与连接状态使用 prefs，任务和文档使用 records。扫码、模型推理和长轮询期间均不持有数据库连接。
+`backend/internal/assistant` 处理网页、微信与 QQ 共用的对话、指令、资料和待办。配置、会话存档与连接状态使用 prefs，任务和文档使用 records。扫码、模型推理和长轮询期间均不持有数据库连接。
 
-`inbox.go` 仅接受扫码人私聊。先保存最近 256 个消息编号再执行指令，防止重投造成重复写入。若在持久化编号后意外退出，指令可能没有执行，需先查看记录再补发。微信回复和提醒分别授权，断开或换绑会使旧队列失效。恢复流程与操作说明见 [微信助手](assistant.md)。
+`inbox.go` 和 `qq.go` 仅接受绑定人的私聊。QQ 接收在 `notify/qq_chat.go` 通过长连接运行，使用有限队列、心跳与重连。微信和 QQ 均先保存最近 256 个消息编号再执行指令，防止重投造成重复写入。若在持久化编号后意外退出，指令可能没有执行，需先查看记录再补发。QQ 群聊只可作为提醒目标，不能访问个人助手数据。用户停止 QQ 对话后，停止状态持久化，后端重启不会自行恢复。回复、提醒和接收生命周期独立管理。恢复流程与操作说明见 [助手说明](assistant.md) 和 [QQ 通知设置](notifications.md#日序小助手)。
 
 ## 本地使用边界
 

@@ -2,7 +2,7 @@ import { esc, icon } from '../../shared/ui.js'
 import { s } from '../../shared/state.js'
 
 export const tabs = {
-  connect: ['微信 bot 连接', 'link-2', '扫码连接与提醒设置'],
+  connect: ['消息渠道', 'link-2', '微信与 QQ 对话连接'],
   agent: ['Agent 助手', 'brain', '日程管理与学习问答'],
   sessions: ['对话存储', 'clipboard-list', '查看已保存的对话'],
   docs: ['文档管理', 'book-open', '导入学习资料与链接'],
@@ -33,11 +33,23 @@ const stamp = (at) =>
 const empty = (text) => `<p class="wx-empty">${text}</p>`
 const heading = (name, text) => `<h2>${icon(name, 16)}${text}</h2>`
 
-export function sidebar(tab, wechat) {
-  const active = wechat?.status === 'connected'
-  const state = wechat ? statusText[wechat.status] || '未知状态' : '读取中'
-  return `<div class="wx-brand">${chatIcon}微信助手<span>Beta</span></div>
-    <nav aria-label="微信助手导航">${Object.entries(tabs)
+export function sidebar(tab, wechat, qq) {
+  const wechatActive = wechat?.status === 'connected'
+  const qqActive = qq?.status === 'connected'
+  const active = wechatActive || qqActive
+  const state =
+    wechatActive && qqActive
+      ? '微信与 QQ 已连接'
+      : wechatActive
+        ? '微信已连接'
+        : qqActive
+          ? 'QQ 已连接'
+          : wechat
+            ? statusText[wechat.status] || '未知状态'
+            : '读取中'
+  const available = active ? '对话助手可用' : '本机对话可用'
+  return `<div class="wx-brand">${chatIcon}日序助手<span>Beta</span></div>
+    <nav aria-label="日序助手导航">${Object.entries(tabs)
       .map(
         ([id, [label, name]]) =>
           `<button type="button" data-tab="${id}" ${tab === id ? 'aria-current="page"' : ''}>${icon(name, 16)}${label}</button>`,
@@ -45,7 +57,7 @@ export function sidebar(tab, wechat) {
       .join('')}</nav>
     <a href="#home">${icon('arrow-left', 16)}返回日序</a>
     <button type="button" data-wx="connect" class="wx-state ${active ? 'wx-live' : ''}">${chatIcon}
-    <span>${state}<small>${active ? '微信对话可用' : '本机对话可用'}</small></span>${icon('chevron-right', 15)}</button>`
+    <span>${state}<small>${available}</small></span>${icon('chevron-right', 15)}</button>`
 }
 
 function help({ welcome, commands }) {
@@ -64,17 +76,17 @@ function help({ welcome, commands }) {
       .join('')}</div>
     <h3>Bot 首条自动回复</h3>
     <div class="wx-welcome">${esc(welcome) || '尚未设置欢迎语'}</div>
-    <p>${welcome ? '扫码登录后，助手会在收到首条微信消息时发送这段引导语。' : '可以在「Agent 助手」中设置首条自动回复。'}</p>
+    <p>${welcome ? '微信或 QQ 私聊收到首条消息时，助手会发送这段引导语。' : '可以在「Agent 助手」中设置首条自动回复。'}</p>
     <h2 class="wx-lookup"><span aria-hidden="true">›_</span>指令速查</h2>
     <table class="wx-commands"><thead><tr><th scope="col">指令</th><th scope="col">说明</th></tr></thead>
     <tbody>${(commands || []).map((c) => `<tr><td><code>${esc(c.command)}</code></td><td>${esc(c.description)}</td></tr>`).join('')}</tbody></table>`
 }
 
-function connection({ wechat: w }) {
+function connection({ wechat: w, qq }) {
   const active = w.status === 'connected'
   const waiting = ['wait', 'scaned', 'need_verifycode'].includes(w.status)
   const verify = w.status === 'need_verifycode'
-  return `${heading('smartphone', active ? '微信已连接' : '扫码连接微信')}
+  return `${heading('smartphone', '微信助手')}
     <p>请使用自己的微信账号。连接后，该账号可以通过私聊查询日程、操作待办和查看助手资料。请保持日序后端运行。</p>
     ${w.error ? `<p role="alert">${esc(w.error)}</p>` : ''}
     ${waiting && w.qr ? '<canvas class="wx-qr" role="img" aria-label="微信登录二维码"></canvas>' : ''}
@@ -86,14 +98,19 @@ function connection({ wechat: w }) {
         ? `<h3>微信任务提醒</h3><p>${w.canNotify ? '开启后，日序将通过微信发送已开启提醒的事项。' : '请先给微信助手发一条私聊消息，再刷新连接状态。'}</p>
       ${w.canNotify || w.notify ? action('notify', w.notify ? '关闭微信提醒' : '开启微信提醒') : ''}`
         : ''
-    }`
+    }
+    <hr><h2>QQ 助手</h2><p>${qq?.target ? `已绑定${qq.target === 'group' ? 'QQ群' : 'QQ私聊'}。` : '请先在「设置 → QQ」配置日序机器人并绑定私聊。群聊绑定仍可用于通知提醒。'}</p>
+    ${qq?.error ? `<p role="alert">${esc(qq.error)}</p>` : ''}
+    <p role="status">连接状态：${statusText[qq?.status] || (qq?.status === 'error' ? '连接异常' : '未连接')}</p>
+    <div class="wx-actions">${action(qq?.status === 'connected' ? 'qq-disconnect' : 'qq-connect', qq?.status === 'connected' ? '停止 QQ 对话' : '连接 QQ 助手', qq?.status === 'connected' ? 'wx-danger' : 'wx-primary')}</div>
+    <p>QQ 助手当前仅支持已绑定私聊的文本消息。为保护个人日程，暂不开放群聊对话。附件暂不处理。停止对话不会关闭 QQ 提醒。</p>`
 }
 
 export function messages(items) {
   return (items || [])
     .map(
       (m) => `<div class="wx-message">
-    <small>${m.role === 'user' ? '我' : '助手'} · ${m.source === 'wechat' ? '微信' : '本机'} · ${stamp(m.at)}</small><div>${esc(m.text)}</div></div>`,
+    <small>${m.role === 'user' ? '我' : '助手'} · ${m.source === 'wechat' ? '微信' : m.source === 'qq' ? 'QQ' : '本机'} · ${stamp(m.at)}</small><div>${esc(m.text)}</div></div>`,
     )
     .join('')
 }
@@ -101,10 +118,11 @@ export function messages(items) {
 function agent({ agent, agents, model, welcome, current }) {
   return `<form id="wx-config">
     <div class="wx-fields"><label>处理 Agent<select name="agent">${agents.map(({ name }) => `<option ${name === agent ? 'selected' : ''}>${esc(name)}</option>`).join('')}</select></label>
-    <label>本机 Ollama 模型（可选）<input name="model" value="${esc(model)}" placeholder="留空使用本地指令" maxlength="120" autocomplete="off"></label></div>
+    <p>模型服务在「设置 → Agent 助手模型服务」中配置${model ? `，当前模型为 ${esc(model)}` : '。未配置时仍可使用本地指令和资料检索'}。</p></div>
     <details><summary>Bot 首条自动回复</summary><label>欢迎语<textarea name="welcome" rows="2" maxlength="500" placeholder="留空关闭首条自动回复">${esc(welcome)}</textarea></label></details>
-    <div class="wx-actions">${send('保存设置')}<small>未配置模型时支持日程指令和资料检索。图片识别需要视觉模型。</small></div></form>
+    <div class="wx-actions">${send('保存设置')}<small>图片识别需要支持视觉输入的模型。</small></div></form>
     <div class="wx-actions wx-bar">${heading('send', '本机对话')}${action('new', '保存并新建')}${action('clear', '清空上下文')}</div>
+    <p>${model ? '可直接说「帮我添加待办，明天复习英语」或「记一下：今天的学习心得……」。每条消息处理一项创建操作，成功后会显示保存结果。' : '自然语言创建待办和记录笔记需要先在设置中配置模型服务，当前可使用 /task、/note 等本地指令。'}</p>
     <div id="wx-current" role="log">${messages(current) || empty('试试「今日待办」或「/docs 关键词」。')}</div>
     <form id="wx-chat"><textarea name="text" aria-label="发送消息" rows="3" required placeholder="输入问题或指令，发送 /help 查看用法"></textarea>
     <div class="wx-actions"><small>Ctrl + Enter 发送</small>${send('发送消息')}</div></form>`

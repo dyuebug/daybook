@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"daybook/backend/internal/storage"
 	"daybook/backend/internal/testutil"
 )
 
@@ -170,5 +171,89 @@ func TestAssistantAPIModel(t *testing.T) {
 	testutil.Request(t, a, "/api/assistant", `{"action":"chat","text":"继续"}`, 400)
 	if calls != 3 || len(assistantRequest(t, a, "").Current) != 2 {
 		t.Fatal("模型失败后不应更新对话")
+	}
+}
+
+func TestAssistantModelServiceSettingsAndOpenAI(t *testing.T) {
+	a := testApp(t)
+	requests := 0
+	a.modelTransport = assistantTransport(func(r *http.Request) (*http.Response, error) {
+		defer r.Body.Close()
+		if r.URL.String() != "https://model.example/v1/chat/completions" || r.Header.Get("Authorization") != "Bearer secret-model-key" {
+			t.Fatal("OpenAI 兼容请求地址或鉴权错误")
+		}
+		var body struct {
+			Model    string `json:"model"`
+			Messages []struct {
+				Role    string `json:"role"`
+				Content string `json:"content"`
+			} `json:"messages"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Model != "gpt-test" || len(body.Messages) != 1 {
+			t.Fatal("OpenAI 兼容请求格式错误")
+		}
+		requests++
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"choices":[{"message":{"content":"连接成功"}}]}`))}, nil
+	})
+	w := testutil.Request(t, a, "/api/assistant", `{"action":"model-service","provider":"openai","baseUrl":"https://model.example/v1","model":"gpt-test","apiKey":"secret-model-key"}`, 200)
+	if strings.Contains(w.Body.String(), "secret-model-key") {
+		t.Fatal("模型服务 API 不应回传 API Key")
+	}
+	var state workspace
+	if err := json.Unmarshal(w.Body.Bytes(), &state); err != nil || state.Model != "gpt-test" || !state.ModelService.APIKeySet || state.ModelService.Provider != "openai" {
+		t.Fatal("模型服务未保存或安全状态未返回")
+	}
+	if storage.Pref(a.DB, "assistant.model-service") == "" || storage.Pref(a.DB, "assistant.model-service") == "secret-model-key" {
+		t.Fatal("API Key 未以凭据格式保存")
+	}
+	testutil.Request(t, a, "/api/assistant", `{"action":"model-test"}`, 200)
+	if requests != 1 {
+		t.Fatal("模型服务测试未发出请求")
+	}
+	w = testutil.Request(t, a, "/api/assistant", `{"action":"model-service","provider":"openai","baseUrl":"https://model.example/v1","model":"gpt-test"}`, 200)
+	if !strings.Contains(w.Body.String(), `"apiKeySet":true`) {
+		t.Fatal("留空时应保留已保存的 API Key")
+	}
+	w = testutil.Request(t, a, "/api/assistant", `{"action":"model-service","provider":"openai","baseUrl":"https://model.example/v1","model":"gpt-test","clearAPIKey":true}`, 200)
+	if strings.Contains(w.Body.String(), `"apiKeySet":true`) {
+		t.Fatal("清除操作未删除 API Key")
+	}
+	testutil.Request(t, a, "/api/assistant", `{"action":"model-service","provider":"openai","baseUrl":"http://model.example/v1","model":"gpt-test"}`, 400)
+	w = testutil.Request(t, a, "/api/assistant", `{"action":"model-service-clear"}`, 200)
+	if strings.Contains(w.Body.String(), `"model":"gpt-test"`) {
+		t.Fatal("清除模型服务后仍返回原模型")
+	}
+}
+
+func TestAssistantModelListProvidersAndValidation(t *testing.T) {
+	a := testApp(t)
+	requests := 0
+	a.modelTransport = assistantTransport(func(r *http.Request) (*http.Response, error) {
+		requests++
+		var body string
+		switch r.URL.String() {
+		case "http://127.0.0.1:11434/api/tags":
+			body = `{"models":[{"name":"qwen2.5:7b"},{"name":"bad..id"}]}`
+		case "https://model.example/v1/models":
+			if r.Header.Get("Authorization") != "Bearer list-key" {
+				t.Fatal("OpenAI 兼容模型列表缺少 Bearer Key")
+			}
+			body = `{"data":[{"id":"gpt-test"},{"id":"bad..id"}]}`
+		default:
+			t.Fatalf("模型列表请求地址错误：%s", r.URL.String())
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})
+	ollama := assistantRequest(t, a, `{"action":"model-list","provider":"ollama"}`)
+	if len(ollama.Models) != 1 || ollama.Models[0] != "qwen2.5:7b" {
+		t.Fatal("Ollama 模型列表解析错误")
+	}
+	openai := assistantRequest(t, a, `{"action":"model-list","provider":"openai","baseUrl":"https://model.example/v1","apiKey":"list-key"}`)
+	if len(openai.Models) != 1 || openai.Models[0] != "gpt-test" {
+		t.Fatal("OpenAI 兼容模型列表解析错误")
+	}
+	testutil.Request(t, a, "/api/assistant", `{"action":"model-list","provider":"openai","baseUrl":"http://model.example/v1"}`, 400)
+	if requests != 2 {
+		t.Fatal("不安全地址不应发送模型列表请求")
 	}
 }

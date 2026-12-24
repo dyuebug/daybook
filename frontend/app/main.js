@@ -7,11 +7,12 @@ import { templates } from '../pages/home/overview.js'
 import { chooser, editor, saveRecord } from '../pages/records/editor.js'
 import { search } from '../pages/records/list.js'
 import { writer, writingSession } from '../pages/notebook/writer.js'
-import { saveSettings, settingsAction, tests } from '../pages/settings/channels.js'
+import { autoFetchModelChoices, saveSettings, settingsAction, tests } from '../pages/settings/channels.js'
 import { closeBinding, error, modal, show, toast } from './dialog.js'
 import { go, navigate, render } from './navigation.js'
 
 let editing, writing
+let modelFetchTimer
 
 async function init(code) {
   Object.assign(s, await startSession(code))
@@ -20,12 +21,43 @@ async function init(code) {
 }
 async function update(path, body, msg) {
   await api(path, body)
+  if (path === 'assistant' && ['model-service', 'model-service-clear'].includes(body.action)) {
+    delete s.modelServiceDraft
+    s.modelChoices = []
+  }
   if (path === 'settings' && body.kind) delete tests[body.kind]
   modal.close()
   if (path === 'settings') Object.assign(s, await api('info'))
   await render()
   toast(msg)
 }
+
+function rememberModelServiceDraft(event) {
+  const form = event.target.form
+  if (form?.id !== 'model-service') return
+  s.modelServiceDraft = {
+    provider: form.elements.provider.value,
+    baseUrl: form.elements.baseUrl.value,
+    model: form.elements.model.value,
+  }
+  if (['provider', 'baseUrl', 'apiKey'].includes(event.target.name)) {
+    s.modelChoices = []
+    $('#model-choice')?.replaceChildren(new Option('请选择模型', ''))
+  }
+}
+document.addEventListener('input', rememberModelServiceDraft)
+document.addEventListener('change', (event) => {
+  const form = event.target.form
+  if (form?.id === 'model-service' && event.target.id === 'model-choice') {
+    form.elements.model.value = event.target.value
+    rememberModelServiceDraft(event)
+    return
+  }
+  rememberModelServiceDraft(event)
+  if (form?.id !== 'model-service' || !['provider', 'baseUrl', 'apiKey'].includes(event.target.name)) return
+  clearTimeout(modelFetchTimer)
+  modelFetchTimer = setTimeout(() => autoFetchModelChoices(form), 350)
+})
 
 function openEditor(k, r = {}) {
   editing = { kind: k, ...r }

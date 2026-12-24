@@ -64,4 +64,5 @@ module.exports = async function assistantSmoke(page, snap) {
   await page.setViewportSize({ width: 1212, height: 768 })
   await page.click('#assistant a[href="#home"]')
   await page.waitForSelector('#view :text("整理错题集")')
+  await require('./agent-smoke.cjs')(page, snap)
 }

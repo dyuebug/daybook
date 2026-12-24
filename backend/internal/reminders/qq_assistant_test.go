@@ -21,7 +21,7 @@ const (
 	assistantPath  = "/api/qq/assistant"
 	assistantSetup = `{"appId":"897654321","secret":"assistant-secret"}`
 	assistantClear = `{"clear":true}`
-	assistantBind  = `{"assistant":true,"target":"group"}`
+	assistantBind  = `{"assistant":true,"target":"c2c"}`
 )
 
 func checkAssistantPublic(t *testing.T, body string) {
@@ -57,6 +57,9 @@ func TestQQAssistantSetup(t *testing.T) {
 	a := testService(t)
 	checkAssistantState(t, a, false, false)
 	request(t, a, bindPath, assistantBind, 400)
+	if body := request(t, a, bindPath, `{"assistant":true,"target":"group"}`, 400).Body.String(); !strings.Contains(body, "仅支持绑定私聊") {
+		t.Fatal("群聊助手应被拒绝")
+	}
 	request(t, a, assistantPath, assistantSetup, 403, "X-Daybook", "")
 	request(t, a, assistantPath, `{"appId":"123"}`, 400)
 
@@ -120,7 +123,7 @@ func TestQQAssistantLifecycle(t *testing.T) {
 	a := testService(t)
 	const settings = "/api/settings"
 	request(t, a, assistantPath, assistantSetup, 200)
-	for _, target := range []string{"group", "c2c"} {
+	for _, target := range []string{"c2c"} {
 		calls := 0
 		checkSend := func(_ context.Context, kind string, c notify.Config, msg string) error {
 			want := notify.TestMessage
@@ -191,17 +194,17 @@ func TestQQAssistantPreservesCustomChannel(t *testing.T) {
 	a.testSender = func(context.Context, string, notify.Config, string) error {
 		return errors.New("assistant-secret")
 	}
-	if bindAssistant(t, a, "group") != "" {
+	if bindAssistant(t, a, "c2c") != "" {
 		t.Fatal("issued ticket after failed delivery")
 	}
 	a.testSender = func(context.Context, string, notify.Config, string) error { return nil }
-	connect := bindAssistant(t, a, "group")
+	connect := bindAssistant(t, a, "c2c")
 	if connect == "" {
 		t.Fatal("missing ticket")
 	}
 	a.qqPending.expires = time.Now().Add(-time.Second)
 	request(t, a, settings, connect, 400)
-	connect = bindAssistant(t, a, "group")
+	connect = bindAssistant(t, a, "c2c")
 	if connect == "" {
 		t.Fatal("missing replacement ticket")
 	}

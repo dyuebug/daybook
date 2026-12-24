@@ -270,6 +270,9 @@ func (a *Service) StopWechat() {
 
 // SendReminder 由调度器调用。微信提醒只能发给当前已授权的会话。
 func (a *Service) SendReminder(ctx context.Context, kind string, c notify.Config, text string) error {
+	if kind == "qq" {
+		return a.SendQQReminder(ctx, c, text)
+	}
 	if kind != "wechat" {
 		return notify.Send(ctx, kind, c, text)
 	}

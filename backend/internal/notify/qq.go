@@ -181,6 +181,10 @@ func (q *qqClient) invalidateToken(token string) {
 }
 
 func (q *qqClient) send(ctx context.Context, c Config, text string) error {
+	return q.sendMessage(ctx, c, text, "")
+}
+
+func (q *qqClient) sendMessage(ctx context.Context, c Config, text, id string) error {
 	token, err := q.accessToken(ctx, c)
 	if err != nil {
 		return err
@@ -189,9 +193,13 @@ func (q *qqClient) send(ctx context.Context, c Config, text string) error {
 	if c.Target == "c2c" {
 		path = "/v2/users/"
 	}
-	reply, err := q.request(ctx, http.MethodPost, path+c.OpenID+"/messages", token, map[string]any{
+	payload := map[string]any{
 		"msg_type": 0, "content": hookText("", text),
-	})
+	}
+	if id != "" {
+		payload["msg_id"], payload["msg_seq"] = id, 1
+	}
+	reply, err := q.request(ctx, http.MethodPost, path+c.OpenID+"/messages", token, payload)
 	if err != nil {
 		err = qqRequestFailure("QQ 消息发送", reply, err)
 	} else if strings.TrimSpace(reply.ID) == "" {

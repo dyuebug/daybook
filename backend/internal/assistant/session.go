@@ -58,7 +58,10 @@ func (a *Service) run(ctx context.Context, in input, source string, first bool) 
 		if !knownAgent(in.Agent) || !validModel(in.Model) || utf8.RuneCountInString(in.Welcome) > 500 {
 			return "", errors.New("请选择有效助手，检查本机模型名称和欢迎语（最多 500 字）")
 		}
-		s.Agent, s.Model, s.Welcome = in.Agent, in.Model, strings.TrimSpace(in.Welcome)
+		s.Agent, s.Welcome = in.Agent, strings.TrimSpace(in.Welcome)
+		if in.Model != "" {
+			s.Model = in.Model
+		}
 		return "", a.saveSession(s, nil)
 	}
 	now := time.Now()
@@ -74,7 +77,7 @@ func (a *Service) run(ctx context.Context, in input, source string, first bool) 
 	case text == "/new" || text == "/clear":
 		answer, archive = s.resetConversation(text, now)
 	default:
-		answer, err = a.reply(ctx, &s, text, now)
+		answer, err = a.reply(ctx, &s, in.Text, now)
 	}
 	if err != nil {
 		if source != "wechat" {

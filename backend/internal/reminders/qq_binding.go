@@ -29,6 +29,10 @@ func (a *Service) qqBinding(w http.ResponseWriter, r *http.Request) {
 	defer a.pendingTests.Delete("qq")
 	c := notify.Config{AppID: input.AppID, Secret: input.Secret, Target: input.Target}
 	if input.Assistant {
+		if input.Target != "c2c" {
+			webapi.Fail(w, 400, "QQ 助手当前仅支持绑定私聊，避免群成员访问个人日程")
+			return
+		}
 		if input.AppID != "" || input.Secret != "" {
 			webapi.Fail(w, 400, "使用日序小助手时无需提供凭据")
 			return

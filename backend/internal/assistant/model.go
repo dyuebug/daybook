@@ -30,15 +30,35 @@ type modelLine struct {
 }
 
 func (a *Service) askModel(ctx context.Context, model string, lines []modelLine) (string, error) {
-	if model == "" || !validModel(model) {
-		return "", errors.New("请先在 Agent 助手中配置本机模型")
+	if model == "" || !modelName.MatchString(model) || strings.Contains(model, "..") {
+		return "", errors.New("请先在设置中配置 Agent 助手模型服务")
 	}
-	b, _ := json.Marshal(map[string]any{"model": model, "messages": lines, "stream": false, "options": map[string]int{"num_predict": 1200}})
-	req, err := http.NewRequestWithContext(ctx, "POST", "http://127.0.0.1:11434/api/chat", bytes.NewReader(b))
+	service, err := a.readModelService(model)
+	if err != nil {
+		return "", err
+	}
+	var endpoint string
+	var payload any
+	if service.Provider == "openai" {
+		endpoint = strings.TrimRight(service.BaseURL, "/") + "/chat/completions"
+		messages, convertErr := openAIMessages(lines)
+		if convertErr != nil {
+			return "", convertErr
+		}
+		payload = map[string]any{"model": service.Model, "messages": messages, "stream": false, "max_tokens": 1200}
+	} else {
+		endpoint = strings.TrimRight(service.BaseURL, "/") + "/api/chat"
+		payload = map[string]any{"model": service.Model, "messages": lines, "stream": false, "options": map[string]int{"num_predict": 1200}}
+	}
+	b, _ := json.Marshal(payload)
+	req, err := http.NewRequestWithContext(ctx, "POST", endpoint, bytes.NewReader(b))
 	if err != nil {
 		return "", err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if service.APIKey != "" && service.Provider == "openai" {
+		req.Header.Set("Authorization", "Bearer "+service.APIKey)
+	}
 	client := http.Client{
 		Transport:     a.modelTransport,
 		Timeout:       85 * time.Second,
@@ -46,14 +66,57 @@ func (a *Service) askModel(ctx context.Context, model string, lines []modelLine)
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", errors.New("本机模型未响应，请检查 Ollama 服务或稍后再试")
+		return "", errors.New("模型服务未响应，请检查地址、凭据和网络后重试")
 	}
 	defer resp.Body.Close()
-	var body struct{ Message modelLine }
-	if resp.StatusCode != 200 || json.NewDecoder(io.LimitReader(resp.Body, 256<<10)).Decode(&body) != nil || strings.TrimSpace(body.Message.Content) == "" {
+	var answer string
+	if service.Provider == "openai" {
+		var body struct {
+			Choices []struct {
+				Message modelLine `json:"message"`
+			} `json:"choices"`
+		}
+		if resp.StatusCode == http.StatusOK && json.NewDecoder(io.LimitReader(resp.Body, 256<<10)).Decode(&body) == nil && len(body.Choices) > 0 {
+			answer = body.Choices[0].Message.Content
+		}
+	} else {
+		var body struct{ Message modelLine }
+		if resp.StatusCode == http.StatusOK && json.NewDecoder(io.LimitReader(resp.Body, 256<<10)).Decode(&body) == nil {
+			answer = body.Message.Content
+		}
+	}
+	if strings.TrimSpace(answer) == "" {
 		return "", errors.New("模型未返回结果，请检查模型名称及所需的视觉能力")
 	}
-	return strings.TrimSpace(body.Message.Content), nil
+	return strings.TrimSpace(answer), nil
+}
+
+func openAIMessages(lines []modelLine) ([]map[string]any, error) {
+	out := make([]map[string]any, 0, len(lines))
+	for _, line := range lines {
+		var content any = line.Content
+		if len(line.Images) > 0 {
+			parts := []map[string]any{{"type": "text", "text": line.Content}}
+			for _, encoded := range line.Images {
+				data, err := base64.StdEncoding.DecodeString(encoded)
+				if err != nil {
+					return nil, errors.New("图片数据无效")
+				}
+				_, format, err := image.DecodeConfig(bytes.NewReader(data))
+				if err != nil || (format != "png" && format != "jpeg") {
+					return nil, errors.New("图片格式无效")
+				}
+				mime := "image/png"
+				if format == "jpeg" {
+					mime = "image/jpeg"
+				}
+				parts = append(parts, map[string]any{"type": "image_url", "image_url": map[string]string{"url": "data:" + mime + ";base64," + encoded}})
+			}
+			content = parts
+		}
+		out = append(out, map[string]any{"role": line.Role, "content": content})
+	}
+	return out, nil
 }
 
 func (a *Service) modelReply(ctx context.Context, s state, text string) (string, error) {

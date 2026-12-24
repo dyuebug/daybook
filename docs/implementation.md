@@ -38,9 +38,11 @@
 
 ### 助手与会话
 
-网页由 [http.go](../backend/internal/assistant/http.go) 处理，微信由 [inbox.go](../backend/internal/assistant/inbox.go) 接收。两端通过 [session.go](../backend/internal/assistant/session.go) 串行修改对话。网页遇到正在处理的消息会提示稍后重试。归档正文和索引同事务写入。
+网页由 [http.go](../backend/internal/assistant/http.go) 处理，微信由 [inbox.go](../backend/internal/assistant/inbox.go) 接收，QQ 长连接与消息生命周期由 [qq.go](../backend/internal/assistant/qq.go) 管理，传输适配位于 [qq_chat.go](../backend/internal/notify/qq_chat.go)。三个入口通过 [session.go](../backend/internal/assistant/session.go) 串行修改对话。网页遇到正在处理的消息会提示稍后重试。归档正文和索引同事务写入。
 
-[commands.go](../backend/internal/assistant/commands.go) 管理助手目录、帮助与指令分发。[tasks.go](../backend/internal/assistant/tasks.go) 解析日期和提醒，完成指令只允许修改待办。[documents.go](../backend/internal/assistant/documents.go) 限定助手文档标签，按命中位置取摘录。[model.go](../backend/internal/assistant/model.go) 处理本机模型调用，附件内容只作为资料。连接恢复和提醒授权见 [wechat.go](../backend/internal/assistant/wechat.go)。
+[commands.go](../backend/internal/assistant/commands.go) 管理助手目录、帮助与指令分发。[tasks.go](../backend/internal/assistant/tasks.go) 解析日期和提醒，完成指令只允许修改待办。[documents.go](../backend/internal/assistant/documents.go) 限定助手文档标签，按命中位置取摘录。[model.go](../backend/internal/assistant/model.go) 处理 Ollama 与 OpenAI 兼容模型调用，[model_service.go](../backend/internal/assistant/model_service.go) 校验、保护并读取服务配置，附件内容只作为资料。微信连接恢复与提醒授权见 [wechat.go](../backend/internal/assistant/wechat.go)，QQ 私聊绑定恢复与提醒分离见 [qq.go](../backend/internal/assistant/qq.go)。
+
+[actions.go](../backend/internal/assistant/actions.go) 在本地指令之后识别自然语言操作候选，只把当前消息与本地时间发给模型。模型返回单个结构化动作，后端验证动作类型、日期、时间、标题和正文后执行。待办通过 `saveTask` 与指令共用校验，笔记通过 `importDocument` 写入。扩展操作时同步更新动作结构、提示词、校验和执行分支，以及失败、不写入和多渠道去重测试。意图提取不使用历史对话或文档节选，附件仍不进入操作执行。
 
 ## 扩展与验证
 

@@ -109,25 +109,11 @@ func (q *qqClient) gateway(ctx context.Context, c Config) (string, string, error
 }
 
 func (q *qqClient) bind(ctx context.Context, c Config, ready func(string) error) (string, error) {
-	setup, cancel := context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
-	gateway, token, err := q.gateway(setup, c)
+	conn, interval, seq, err := q.openGateway(ctx, c)
 	if err != nil {
 		return "", err
-	}
-	conn, resp, err := websocket.Dial(setup, gateway, &websocket.DialOptions{HTTPClient: q.client})
-	if err != nil {
-		if resp != nil {
-			return "", fmt.Errorf("QQ 网关 WebSocket 握手失败（HTTP %d），请检查代理或手动填写 OpenID", resp.StatusCode)
-		}
-		return "", errors.New("无法建立 QQ 网关 WebSocket 连接，请检查网络和代理，或手动填写 OpenID")
 	}
 	defer conn.CloseNow()
-	conn.SetReadLimit(128 << 10)
-	interval, seq, err := identifyQQ(setup, conn, token)
-	if err != nil {
-		return "", err
-	}
 	n, err := rand.Int(rand.Reader, big.NewInt(100000000))
 	if err != nil {
 		return "", errors.New("无法生成绑定码，请重试")
@@ -139,6 +125,30 @@ func (q *qqClient) bind(ctx context.Context, c Config, ready func(string) error)
 		return "", errQQDisconnected
 	}
 	return waitQQ(wait, conn, interval, seq, c.Target, code)
+}
+
+func (q *qqClient) openGateway(ctx context.Context, c Config) (*websocket.Conn, time.Duration, *int64, error) {
+	setup, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	gateway, token, err := q.gateway(setup, c)
+	if err != nil {
+		return nil, 0, nil, err
+	}
+	conn, resp, err := websocket.Dial(setup, gateway, &websocket.DialOptions{HTTPClient: q.client})
+	if err != nil {
+		if resp != nil {
+			return nil, 0, nil, fmt.Errorf("QQ 网关 WebSocket 握手失败（HTTP %d），请检查代理或手动填写 OpenID", resp.StatusCode)
+		}
+		return nil, 0, nil, errors.New("无法建立 QQ 网关 WebSocket 连接，请检查网络和代理，或手动填写 OpenID")
+	}
+
+	conn.SetReadLimit(128 << 10)
+	interval, seq, err := identifyQQ(setup, conn, token)
+	if err != nil {
+		conn.CloseNow()
+		return nil, 0, nil, err
+	}
+	return conn, interval, seq, nil
 }
 
 func qqHandshakeError(stage string, err error) error {
@@ -187,6 +197,12 @@ func identifyQQ(ctx context.Context, conn *websocket.Conn, token string) (time.D
 }
 
 func waitQQ(ctx context.Context, conn *websocket.Conn, interval time.Duration, seq *int64, target, code string) (string, error) {
+	return pumpQQ(ctx, conn, interval, seq, func(e qqEvent) (string, error) { return e.match(target, code), nil })
+}
+
+func pumpQQ(ctx context.Context, conn *websocket.Conn, interval time.Duration, seq *int64, dispatch func(qqEvent) (string, error)) (string, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	events := make(chan qqEvent)
 	go func() {
 		defer close(events)
@@ -229,8 +245,8 @@ func waitQQ(ctx context.Context, conn *websocket.Conn, interval time.Duration, s
 				continue
 			case 1: // 网关要求立即回复心跳。
 			default:
-				if id := event.match(target, code); id != "" {
-					return id, nil
+				if id, err := dispatch(event); id != "" || err != nil {
+					return id, err
 				}
 				continue
 			}

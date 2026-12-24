@@ -131,6 +131,12 @@ func (a *Service) createTask(args string, now time.Time) (string, bool, error) {
 		r.Time, r.Remind, args = t.Format("15:04"), true, title
 	}
 	r.Title = strings.TrimSpace(args)
+	return a.saveTask(r, now)
+}
+
+// 指令解析和模型提取共用写入校验，结构化字段不再重新解释为指令。
+func (a *Service) saveTask(r records.Record, now time.Time) (string, bool, error) {
+	today := now.Format(time.DateOnly)
 	if r.Title == "" {
 		return "", true, errors.New("请填写待办标题，例如 /task 明天 09:00 复习英语")
 	}

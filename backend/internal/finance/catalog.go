@@ -162,6 +162,9 @@ func merge(tx *sql.Tx, id, target int64) error {
 			return e
 		}
 	}
+	if err := mergePendingCategories(tx, id, target); err != nil {
+		return err
+	}
 	return updated(tx.Exec("DELETE FROM finance_categories WHERE id=?", id))
 }
 func saveRule(tx *sql.Tx, r Rule) error {

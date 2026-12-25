@@ -87,24 +87,18 @@ function mappingForm(ctx, result, payload) {
   const options = [['', '不导入'], ...headers.map((x) => [x, x])]
   const rows = result.rows || []
   const bad = rows.filter((r) => r.error || r.duplicate).length
-  const summary =
-    '<p>共 ' +
-    rows.length +
-    ' 条 · 可导入 ' +
-    (rows.length - bad) +
-    ' 条 · 预计跳过 ' +
-    bad +
-    ' 条。调整映射后请更新预览。</p>'
+  const summary = (skip) =>
+    `共 ${rows.length} 条 · 可导入 ${rows.length - skip} 条 · 预计跳过 ${skip} 条。调整映射后请更新预览。`
   const content =
     '<div class="fp-pair">' +
     Object.entries(fields)
       .map(([key, label]) => select('m_' + key, label, mapping[key] || '', options))
       .join('') +
     '</div>' +
-    summary +
+    '<p data-import-summary>' + summary(bad) + '</p>' +
     '<div class="ledger-import-preview">' +
     rows
-      .map(({ error, duplicate, transaction: t }, i) => {
+      .map(({ error, duplicate, subscription, conflict, transaction: t }, i) => {
         const account = byId(ctx.base.accounts, t.accountId)?.name
         const info = [t.date, types[t.type], t.title, categoryName(ctx.base, t.categoryId), account].filter(
           Boolean,
@@ -120,7 +114,8 @@ function mappingForm(ctx, result, payload) {
           '</b><span>' +
           amount +
           '</span><small>' +
-          esc(error || (duplicate ? '疑似重复' : '可导入')) +
+          esc(error || subscription || (duplicate ? '疑似重复' : '可导入')) +
+          (conflict ? '<label><input type="checkbox" data-separate="' + (i + 2) + '">确认是另一笔支出，仍然导入</label>' : '') +
           '</small></div>'
         )
       })
@@ -134,7 +129,19 @@ function mappingForm(ctx, result, payload) {
       form.querySelector('.primary').disabled = !valid
     }
     validate(bad !== rows.length)
-    form.onchange = () => validate(false)
+    form.onchange = (event) => {
+      if (event.target.name.startsWith('m_')) {
+        form.dataset.remap = '1'
+        return validate(false)
+      }
+      if (!event.target.dataset.separate) return
+      const overrides = [...form.querySelectorAll('[data-separate]:checked')]
+      payload.separate = Object.fromEntries(overrides.map((el) => [el.dataset.separate, true]))
+      const skip = bad - overrides.length
+      form.querySelector('[data-import-summary]').textContent = summary(skip)
+      event.target.closest('div').classList.toggle('bad', !event.target.checked)
+      if (!form.dataset.remap) validate(skip !== rows.length)
+    }
   })
 }
 async function preview(form, ctx, payload) {
@@ -226,7 +233,7 @@ export async function action(act, ctx) {
         dialog(
           '恢复个人账本',
           '<label>备份文件（ZIP，最大 64 MB）<input name="file" type="file" accept=".zip" required></label>' +
-            '<p>当前账户、账单、附件、分类、规则、预算、借贷、周期、模板、导入历史和记账设置均将替换。恢复后需重新授权财务模型。其他日序数据不受影响。</p>',
+            '<p>当前账户、账单、附件、分类、规则、预算、借贷、周期、订阅、储蓄、模板、导入历史和记账设置均将替换。恢复后需重新授权财务模型。其他日序数据不受影响。</p>',
           'data-restore',
           '确认覆盖并恢复',
         ),
@@ -245,7 +252,7 @@ export async function action(act, ctx) {
       const form = modal.querySelector('form')
       const values = Object.fromEntries(new FormData(form))
       const mapping = Object.fromEntries(Object.keys(fields).map((k) => [k, values['m_' + k]]))
-      return preview(form, ctx, { ...fileData.get(form), mapping })
+      return preview(form, ctx, { ...fileData.get(form), mapping, separate: {} })
     }
     case 'undo':
       if (!confirm('将此批次导入的账单移入回收站并同步更新余额、预算和统计，确定继续？')) return

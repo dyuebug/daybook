@@ -117,6 +117,7 @@ type Settings struct {
 }
 
 type Transaction struct {
+	SubscriptionID        int64    `json:"subscriptionId,omitempty"`
 	ID                    int64    `json:"id"`
 	Version               int64    `json:"version"`
 	RequestID             string   `json:"requestId"`
@@ -184,17 +185,18 @@ type Template struct {
 }
 
 type Schedule struct {
-	ID          int64       `json:"id"`
-	Name        string      `json:"name"`
-	Transaction Transaction `json:"transaction"`
-	Unit        string      `json:"unit"`
-	Interval    int64       `json:"interval"`
-	Start       string      `json:"start"`
-	End         string      `json:"end"`
-	Time        string      `json:"time"`
-	Mode        string      `json:"mode"`
-	Paused      bool        `json:"paused"`
-	Next        string      `json:"next"`
+	Subscription *Subscription `json:"subscription,omitempty"`
+	ID           int64         `json:"id"`
+	Name         string        `json:"name"`
+	Transaction  Transaction   `json:"transaction"`
+	Unit         string        `json:"unit"`
+	Interval     int64         `json:"interval"`
+	Start        string        `json:"start"`
+	End          string        `json:"end"`
+	Time         string        `json:"time"`
+	Mode         string        `json:"mode"`
+	Paused       bool          `json:"paused"`
+	Next         string        `json:"next"`
 }
 
 type Run struct {

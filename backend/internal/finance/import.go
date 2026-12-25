@@ -57,11 +57,14 @@ func undoBatch(db *sql.DB, id int64) error {
 }
 
 type preview struct {
-	Transaction Transaction `json:"transaction"`
-	Error       string      `json:"error"`
-	Duplicate   bool        `json:"duplicate"`
+	Subscription string      `json:"subscription,omitempty"`
+	Conflict     bool        `json:"conflict,omitempty"`
+	Transaction  Transaction `json:"transaction"`
+	Error        string      `json:"error"`
+	Duplicate    bool        `json:"duplicate"`
 }
 type importData struct {
+	Separate              map[int]bool
 	Name, Data, RequestID string
 	Mapping               map[string]string
 }
@@ -169,6 +172,10 @@ func importHTTP(db *sql.DB, r *http.Request) (imported, error) {
 				return err
 			}
 		}
+		subscriptions, err := importSubscriptions(tx)
+		if err != nil {
+			return err
+		}
 		seen := map[string]bool{}
 		for i, row := range records[1:] {
 			t, err := mapCSV(tx, row, getCell, state)
@@ -186,7 +193,20 @@ func importHTTP(db *sql.DB, r *http.Request) (imported, error) {
 				}
 				seen[key] = true
 			}
+			var link importSubscription
+			if p.Error == "" && !p.Duplicate {
+				link, p.Subscription = subscriptions.match(t)
+				if p.Subscription != "" {
+					p.Conflict = true
+					p.Duplicate = !v.Separate[i+2]
+				} else if link.schedule != 0 {
+					p.Subscription = "将关联订阅「" + link.payment.Title + "」的待确认付款"
+				}
+			}
 			if !commit {
+				if err = subscriptions.link(nil, link, t); err != nil {
+					return err
+				}
 				out.Rows = append(out.Rows, p)
 				continue
 			}
@@ -195,7 +215,11 @@ func importHTTP(db *sql.DB, r *http.Request) (imported, error) {
 				continue
 			}
 			t.RequestID = v.RequestID + "/" + strconv.Itoa(i)
-			if _, err = post(tx, t, "import", bid); err != nil {
+			saved, err := post(tx, t, "import", bid)
+			if err != nil {
+				return err
+			}
+			if err = subscriptions.link(tx, link, saved); err != nil {
 				return err
 			}
 			out.Count++

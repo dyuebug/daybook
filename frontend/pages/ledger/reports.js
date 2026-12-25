@@ -49,7 +49,7 @@ export function summary(items, categories, range) {
     if (kind === 'expense' && value > 0n) {
       stats.count++
       stats.gross += value
-      if (item.source === 'schedule') stats.fixed += value
+      if (item.source === 'schedule' || item.subscriptionId) stats.fixed += value
       stats.largest.push({ ...item, amountFen: value, name: other || item.title || group.name })
       stats.largest.sort(descending('amountFen'))
       if (stats.largest.length > 3) stats.largest.pop()

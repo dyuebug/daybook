@@ -135,6 +135,9 @@ func Report(db *sql.DB, from, to string) (ReportData, error) {
 	if e != nil {
 		return out, e
 	}
+	if e = markSubscriptions(tx, out.Items, from, to); e != nil {
+		return out, e
+	}
 	var assets, debt, income, expense int64
 	for _, a := range out.Accounts {
 		if !a.IncludeInAssets {

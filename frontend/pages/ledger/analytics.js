@@ -167,7 +167,7 @@ function insights(data, previous, ctx, range, budgets) {
   return (
     '<ul class="fa-insights">' +
     lines.map((line) => '<li>' + line + '</li>').join('') +
-    '</ul><small>固定支出按周期任务生成的支出计算，占比与每笔均值使用退款前金额。</small>'
+    '</ul><small>固定支出含周期记账和已关联的订阅付款，占比与每笔均值使用退款前金额。</small>'
   )
 }
 

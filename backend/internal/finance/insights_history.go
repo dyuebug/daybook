@@ -119,7 +119,7 @@ func (g *historyGroup) details(q InsightQuery, out *Insight, label string) map[s
 }
 
 func fixedSpending(items []Transaction, q InsightQuery, out *Insight) {
-	out.Basis = "与统计页一致，按周期任务已生成并计入统计的支出计算。占比以退款前总支出为分母，含手续费和还款利息。"
+	out.Basis = "与统计页一致，按周期任务生成及已关联订阅且计入统计的实际支出计算。占比以退款前总支出为分母，含手续费和还款利息。"
 	var fixed, gross historyGroup
 	for _, t := range items {
 		_, amount := totals(t)
@@ -127,7 +127,7 @@ func fixedSpending(items []Transaction, q InsightQuery, out *Insight) {
 			continue
 		}
 		gross.add(t.ID, amount)
-		if t.Source == "schedule" {
+		if t.Source == "schedule" || t.SubscriptionID != 0 {
 			fixed.add(t.ID, amount)
 			if len(out.Rows) < 20 {
 				out.Rows = append(out.Rows, historyRow(t, Money(amount)))
@@ -149,7 +149,7 @@ func fixedSpending(items []Transaction, q InsightQuery, out *Insight) {
 	}
 	count := len(fixed.ids)
 	if count == 0 {
-		out.Notice = "这段时间还没有由周期任务生成的支出，手动记录的重复消费未计入固定支出。"
+		out.Notice = "这段时间还没有周期任务支出或已关联订阅的付款，手动记录的重复消费未计入固定支出。"
 		return
 	}
 	out.Columns, out.MoneyColumns = []string{"日期", "事项", "固定支出"}, []int{2}

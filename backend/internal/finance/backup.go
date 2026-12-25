@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -275,9 +276,54 @@ func checkBackupPlans(tx *sql.Tx) error {
 		return e
 	}
 	for _, s := range plans {
-		if !validSchedule(s) || s.Next != "" && (!validDate(s.Next) || s.Next < s.Start || s.End != "" && s.Next > s.End) || s.Transaction.ID != 0 {
+		if s.Subscription != nil && !validSubscription(s) || !validSchedule(s) || s.Next != "" && (!validDate(s.Next) || s.Next < s.Start || s.End != "" && s.Next > s.End) || s.Transaction.ID != 0 {
 			return badBackup
 		}
 	}
-	return nil
+	return checkSubscriptionBackup(tx)
+}
+
+func checkSubscriptionBackup(tx *sql.Tx) error {
+	rows, err := tx.Query(`SELECT r.schedule,r.day,r.status,coalesce(r.tx,0),json_extract(s.info,'$.next'),
+        coalesce(t.kind,''),coalesce(t.source,''),coalesce(t.request,'')
+        FROM finance_schedule_runs r JOIN finance_schedules s ON s.id=r.schedule
+        LEFT JOIN finance_transactions t ON t.id=r.tx
+        WHERE json_extract(s.info,'$.subscription') IS NOT NULL`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	seen := map[int64]bool{}
+	for rows.Next() {
+		var id, tid int64
+		var day, raw, next, kind, source, request string
+		if rows.Scan(&id, &day, &raw, &tid, &next, &kind, &source, &request) != nil || !validDate(day) || next != "" && day >= next {
+			return badBackup
+		}
+		state, n := subscriptionRunStatus(raw)
+		if n <= 0 || n > 100000000000 || !oneOf(state, "auto paid matched expired skipped pending") {
+			return badBackup
+		}
+		if state == "pending" {
+			if _, err := pendingPayment(raw); err != nil {
+				return badBackup
+			}
+		} else if raw != fmt.Sprintf("%s:%d", state, n) {
+			return badBackup
+		}
+		if !oneOf(state, "auto paid matched") {
+			if tid != 0 {
+				return badBackup
+			}
+			continue
+		}
+		if tid <= 0 || seen[tid] || kind != "expense" {
+			return badBackup
+		}
+		seen[tid] = true
+		if state != "matched" && (source != "schedule" || request != fmt.Sprintf("%d/%s", id, day)) {
+			return badBackup
+		}
+	}
+	return rows.Err()
 }

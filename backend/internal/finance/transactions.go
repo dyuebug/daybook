@@ -168,6 +168,7 @@ func normalize(q reader, t *Transaction, source string) (int64, int64, int64, er
 }
 
 func post(tx *sql.Tx, t Transaction, source string, batch int64) (Transaction, error) {
+	t.SubscriptionID = 0
 	if t.ID == 0 {
 		if !validName(t.RequestID) || source == "" {
 			return t, errors.New("缺少请求编号")
@@ -194,6 +195,13 @@ func post(tx *sql.Tx, t Transaction, source string, batch int64) (Transaction, e
 			return t, e
 		}
 		if old.Type != t.Type || old.AccountID != t.AccountID {
+			var linked bool
+			if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM finance_schedule_runs r JOIN finance_schedules s ON s.id=r.schedule WHERE r.tx=? AND json_extract(s.info,'$.subscription') IS NOT NULL)`, t.ID).Scan(&linked); err != nil {
+				return t, err
+			}
+			if linked {
+				return t, errors.New("已关联订阅付款，不能更换交易类型或账户")
+			}
 			var count int
 			if e = tx.QueryRow("SELECT count(*) FROM finance_transactions WHERE original=? OR loan=?", t.ID, t.ID).Scan(&count); e != nil || count != 0 {
 				return t, errors.New("存在关联交易，不能更换原交易类型或账户")

@@ -78,6 +78,20 @@ func ServeHTTP(db *sql.DB, local bool, w http.ResponseWriter, r *http.Request) {
 	var result any
 	var e error
 	switch r.Method + " " + r.URL.Path {
+	case "GET /api/finance/subscriptions":
+		w.Header().Set("Cache-Control", "no-store")
+		result, e = Subscriptions(db)
+	case "POST /api/finance/subscriptions/save":
+		var v Schedule
+		if e = decode(r, &v); e == nil {
+			result, e = saveSubscription(db, v)
+		}
+	case "POST /api/finance/subscriptions/resolve":
+		var v subscriptionResolution
+		if e = decode(r, &v); e == nil {
+			e = resolveSubscription(db, v)
+			result = map[string]bool{"ok": true}
+		}
 	case "GET /api/finance/savings":
 		w.Header().Set("Cache-Control", "no-store")
 		result, e = Savings(db)

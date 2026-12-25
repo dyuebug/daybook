@@ -161,7 +161,7 @@ function loans(ctx) {
 
 function templates(ctx, schedule) {
   const kind = schedule ? 'schedule' : 'template'
-  const rows = ctx.base[kind + 's']
+  const rows = schedule ? ctx.base.schedules.filter((item) => !item.subscription) : ctx.base.templates
   const cards = rows
     .map((item) => {
       const t = item.transaction
@@ -181,7 +181,8 @@ function templates(ctx, schedule) {
       }</article>`
     })
     .join('')
-  return `<section>${title(schedule ? '周期记账' : '快捷记账模板', newButton(kind))}
+  const subscriptions = schedule ? btn('book:subscriptions', '订阅与固定开销', 'soft') : ''
+  return `<section>${title(schedule ? '周期记账' : '快捷记账模板', subscriptions + newButton(kind))}
     <p>${schedule ? '按账本时区执行。短月自动落到月末，恢复运行后会补查遗漏的周期。' : '选择模板后可修改金额、分类和账户，再确认保存。'}</p>
     ${cards ? '<div class="fp-grid">' + cards + '</div>' : empty('ledger', '暂无' + labels[kind])}</section>`
 }

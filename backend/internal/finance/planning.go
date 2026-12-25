@@ -65,7 +65,18 @@ func planning(tx *sql.Tx, s *State, day string) error {
 	if err != nil {
 		return err
 	}
+	names := make(map[int64]string)
 	for _, plan := range s.Schedules {
+		if sub := plan.Subscription; sub != nil {
+			names[plan.ID] = plan.Name
+			if subscriptionSoon(plan, day) {
+				message := " 到期，未开启自动续费"
+				if sub.AutoRenew {
+					message = " 预计扣费"
+				}
+				s.Alerts = append(s.Alerts, plan.Name+" · "+plan.Next+message)
+			}
+		}
 		if !plan.Paused && plan.Next != "" && plan.Next+" "+plan.Time < day+" "+s.Clock {
 			s.Alerts = append(s.Alerts, plan.Name+" · 周期任务待补记，若持续未执行请检查账户、分类或剩余本金")
 		}
@@ -75,7 +86,20 @@ func planning(tx *sql.Tx, s *State, day string) error {
 			s.Alerts = append(s.Alerts, l.Party+" · 借贷已到期")
 		}
 	}
-	for _, run := range s.Runs {
+	pending := map[int64]bool{}
+	for i := range s.Runs {
+		run := &s.Runs[i]
+		if name, ok := names[run.ScheduleID]; ok {
+			run.Status, _ = subscriptionRunStatus(run.Status)
+			if !pending[run.ScheduleID] && run.Status == "pending" {
+				s.Alerts = append(s.Alerts, name+" · 有订阅付款待核对")
+				pending[run.ScheduleID] = true
+			}
+			if run.Status == "expired" && run.Date == day {
+				s.Alerts = append(s.Alerts, name+" · 订阅已到期")
+			}
+			continue
+		}
 		if run.Status == "remind" && run.Date == day {
 			for _, v := range s.Schedules {
 				if v.ID == run.ScheduleID {
@@ -164,7 +188,11 @@ func monthDay(day string, n int64) string {
 	return first.AddDate(0, 0, min(int(n), first.AddDate(0, 1, -1).Day())-1).Format(time.DateOnly)
 }
 func advance(s Schedule) string {
-	start, _ := time.Parse(time.DateOnly, s.Start)
+	anchor := s.Start
+	if s.Subscription != nil && s.Subscription.Anchor != "" {
+		anchor = s.Subscription.Anchor
+	}
+	start, _ := time.Parse(time.DateOnly, anchor)
 	day, _ := time.Parse(time.DateOnly, s.Next)
 	step := int(s.Interval)
 	switch s.Unit {
@@ -188,8 +216,14 @@ func validSchedule(v Schedule) bool {
 		validTime(v.Time) && oneOf(v.Unit, "day week month quarter year") && v.Interval >= 1 && v.Interval <= 1000 && oneOf(v.Mode, "auto remind")
 }
 func saveSchedule(tx *sql.Tx, v Schedule) error {
-	if !validSchedule(v) {
+	if v.Subscription != nil || !validSchedule(v) {
 		return invalid
+	}
+	if v.ID != 0 {
+		old, err := loadSchedule(tx, v.ID)
+		if err != nil || old.Subscription != nil {
+			return invalid
+		}
 	}
 	if !v.Paused || v.ID == 0 {
 		if e := prepare(tx, &v.Transaction, v.Start); e != nil {
@@ -204,7 +238,20 @@ func saveSchedule(tx *sql.Tx, v Schedule) error {
 	for v.Next != "" && v.Next <= last {
 		v.Next = advance(v)
 	}
+	if err := checkAutoPlan(tx, v); err != nil {
+		return err
+	}
 	return savePlan(tx, "schedules", v.ID, v)
+}
+
+// 自动记账与人工确认共用同一周期请求编号，重试不能重复入账。
+func postOccurrence(tx *sql.Tx, s Schedule, paidDate string) (int64, error) {
+	t := s.Transaction
+	t.ID, t.Version = 0, 0
+	t.Date, t.Time = paidDate, s.Time
+	t.RequestID = fmt.Sprintf("%d/%s", s.ID, s.Next)
+	saved, err := post(tx, t, "schedule", 0)
+	return saved.ID, err
 }
 
 // 每个到期日独立提交，失败保留该日等待修正。任务不依赖通知渠道。
@@ -219,23 +266,30 @@ func tick(db *sql.DB, id int64, now time.Time) (bool, error) {
 		if s.Paused || s.Next == "" || s.Next+" "+s.Time > now.Format("2006-01-02 15:04") {
 			return nil
 		}
-		var tid int64
-		if s.Mode == "auto" {
-			t := s.Transaction
-			t.ID, t.Version = 0, 0
-			t.Date = s.Next
-			t.Time = s.Time
-			t.RequestID = fmt.Sprintf("%d/%s", s.ID, s.Next)
-			saved, e := post(tx, t, "schedule", 0)
+		status, tid := s.Mode, int64(0)
+		if s.Subscription != nil {
+			status, tid, e = subscriptionDue(tx, s)
 			if e != nil {
 				return e
 			}
-			tid = saved.ID
 		}
-		if _, e = tx.Exec("INSERT INTO finance_schedule_runs(schedule,day,status,tx) VALUES(?,?,?,?)", id, s.Next, s.Mode, ref(tid)); e != nil {
+		if status == "auto" {
+			tid, e = postOccurrence(tx, s, s.Next)
+			if e != nil {
+				return e
+			}
+		}
+		if s.Subscription != nil {
+			status = subscriptionSnapshot(status, s.Transaction)
+			s.Subscription.Version++
+		}
+		if _, e = tx.Exec("INSERT INTO finance_schedule_runs(schedule,day,status,tx) VALUES(?,?,?,?)", id, s.Next, status, ref(tid)); e != nil {
 			return e
 		}
 		s.Next = advance(s)
+		if s.Subscription != nil && (!s.Subscription.AutoRenew || s.Next == "") {
+			s.Next, s.Subscription.Status, s.Paused = "", "expired", true
+		}
 		ran = true
 		return savePlan(tx, "schedules", s.ID, s)
 	})

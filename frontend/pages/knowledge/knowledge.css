@@ -1,5 +1,7 @@
 @import './shelf.css';
 @import './gestures.css';
+@import './editor.css';
+@import './markdown.css';
 
 body.kb-page {
   --kb-bg: #f5f7f3;
@@ -142,7 +144,6 @@ body.kb-page.kb-dark {
 .kb :is(.kb-index,.kb-dest) svg:last-child { margin-left:auto; color:var(--kb-sub); }
 .kb .kb-meta { color:var(--kb-sub); font-size:12px; margin:16px 0 28px; padding-bottom:22px; border-bottom:1px solid var(--kb-line); }
 .kb .kb-meta span { border:1px solid var(--kb-line); padding:0 6px; border-radius:6px; }
-.kb .kb-body { white-space:pre-wrap; font-size:16px; line-height:1.95; }
 .kb .kb-outline { grid-column:3; padding:25px 17px; font-size:14px; border-left:1px solid var(--kb-line); }
 .kb .kb-outline small { margin-top:18px; padding-left:8px; border-left:2px solid var(--kb-line); }
 .kb .kb-status { display:grid; place-items:center; gap:15px; padding:60px 16px; color:var(--kb-sub); text-align:center; }

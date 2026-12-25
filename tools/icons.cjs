@@ -7,6 +7,8 @@ const names =
 names.push('wallet', 'arrow-up-right', 'arrow-down-left')
 names.push('eye','eye-off','download','upload','tag','shopping-bag','car','utensils','gamepad-2','gift','banknote','credit-card','landmark')
 const symbols = []
+names.push('undo-2', 'redo-2', 'bold', 'italic', 'strikethrough', 'quote', 'list-ordered', 'list-todo',
+  'indent-decrease', 'indent-increase', 'table', 'code', 'columns-2', 'save', 'list-tree')
 names.push('folder', 'folder-open', 'folder-plus', 'file-text', 'file-plus', 'panel-right', 'locate-fixed', 'folder-input', 'list', 'library')
 for (const name of new Set(names)) {
   const path = root + 'icons/' + name + '.svg'

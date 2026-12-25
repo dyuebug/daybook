@@ -4,13 +4,16 @@ import { error, toast } from '../../app/dialog.js'
 import { shelf } from './shelf.js'
 import { Directory, button, preference, remember, ref, query } from './tree.js'
 import { form, bookForm, nodeForm, nodeMenu, movePicker } from './forms.js'
-import { workspace, renderReader } from './workspace.js'
+import { workspace, breadcrumbs, renderIntro } from './workspace.js'
+import { openEditor } from './editor.js'
 import { bindGestures } from './gestures.js'
 import { layers } from './layers.js'
 
 export function openKnowledge(view, top, [route, docId]) {
   const controller = new AbortController()
   const { signal } = controller
+  const routeHash = location.hash
+  let editor
   const request = (path, body) => api('knowledge/' + path, body, undefined, signal)
   const deleted = route === 'deleted'
   const bookId = deleted ? '' : route
@@ -37,7 +40,7 @@ export function openKnowledge(view, top, [route, docId]) {
       const hash = '#knowledge' + (path ? '/' + path : '')
       // 当前文档已离开原库，浏览器返回时应打开原库首页。
       if (movedCurrent) history.replaceState(null, '', '#knowledge/' + bookId)
-      if (hash === location.hash) refresh()
+      if (hash === location.hash) locate()
       else location.hash = hash
     })
   function heading() {
@@ -71,6 +74,7 @@ export function openKnowledge(view, top, [route, docId]) {
   }
   function setReady(ready) {
     if (!work) return
+    find('.kb-reader').inert = !ready
     for (const control of work.querySelectorAll('.kb-tools [data-kb^=new-], [data-kb=locate]')) {
       control.disabled = !ready
     }
@@ -84,6 +88,9 @@ export function openKnowledge(view, top, [route, docId]) {
   }
 
   async function refresh(focusId) {
+    if (editor && !editor.canLeave()) return
+    editor?.close()
+    editor = null
     const seq = ++loading
     const content = bookId ? find('.kb-reader') : find('.kb-content')
     root.setAttribute('aria-busy', 'true')
@@ -113,7 +120,17 @@ export function openKnowledge(view, top, [route, docId]) {
       doc = current
       heading()
       drawTree()
-      renderReader(root, book, tree, doc)
+      breadcrumbs(root, book, tree, doc)
+      if (doc) {
+        editor = openEditor(root, doc, request, overlay, (saved) => {
+          doc = saved
+          const node = tree.nodes.get(saved.id)
+          if (node) Object.assign(node, { title: saved.title, updatedAt: saved.updatedAt, revision: saved.revision })
+          heading()
+          drawTree()
+          breadcrumbs(root, book, tree, doc)
+        })
+      } else renderIntro(root, book, tree)
       setReady(true)
       locate()
       if (focusId) find(`.kb-node[data-id="${CSS.escape(focusId)}"]`)?.scrollIntoView({ block: 'nearest' })
@@ -127,6 +144,7 @@ export function openKnowledge(view, top, [route, docId]) {
         if (overlay.drawer) overlay.close(true)
       }
       tree = null
+      content.inert = false
       content.innerHTML = `<div class="kb-status" role="alert">${icon('circle-help', 28)}
         <b>无法读取${docId ? '文档' : '知识库'}</b>
         <small>${esc(e instanceof TypeError ? '请检查网络连接' : e.message)}</small>
@@ -140,7 +158,9 @@ export function openKnowledge(view, top, [route, docId]) {
 
   async function write(send, done) {
     if (busy) return
+    if (editor?.pending()) return problem(new Error('请先保存当前文档，再修改目录'))
     busy = true
+    if (work) find('.kb-reader').inert = true
     dialog.inert = true
     const output = dialog.querySelector('output')
     if (output) output.textContent = '正在保存…'
@@ -157,6 +177,7 @@ export function openKnowledge(view, top, [route, docId]) {
       } else problem(e)
     } finally {
       busy = false
+      if (work && root.ariaBusy !== 'true') find('.kb-reader').inert = false
       dialog.inert = false
     }
   }
@@ -205,6 +226,9 @@ export function openKnowledge(view, top, [route, docId]) {
 
   async function action(key, id, control) {
     if (busy) return
+    if (editor?.pending() && ['new-doc', 'new-folder', 'rename', 'move', 'up', 'down'].includes(key)) {
+      return overlay.close(true, () => toast('请先保存当前文档，再修改目录'))
+    }
     const selected = books.find((b) => b.id === id)
     const node = tree?.nodes.get(id)
     switch (key) {
@@ -380,10 +404,15 @@ export function openKnowledge(view, top, [route, docId]) {
   )
   heading()
   refresh()
-  return () => {
-    loading++
-    controller.abort()
-    document.body.classList.remove('kb-page', 'kb-dark')
-    root.remove()
+  return {
+    hash: routeHash,
+    canLeave: () => !editor || editor.canLeave(),
+    close() {
+      loading++
+      editor?.close()
+      controller.abort()
+      document.body.classList.remove('kb-page', 'kb-dark')
+      root.remove()
+    },
   }
 }

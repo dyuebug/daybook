@@ -10,7 +10,7 @@ import { renderSettings } from '../pages/settings/channels.js'
 import { shell } from './shell.js'
 import { ledger, setLedgerPage } from '../pages/ledger/ledger.js'
 
-let closeAssistant, closeKnowledge, sequence = 0
+let closeAssistant, knowledge, sequence = 0
 
 // 先并行取数，等确认本次导航仍然有效后再更新共享状态和 DOM。
 export async function render() {
@@ -18,12 +18,12 @@ export async function render() {
   const page = s.page
   let rows = [], view
   if (page === 'knowledge') {
-    if (closeKnowledge) return
+    if (knowledge) return
     const { openKnowledge } = await import('../pages/knowledge/knowledge.js')
     if (id !== sequence) return
     shell()
     s.rows = []
-    closeKnowledge = openKnowledge($('#view'), $('#top'), location.hash.slice(1).split('/').slice(1))
+    knowledge = openKnowledge($('#view'), $('#top'), location.hash.slice(1).split('/').slice(1))
     return
   }
   if (page === 'assistant') {
@@ -82,8 +82,12 @@ export async function render() {
 }
 
 export function navigate(page) {
-  closeKnowledge?.()
-  closeKnowledge = null
+  if (knowledge && !knowledge.canLeave()) {
+    history.replaceState(null, '', knowledge.hash)
+    return Promise.resolve()
+  }
+  knowledge?.close()
+  knowledge = null
   if (page.startsWith('knowledge/')) page = 'knowledge'
   closeAssistant?.()
   closeAssistant = null

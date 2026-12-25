@@ -28,7 +28,7 @@ export function workspace() {
   </div>`
 }
 
-export function renderReader(root, book, tree, doc) {
+export function breadcrumbs(root, book, tree, doc) {
   const path = []
   let parent = tree.nodes.get(doc?.parentId)
   while (parent) {
@@ -44,10 +44,12 @@ export function renderReader(root, book, tree, doc) {
     .join(icon('chevron-right', 13))
   root.querySelector('.kb-crumbs').title = crumbs.join(' / ')
   root.querySelector('[data-kb=locate]').hidden = !doc
+}
+
+export function renderIntro(root, book, tree) {
   const article = root.querySelector('.kb-reader')
-  if (!doc) {
-    const nodes = tree.levels.get('').nodes
-    article.innerHTML = `<div class="kb-intro">
+  const nodes = tree.levels.get('').nodes
+  article.innerHTML = `<div class="kb-intro">
       <div class="kb-mark" style="--cover:${esc(book.color)}">${icon(esc(book.icon), 30)}</div>
       <h2>${esc(book.name)}</h2>
       ${book.description ? '<p>' + esc(book.description) + '</p>' : ''}
@@ -67,14 +69,5 @@ export function renderReader(root, book, tree, doc) {
           : '<small>还没有内容，创建第一篇文档或用目录整理资料。</small>'
       }
     </div>`
-  } else {
-    const date = new Date(doc.updatedAt).toLocaleString('zh-CN', { dateStyle: 'medium', timeStyle: 'short' })
-    article.innerHTML = `<div class="kb-paper">
-      <div class="kb-title"><h2>${esc(doc.title)}</h2>${button('more', 'ellipsis', '文档操作', doc.id)}</div>
-      <div class="kb-meta">${icon('clock-3', 14)}更新于 ${date}<span>只读</span></div>
-      ${doc.body ? '<div class="kb-body"></div>' : '<p class="kb-blank">这篇文档还没有正文。</p>'}
-    </div>`
-    if (doc.body) article.querySelector('.kb-body').textContent = doc.body
-  }
   article.scrollTop = 0
 }

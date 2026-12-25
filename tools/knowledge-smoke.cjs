@@ -4,6 +4,7 @@ const { spawn, execFileSync } = require('node:child_process')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
+const { editorSmoke } = require('./knowledge-editor-smoke.cjs')
 
 const root = path.resolve(__dirname, '..')
 const artifacts = path.join(root, 'artifacts')
@@ -120,8 +121,14 @@ async function conflict(page, origin, doc) {
   assert.equal(conflicted.status(), 409)
   assert.equal((await conflicted.json()).code, 'REVISION_CONFLICT')
   assert.deepEqual(failures.splice(0), ['409 ' + endpoint + 'nodes/rename'])
-  await page.locator('.kb-body').waitFor()
-  assert.equal(await page.locator('.kb-body').textContent(), body)
+  await page.locator('.kb-body ol').waitFor()
+  assert.deepEqual(await page.locator('.kb-body ol li').allTextContents(), [
+    '检查 Go 版本。',
+    '启动本地服务，确认页面可以打开。',
+    '运行测试并记录结果。',
+  ])
+  assert.match(await page.locator('.kb-body').textContent(), /说明中保留原始标记，例如 <main>。/)
+  assert.equal(await page.locator('.kb-body main').count(), 0)
   assert.equal(await page.locator('.kb-title h2').textContent(), '开发环境')
 }
 
@@ -294,6 +301,7 @@ async function main() {
     try {
       if (options.isMobile) await mobile(page, url)
       else url = await desktop(page, origin)
+      await editorSmoke(page, { origin, bookId: url.book.id, mobile: options.isMobile, snapshot, failures, waitWrite })
       assert.deepEqual(failures, [])
     } catch (error) {
       await page.screenshot({ path: path.join(dir, 'failed.png') }).catch(() => {})
@@ -301,7 +309,7 @@ async function main() {
       throw error
     }
   }
-  console.log('知识库桌面与 360px 触摸测试通过')
+  console.log('知识库目录与编辑器桌面、360px 触摸浏览器模拟测试通过')
 }
 process.once('exit', stopServers)
 main()

@@ -10,6 +10,7 @@ import { writer, writingSession } from '../pages/notebook/writer.js'
 import { autoFetchModelChoices, saveSettings, settingsAction, tests } from '../pages/settings/channels.js'
 import { closeBinding, error, modal, show, toast } from './dialog.js'
 import { go, navigate, render } from './navigation.js'
+import { bookAction, canLeave, changeMonth, dirty, edited, financialForm, ledgerAction, ledgerSubmit, openMoney } from '../pages/ledger/ledger.js'
 
 let editing, writing
 let modelFetchTimer
@@ -24,8 +25,7 @@ async function update(path, body, msg) {
   if (s.page === 'ledger' && path === 'save' && ['expense', 'income'].includes(body.kind)) {
     selectDay(body.date)
     s.offset = 0
-    if (s.direction !== body.kind || s.ledgerTag !== body.tag) s.ledgerTag = ''
-    if (s.direction !== body.kind) s.direction = ''
+    changeMonth()
   }
   if (path === 'assistant' && ['model-service', 'model-service-clear'].includes(body.action)) {
     delete s.modelServiceDraft
@@ -66,6 +66,7 @@ document.addEventListener('change', (event) => {
 })
 
 function openEditor(k, r = {}) {
+  if (['expense','income'].includes(k)) return openMoney(k, r, render)
   editing = { kind: k, ...r }
   if (k === 'note') {
     show(writer(r))
@@ -85,9 +86,14 @@ function openEditor(k, r = {}) {
   show(editor(k, r))
 }
 async function action(act) {
+  if (bookAction(act)) return ledgerAction(act)
   const [cmd, arg] = act.split(':')
   const r = s.rows.find((x) => x.id === +arg)
   switch (cmd) {
+    case 'retry-book':
+      return render()
+    case 'quick-money':
+      return openMoney('', null, render)
     case 'go':
       document.body.classList.remove('open')
       return go(arg)
@@ -100,6 +106,7 @@ async function action(act) {
     case 'edit':
       return openEditor(r.kind, r)
     case 'close':
+      if (!canLeave()) return
       if (writing) return writing.close()
       if (!modal.querySelector('#pairing')) modal.close()
       break
@@ -139,19 +146,14 @@ async function action(act) {
     case 'day':
       if (arg < '1900-01-01' || arg > '9998-12-31') return toast('日期超出范围')
       if (s.page === 'ledger') {
+        changeMonth()
         s.offset = 0
-        s.ledgerTag = ''
       }
       selectDay(arg)
       return render()
     case 'ledger-chat':
       s.openChat = true
       return go('assistant')
-    case 'ledger-filter':
-      s.direction = arg
-      s.ledgerTag = decodeURIComponent(act.split(':')[2] || '')
-      s.offset = 0
-      return render()
     case 'prev':
     case 'next': {
       const n = cmd === 'prev' ? -1 : 1
@@ -189,7 +191,8 @@ async function action(act) {
   }
 }
 
-async function submit(form) {
+async function submit(form, submitter) {
+  if (financialForm(form)) return ledgerSubmit(form, submitter)
   const v = Object.fromEntries(new FormData(form))
   switch (form.id) {
     case 'writer':
@@ -231,16 +234,27 @@ async function run(button, handle) {
     if (button) button.disabled = false
   }
 }
+modal.addEventListener('input', edited)
+modal.addEventListener('change', edited)
 document.addEventListener('submit', (e) => {
   e.preventDefault()
-  run(e.submitter, () => submit(e.target))
+  run(e.submitter, () => submit(e.target, e.submitter))
 })
 document.addEventListener('click', (e) => {
+  if (!e.target.closest('.book-more')) $('.book-more[open]')?.removeAttribute('open')
   const button = e.target.closest('[data-act]')
   // 写作页自行管理保存按钮和字号上下限。
   if (button) run(button.closest('#writer') ? null : button, () => action(button.dataset.act))
 })
 document.addEventListener('keydown', (e) => {
+  if (s.page === 'ledger' && !modal.open && !e.isComposing && e.key === 'n' && !e.ctrlKey && !e.altKey && !e.metaKey && !e.target.matches('input,select,textarea')) {
+    e.preventDefault()
+    run(null, () => action('quick-money'))
+  }
+  if (modal.open && modal.querySelector('#editor[data-trade]') && (e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+    e.preventDefault()
+    if (!e.isComposing && !e.repeat) modal.querySelector('#editor .primary').click()
+  }
   if (writing && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
     e.preventDefault()
     if (!e.isComposing && !e.repeat) writing.persist(false).catch(error)
@@ -250,13 +264,19 @@ document.addEventListener('keydown', (e) => {
     e.preventDefault()
     if (!modal.open) show(search())
   }
-  if (e.key === 'Escape') document.body.classList.remove('open')
+  if (e.key === 'Escape') {
+    document.body.classList.remove('open')
+    $('.book-more[open]')?.removeAttribute('open')
+  }
 })
-window.addEventListener('hashchange', () => {
+window.addEventListener('hashchange', (event) => {
+  if (!canLeave()) return history.replaceState(null, '', event.oldURL)
+  if (modal.open && financialForm(modal.querySelector('form'))) modal.close()
   closeBinding()
   navigate(location.hash.slice(1)).catch(error)
 })
 modal.addEventListener('cancel', (e) => {
+  if (!canLeave()) e.preventDefault()
   if (writing) {
     e.preventDefault()
     Promise.resolve(writing.escape()).catch(error)
@@ -264,12 +284,12 @@ modal.addEventListener('cancel', (e) => {
   if (modal.querySelector('#pairing')) e.preventDefault()
 })
 window.addEventListener('beforeunload', (e) => {
-  if (!writing?.changed()) return
+  if (!writing?.changed() && !dirty()) return
   e.preventDefault()
   e.returnValue = true
 })
 async function refresh() {
-  if (document.hidden || modal.open || !s.today || $('input:focus') || $('#quick input')?.value) return
+  if (document.hidden || modal.open || !s.today || $('input:focus, textarea:focus, select:focus, .book input:checked, .book form[data-dirty]') || $('#quick input')?.value) return
   const info = await api('info')
   if (s.day === s.today && info.today !== s.today) selectDay(info.today)
   Object.assign(s, info)

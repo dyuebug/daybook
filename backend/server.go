@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"daybook/backend/internal/finance"
 	"daybook/backend/internal/storage"
 	"daybook/internal/httpserver"
 )
@@ -66,6 +67,7 @@ func (c Config) Serve(wrap func(api http.Handler, local bool) http.Handler) erro
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go a.reminders.Run(ctx, a.assistant.SendReminder)
+	go finance.Scheduler(ctx, db)
 	log.Println("日序已启动 http://" + local.Addr)
 	return local.Serve(listener)
 }

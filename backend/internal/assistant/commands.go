@@ -44,9 +44,11 @@ var commands = []commandInfo{
 	{"/status", "查看当前助手、模型和微信连接状态"},
 	{"/today", "查看今天未完成的待办及编号"},
 	{"/task [日期] [时间] 标题", "例如 /task 明天 09:00 复习，也可说「明天下午三点提醒我读书」"},
-	{"/expense [日期] 金额 [#分类] 事项", "例如 /expense 昨天 25 #餐饮 午饭，或直接发「午饭花了25元」"},
+	{"/expense [日期] 金额 [#分类] 事项", "例如 /expense 昨天 25 #餐饮 午饭，或直接发「下班打车32元」"},
 	{"/income [日期] 金额 [#分类] 来源", "例如 /income 8000 #工资 十二月工资，或直接发「工资到账8000元」"},
 	{"/ledger [YYYY-MM]", "查看本月或指定月份的收入、支出和结余"},
+	{"一句话记账", "微信午餐25元、银行卡转100到微信、上个月餐饮花了多少。多笔用逗号分隔，核对后回复确认记账。"},
+	{"纠正账单", "上一笔改成餐饮、刚才金额写错了，是38元、删除上一笔（需二次确认）"},
 	{"/done <编号>", "完成待办，例如 /done 12"},
 	{"/note <标题>", "换行输入正文，保存为助手文档"},
 	{"/docs [关键词]", "搜索已导入的文档，或直接发送链接收藏"},
@@ -92,8 +94,16 @@ func (a *Service) reply(ctx context.Context, s *state, text string, now time.Tim
 		s.Agent = name
 		return "已切换到" + s.Agent + "助手。", nil
 	}
-	if response, ok, err := a.executeCommand(text, now); ok || err != nil {
+	if response, ok, err := a.basicCommand(text, now); ok || err != nil {
 		return response, err
+	}
+	if ledgerMessage(text) && !strings.HasPrefix(text, "/note ") {
+		s.private = true
+		t, err := a.newLedgerTurn(s, now)
+		if err != nil {
+			return "", err
+		}
+		return t.respond(ctx, text, s.Model)
 	}
 	if strings.HasPrefix(text, "/") {
 		return "无法识别该指令，请发送 /help 查看用法。", nil
@@ -113,12 +123,27 @@ func (a *Service) reply(ctx context.Context, s *state, text string, now time.Tim
 	if s.Agent == "学习" {
 		return a.documentSummary(text)
 	}
-	return "当前使用本地指令。试试「今日待办」「明天上午九点提醒我读书」或「午饭花了25元」。发送 /ledger 查看本月收支。自然语言创建待办、记录笔记和自由问答需先在设置中配置 Agent 助手模型服务。", nil
+	return "当前使用本地指令。试试「今日待办」「明天上午九点提醒我读书」或「下班打车32元」。发送 /ledger 查看本月收支。自然语言创建待办、记录笔记和自由问答需先在设置中配置 Agent 助手模型服务。", nil
 }
 
 // 仅消费可识别的指令，普通提问继续交由学习检索或本机模型处理。
 func (a *Service) executeCommand(text string, now time.Time) (string, bool, error) {
 	text = strings.TrimSpace(text)
+	if response, handled, err := a.basicCommand(text, now); handled || err != nil {
+		return response, handled, err
+	}
+	if !ledgerMessage(text) {
+		return "", false, nil
+	}
+	t, err := a.newLedgerTurn(&state{}, now)
+	if err != nil {
+		return "", true, err
+	}
+	response, err := t.respond(context.Background(), text, "")
+	return response, true, err
+}
+
+func (a *Service) basicCommand(text string, now time.Time) (string, bool, error) {
 	command, args, _ := strings.Cut(text, " ")
 	args = strings.TrimSpace(args)
 	day := now.Format(time.DateOnly)
@@ -130,10 +155,6 @@ func (a *Service) executeCommand(text string, now time.Time) (string, bool, erro
 		}
 	case "/task":
 		return a.createTask(args, now)
-	case "/expense", "/income":
-		return a.createMoney(command[1:], args, now)
-	case "/ledger":
-		return a.ledgerSummary(args, now)
 	case "/done":
 		id, err := strconv.ParseInt(strings.TrimPrefix(args, "#"), 10, 64)
 		if err != nil || id < 1 {
@@ -168,5 +189,5 @@ func (a *Service) executeCommand(text string, now time.Time) (string, bool, erro
 	if parts := reminderPattern.FindStringSubmatch(text); parts != nil && !strings.HasSuffix(text, "吗") {
 		return a.createReminder(parts, now)
 	}
-	return a.localMoney(text, now)
+	return "", false, nil
 }

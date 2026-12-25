@@ -28,12 +28,15 @@ type conversation struct {
 }
 
 type state struct {
-	Agent    string         `json:"agent"`
-	Model    string         `json:"model"`
-	Welcome  string         `json:"welcome"`
-	Current  []chatLine     `json:"current"`
-	Logs     []chatLine     `json:"logs"`
-	Sessions []conversation `json:"sessions"`
+	Ledgers                map[string]*ledgerContext `json:"ledgers,omitempty"`
+	source, scope, request string
+	private                bool
+	Agent                  string         `json:"agent"`
+	Model                  string         `json:"model"`
+	Welcome                string         `json:"welcome"`
+	Current                []chatLine     `json:"current"`
+	Logs                   []chatLine     `json:"logs"`
+	Sessions               []conversation `json:"sessions"`
 }
 
 func (a *Service) readState() (state, error) {
@@ -70,6 +73,10 @@ func (a *Service) run(ctx context.Context, in input, source string, first bool) 
 	if text == "" || len(text) > 60000 {
 		return "", errors.New("消息不能为空或超过 60000 字节")
 	}
+	s.source, s.scope, s.request = source, in.scope, in.RequestID
+	if len(in.RequestID) > 512 {
+		return "", errors.New("请求编号过长")
+	}
 	var answer string
 	var archive []chatLine
 	switch {
@@ -90,7 +97,7 @@ func (a *Service) run(ctx context.Context, in input, source string, first bool) 
 		answer = s.Welcome + "\n\n" + answer
 	}
 	// 本地仍可查看记账消息和回执，后续普通问答不将其作为模型上下文。
-	private := ledgerMessage(text)
+	private := s.private || ledgerMessage(text)
 	lines := []chatLine{
 		{Role: "user", Text: fmt.Sprintf("%.2500s", text), At: now.Unix(), Source: source, LocalOnly: private},
 		{Role: "assistant", Text: fmt.Sprintf("%.3500s", answer), At: time.Now().Unix(), Source: source, LocalOnly: private},
@@ -105,6 +112,7 @@ func (a *Service) run(ctx context.Context, in input, source string, first bool) 
 }
 
 func (s *state) resetConversation(command string, now time.Time) (string, []chatLine) {
+	s.Ledgers = nil
 	previous := s.Current
 	s.Current = []chatLine{}
 	if command == "/clear" {

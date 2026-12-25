@@ -123,7 +123,7 @@ function agent({ agent, agents, model, welcome, current }) {
     <div class="wx-actions">${send('保存设置')}<small>图片识别需要支持视觉输入的模型。</small></div></form>
     <div class="wx-actions wx-bar">${heading('send', '本机对话')}${action('new', '保存并新建')}${action('clear', '清空上下文')}</div>
     <p>${model ? '可直接说「帮我添加待办，明天复习英语」或「记一下：今天的学习心得……」。每条消息处理一项创建操作，成功后会显示保存结果。' : '自然语言创建待办和记录笔记需要先在设置中配置模型服务，当前可使用 /task、/note 等本地指令。'}</p>
-    <p>记账可以直接发送「午饭花了25元」或「/income 8000 #工资 月薪」。每条消息记一笔，发送 /ledger 查看本月收支。</p>
+    <p>发「咖啡 18」「微信打车32元」或「收到稿费500元」即可自动分类入账。未写账户时使用默认账户，多笔需确认。可问「本月餐饮花了多少」，或发 /ledger 查看本月收支。</p>
     <div id="wx-current" role="log">${messages(current) || empty('试试「今日待办」或「/docs 关键词」。')}</div>
     <form id="wx-chat"><textarea name="text" aria-label="发送消息" rows="3" required placeholder="输入问题或指令，发送 /help 查看用法"></textarea>
     <div class="wx-actions"><small>Ctrl + Enter 发送</small>${send('发送消息')}</div></form>`

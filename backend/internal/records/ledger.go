@@ -32,8 +32,8 @@ func Summary(db *sql.DB, from, to string) (LedgerSummary, error) {
 		return LedgerSummary{}, errors.New("范围须在 367 天内")
 	}
 	var expense, income int64
-	items, err := storage.Query(db, `SELECT kind,tag,count(*),sum(CAST(round(amount*100) AS INTEGER)) AS cents
- FROM records WHERE kind IN ('expense','income') AND date BETWEEN ? AND ?
+	items, err := storage.Query(db, `SELECT kind,tag,count(*),sum(minor) AS cents
+ FROM `+recordSource(db)+` WHERE kind IN ('expense','income') AND date BETWEEN ? AND ?
  GROUP BY kind,tag ORDER BY kind,cents DESC,tag`, func(rows *sql.Rows, item *LedgerTagSummary) error {
 		var cents int64
 		if err := rows.Scan(&item.Kind, &item.Tag, &item.Count, &cents); err != nil {

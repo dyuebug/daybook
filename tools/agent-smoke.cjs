@@ -6,7 +6,7 @@ module.exports = async function agentSmoke(page, snap) {
   const taskText = '帮我添加待办，明天上午九点整理学习计划'
   const noteBody = '\n  今天学会了间隔复习。\n\n为什么需要复盘？\n不要熬夜，先保证睡眠。  \n'
   const noteText = '记一下：' + noteBody
-  const ledgerText = '帮我记账，2024-02-29 书籍支出38.50元，分类学习'
+  const ledgerText = '2024-02-29 在街角的小店买了一本书籍，花了38.50元'
   const inputs = []
   const failures = []
   const model = http.createServer(async (request, response) => {
@@ -26,7 +26,7 @@ module.exports = async function agentSmoke(page, snap) {
       else if (text === noteText)
         action = { action: 'note', title: '间隔复习笔记', body: '模型改写后的内容，应使用用户原文覆盖。' }
       else if (text === ledgerText)
-        action = { action: 'expense', title: '书籍', date: '2024-02-29', amount: 38.5, tag: '学习' }
+        action = { action: 'expense', title: '书籍', date: '2024-02-29', amount: 38.5, tag: '购物' }
       else if (text === '帮我创建一个待办')
         action = { action: 'clarify', reply: '请补充具体的待办事项。' }
       else throw new Error('Unexpected model input')
@@ -73,8 +73,26 @@ module.exports = async function agentSmoke(page, snap) {
     assert.match(await page.innerText('#wx-current'), /已添加待办 #[0-9]+「整理学习计划」/)
     await send(noteText)
     assert.match(await page.innerText('#wx-current'), /已记入「间隔复习笔记」/)
-    await send(ledgerText)
+    const headers = { 'X-Daybook': '1', Origin: base }
+    const stateResponse = await page.request.get(base + '/api/finance/state', { headers })
+    assert.ok(stateResponse.ok(), await stateResponse.text())
+    const { settings } = await stateResponse.json()
+    const setFinanceModel = async allowModel => {
+      const saved = await page.request.post(base + '/api/finance/settings', { headers, data: { ...settings, allowModel } })
+      assert.ok(saved.ok(), await saved.text())
+    }
+    await setFinanceModel(true)
+    try {
+      await send(ledgerText)
+    } finally {
+      await setFinanceModel(settings.allowModel)
+    }
     assert.match(await page.innerText('#wx-current'), /已记支出 #\d+ ¥38\.50「书籍」/)
+    assert.match(await page.innerText('#wx-current'), /2024-02-29 · 购物/)
+    await send('2024-02-29 下班打车32元')
+    assert.match(await page.innerText('#wx-current'), /¥32\.00「打车」\s*[\d-]+ · 交通/)
+    await send('2024-02-29 收到稿费500元')
+    assert.match(await page.innerText('#wx-current'), /已记收入 #\d+ ¥500\.00「稿费」\s*[\d-]+ · 兼职/)
     await send('帮我创建一个待办')
     assert.match(await page.innerText('#wx-current'), /请补充具体的待办事项/)
     const result = await page.request.get(base + '/api/assistant', {
@@ -110,7 +128,7 @@ module.exports = async function agentSmoke(page, snap) {
     await page.keyboard.press('Escape')
     assert.deepEqual(inputs, [taskText, noteText, ledgerText, '帮我创建一个待办'])
     assert.deepEqual(failures, [])
-    console.log('Agent smoke passed: natural-language task, reminder fields, note body, clarification, reload, notebook')
+    console.log('Agent smoke passed: natural-language task, reminder fields, note body, ledger categories, clarification, reload, notebook')
   } finally {
     try {
       await api({ action: 'model-service-clear' })

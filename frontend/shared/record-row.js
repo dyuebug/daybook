@@ -1,6 +1,7 @@
 import { s } from './state.js'
 import { diff } from './dates.js'
-import { badge, btn, esc, icon, money } from './ui.js'
+import { badge, btn, esc, icon } from './ui.js'
+import { projectedMoney } from '../pages/ledger/api.js'
 
 const remain = (d) => {
   const n = diff(d, s.today)
@@ -30,6 +31,8 @@ export function row(r, compact = false) {
     !compact ? r.body : '',
   ].filter(Boolean)
   const title = k === 'weight' ? r.amount + ' kg' : k === 'water' ? r.amount + ' mL' : r.title
+  const amount = k === 'expense' || k === 'income' ? projectedMoney(Math.abs(r.amount)) : ''
+  const sign = k === 'income' ? '+' : r.amount < 0 ? '↩ +' : '−'
   const tick = btn(
     'mark:' + r.id,
     r.done ? icon('check', 15) : '',
@@ -39,7 +42,7 @@ export function row(r, compact = false) {
   return `<div class="row ${k} ${r.done ? 'done' : ''}">${check ? tick : badge(k, k === 'habit' ? habitIcon(r.title) : undefined)}
  ${btn('edit:' + r.id, `<b>${esc(title)}</b>${detail.length ? `<small>${esc(detail.join('  ·  '))}</small>` : ''}`, 'rowbody')}
  ${r.remind ? icon('bell', 15) : ''}
- ${k === 'expense' || k === 'income' ? `<strong aria-label="${k === 'expense' ? '支出' : '收入'} ${r.amount} 元">${k === 'expense' ? '−' : '+'}${money(r.amount)}</strong>` : ''}
+ ${amount ? `<strong aria-label="${k === 'income' ? '收入' : r.amount < 0 ? '退款' : '支出'} ${amount}">${sign}${amount}</strong>` : ''}
  ${k === 'habit' ? btn('mark:' + r.id, icon(r.done ? 'check' : 'plus', 15) + (r.done ? '已打卡' : '打卡'), r.done ? 'muted' : 'soft') : ''}
  ${k === 'count' ? `<strong>${remain(r.date)}</strong>` : ''}
  ${k === 'task' && r.tag === '重要' ? icon('flag', 16) : ''}${compact ? '' : btn('edit:' + r.id, icon('square-pen', 16), 'plain', '编辑记录')}</div>`

@@ -1,6 +1,7 @@
 import { groupBy, meta, s } from '../../shared/state.js'
 import { cn } from '../../shared/dates.js'
-import { badge, btn, icon, money, total } from '../../shared/ui.js'
+import { badge, btn, icon, total } from '../../shared/ui.js'
+import { projectedMoney as money, projectedTotal } from '../ledger/api.js'
 import { habitIcon, row } from '../../shared/record-row.js'
 
 export const templates = ['阅读 30 分钟', '早睡', '冥想 10 分钟']
@@ -60,7 +61,7 @@ export function home(upcoming) {
     metric('weight', '体重', weight?.amount ?? '—', 'kg', 'new:weight', '记录') +
     metric('sport', '运动', sport, '分钟', 'new:sport', '打卡')
   const counts = upcoming.filter((r) => r.date >= s.today).slice(0, 3)
-  const expense = total(items('expense')), income = total(items('income'))
+  const expense = projectedTotal(items('expense')), income = projectedTotal(items('income'))
   const ledger = expense || income
     ? panel('ledger', today ? '今日收支' : '当日收支', btn('new:expense', icon('plus'), 'plain', '记支出'),
         btn('go:ledger', `支出 ${money(expense)} · 收入 ${money(income)}`, 'write'))

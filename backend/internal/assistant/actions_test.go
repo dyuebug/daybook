@@ -26,6 +26,7 @@ func TestLooksLikeAgentAction(t *testing.T) {
 	for _, text := range []string{
 		"你好", "你能帮我吗", "解释一下番茄工作法", "新建待办是什么意思？", "不要帮我创建待办",
 		"能帮我新建待办吗", "如何记录笔记", "如果我要创建待办", "假设新建一个任务", "不用安排明天的任务",
+		"这台手机型号是 iPhone 17 吗？", "今年是哪一年？",
 	} {
 		if looksLikeAgentAction(text) {
 			t.Fatalf("普通对话不应触发操作提取 %q", text)
@@ -127,6 +128,9 @@ func assertNoActionRecords(t *testing.T, a *Service) {
 	var count int
 	if err := a.DB.QueryRow("SELECT COUNT(*) FROM records").Scan(&count); err != nil || count != 0 {
 		t.Fatalf("失败路径不应写入记录，count=%d err=%v", count, err)
+	}
+	if err := a.DB.QueryRow("SELECT COUNT(*) FROM finance_transactions").Scan(&count); err != nil || count != 0 {
+		t.Fatalf("失败路径不应写入账单，count=%d err=%v", count, err)
 	}
 }
 

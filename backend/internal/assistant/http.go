@@ -29,6 +29,8 @@ type Service struct {
 }
 
 type input struct {
+	RequestID                                                                string
+	scope                                                                    string
 	Action, Agent, Model, Welcome, Code, Text, Name, Data, Title, Date, Time string
 	Provider, BaseURL, APIKey                                                string
 	ClearAPIKey                                                              bool
@@ -78,6 +80,7 @@ func (a *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		webapi.Fail(w, 500, "无法读取待办")
 		return
 	}
+	out.Ledgers = nil
 	out.Wechat = a.wechatStatus()
 	out.QQ = a.qqStatus()
 	if out.ModelService, err = a.modelService(out.Model); err != nil {

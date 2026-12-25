@@ -1,0 +1,53 @@
+# 个人记账
+
+## 初次使用
+
+打开「个人记账」，从「账户」核对现金、微信零钱、支付宝和银行卡的期初日期、余额。信用卡的期初欠款填正数，账面欠款显示负数。可在「更多 → 记账设置」分别指定默认收入账户、支出账户、账期、周起始日、账本时区及预算提醒。仅使用人民币，金额精确到分。显示精度不改变账面金额。
+
+旧版有收支时，在电脑端点击「备份并迁移旧账」并确认。系统先在事务内预演并回滚，在原数据库旁生成带时间戳的 `.before-finance-*.bak` 整库副本，再迁移并逐条核对。预演、备份或迁移失败将保留原始数据。原记录保留，旧账进入「历史未分配」，计入当期收支，默认不计入资产。迁移前旧收支只读。将历史交易改到实际账户前，请核对该账户的期初余额，避免重复计算。
+
+## 记账与核对
+
+- 直接向网页 Agent 或已绑定的微信、QQ 私聊发送“微信午饭25元”。清晰单笔自动入账，多笔先预览。可在「更多 → 自动分类」设置关键词、账户、分类和优先级。参见[消息示例与纠错](assistant.md#记账与查账)。
+- 在账本页按 N 或点击记账按钮，金额框支持加减乘除。可添加标签、商家和一张 2 MB 内的 PNG、JPEG 或 WebP，按需关闭预算或统计。记账模板可在保存前修改。
+- 信用卡还款选从银行卡到信用卡的转账。转账只计手续费，借贷只计利息，本金不计收支。借贷管理按剩余本金统计应收、应付。已由借贷管理记录的本金请勿再建同额债权或债务账户。
+- 退款关联原支出，按实际退款日冲减支出和预算，继承原分类和统计开关。信用消费退回原信用账户。原单与相关交易可一起批量移入回收站或恢复。校准会产生独立调整记录，不计收支。
+- 纳入资产的账户以期初和有效流水计算，正余额计入资产，透支计入负债，再计入未结清的应收和应付。概览按标明的截止日显示资产。统计范围较长时趋势图最多分 31 组，热力图显示末尾 366 天。固定支出指周期任务生成的支出。
+
+## 周期和提醒
+
+每个任务可选择自动记账或仅提醒。后端启动时检查到期任务，运行期间每 20 秒检查一次，每轮每个任务最多补 100 期。月末遇到短月取最后一天，后续按原始日号恢复。暂停期间保留计划，恢复后补记未执行的日期。若不希望补记，请先调整起始日期。已执行的日期不会因删除账单而自动重新生成。
+
+提醒显示在账本内。后端关闭期间不能即时执行或提醒，重新运行后可查看执行历史。若任务持续待执行，请检查账户、分类和待还本金。预算默认在使用率达到 80% 时提醒，可逐项调整阈值。
+
+## 数据管理与隐私
+
+导入、导出、备份、恢复、旧账迁移和修改财务设置仅限运行后端的电脑。已配对设备共用此个人账本，可查账和记账。金额隐藏用于防止旁观，编辑和导出的原始金额仍可读取。财务模型默认关闭，使用第三方聊天渠道时消息会经过该平台。
+
+1. 从「更多 → 数据管理」下载模板，选择 CSV 或 XLSX，核对字段映射、账户、分类和重复项，确认后仅写入有效且未重复的行。支持整批撤销，已有后续关联的账单需先处理关联。
+2. 单文件不超过 8 MB、10,000 条和 100 列。Excel 读取首张工作表，请将公式转成值。导入支持收支、转账、借入和借出。暂未适配专用微信、支付宝对账单格式。
+3. 账单页可导出筛选结果。表格用于核对和交换数据，带关联的退款、还款、附件及设置等请使用完整 ZIP 备份。备份限 64 MB，展开后不超过 256 MB，含财务数据和图片，不含其他日序模块及助手聊天。文件未加密，请妥善保管。
+4. 恢复前请另存当前账本。确认后替换整个个人账本，校验失败会回滚，恢复成功后财务模型权限默认关闭。请核对周期任务和默认账户。
+
+## 接口约定
+
+共用 /api/finance/ 前缀、shared/api.js 和原有鉴权。字段一律 lowerCamelCase，ID 为数字，金额为十进制元字符串，日期 YYYY-MM-DD，时间 HH:mm。模型授权默认关闭。设置中的第一个默认账户初始化为现金，可修改。
+
+GET state 返回下列 State，各集合均数组，归档也保留。GET transactions?from&to&type&scope&accountId&categoryId&tag&merchant&min&max&q&deleted=1&offset&limit 返回 {items:Transaction[],total:number,days:[{date,income,expense}]}，scope 可选 stats 或 budget，日期含两端，默认50条，最多500。GET transaction?id 返回 Transaction。GET report?from&to 返回 {items:Transaction[],accounts:Account[],opening:Account[],assets,liabilities,net}，accounts 为截止日末余额，opening 为开始前一日，items 全区间含转账等全部有效流水，供统计和资产趋势使用（按 entries 重建趋势，注意账户 openingDate 和 openingBalance）。GET state 中 accounts 为当前余额。
+
+字段列表中 bool 标 b，数值标 n，其他默认字符串。
+- State {today,clock,accounts,categories,rules,settings,budgets,templates,schedules,runs,batches,loans,alerts:string[]}
+- Account {id:n,name,kind(cash/bank/wechat/alipay/saving/investment/other/credit/huabei/baitiao/loan/liability/history),nature(asset/liability),openingBalance,openingDate,balance,includeInAssets:b,archived:b,icon,color,sortOrder:n,note,creditLimit,billingDay:n,repaymentDay:n}。负债期初输入正数欠款，balance 返回有符号余额(欠款为负)，调整目标输入有符号余额。默认账户看 settings。history 为旧账专用。
+- Category {id:n,parentId:n,direction(expense/income),name,icon,color,sortOrder:n,enabled:b}
+- Rule {id:n,keyword,direction,categoryId:n,accountId:n,priority:n,enabled:b}
+- Settings {defaultAccountId:n,incomeAccountId:n,defaultType,precision:n,monthStart:n,weekStart:n(1-7),privacy:b,incomeColor,expenseColor,allowModel:b,reminders:b,budgetAlerts:b,timezone(IANA 或 Local)}
+- Transaction {id:n,version:n,requestId,type(expense/income/transfer/refund/borrow/lend/repay/collect/adjustment),amount,accountId:n,toAccountId:n,categoryId:n,date,time,title,merchant,note,tags:string[],includeInStats:b,includeInBudget:b,originalTransactionId:n,loanId:n,party,dueDate,fee,interest,source,deleted:b,entries:[{accountId:n,delta}],attachment(图片dataURL,仅详情返回),hasAttachment:b,ruleKeyword}。fee 转账手续费和 interest 还款/收回利息跟在主记录，不另显示一行。统计请将 fee / repay.interest 计支出，collect.interest 计收入。refund 继承原分类及开关，冲减支出和预算。adjustment 仅通过校准创建，entries 取实际方向。传回完整交易对象允许，只读字段由后端覆盖，编辑时 hasAttachment=false 清除原图。ruleKeyword 非空时同步保存个人规则。
+- Loan {id:n(借入借出交易ID),type(borrow/lend),party,date,dueDate,amount,paid,remaining,accountId:n,note} 应收应付单独计入 report 资产和负债，不重复列入 accounts
+- Budget {id:n,name,kind(month/year/category/custom),categoryId:n,from,to,amount,threshold:n,used}
+- Template {id:n,name,transaction:Transaction}
+- Schedule {id:n,name,transaction:Transaction,unit(day/week/month/quarter/year),interval:n,start,end,time,mode(auto/remind),paused:b,next}
+- Run {scheduleId:n,date,status,transactionId:n}
+- Batch {id:n,name,date,count:n,undone:b}
+
+POST save 传 Transaction 返回 Transaction，创建必填 requestId，编辑需 id/version；POST delete 或 restore 传 {id,version}；POST batch {action:delete/category/restore,items:[{id,version}],categoryId}。POST account/save 传 Account（含归档），account/adjust {accountId,amount,date,note,requestId}，category/save 传 Category，category/merge {id,targetId}。POST rule/save、budget/save、template/save、schedule/save、settings 传相应对象，删除 rule/delete 等传 {id}。完成后刷新 state。旧接口 /api/list 返回的财务记录 使用独立正数编号段，通过 financeId 打开流水详情。
+本机数据管理：GET export?同transactions筛选&format=csv 或 xlsx、GET backup 使用 shared/api.js 带配对的请求获取文件；POST restore-backup {data:ZIP 文件的 base64,confirm:true}。POST import/preview {name,data:文件base64不含前缀,mapping:{字段名:原列名}} 返回 {headers:string[],mapping,rows:[{transaction:Transaction,error,duplicate:b}]}，字段名 date,time,type,amount,account,toAccount,category,title,note,merchant,tags,fee,party,dueDate,stats,budget；POST import/commit 传同样对象加 requestId，自动跳过错误/重复行，返回 {count,skipped}；POST import/undo {id}。备份仅含个人记账完整数据；附件随备份。

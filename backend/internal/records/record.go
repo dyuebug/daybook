@@ -10,19 +10,20 @@ import (
 )
 
 type Record struct {
-	ID       int64   `json:"id"`
-	Kind     string  `json:"kind"`
-	Title    string  `json:"title"`
-	Date     string  `json:"date"`
-	Time     string  `json:"time"`
-	Body     string  `json:"body"`
-	Tag      string  `json:"tag"`
-	Amount   float64 `json:"amount"`
-	Distance float64 `json:"distance"`
-	Kcal     float64 `json:"kcal"`
-	Done     bool    `json:"done"`
-	Remind   bool    `json:"remind"`
-	Updated  int64   `json:"updated"`
+	FinanceID int64   `json:"financeId,omitempty"`
+	ID        int64   `json:"id"`
+	Kind      string  `json:"kind"`
+	Title     string  `json:"title"`
+	Date      string  `json:"date"`
+	Time      string  `json:"time"`
+	Body      string  `json:"body"`
+	Tag       string  `json:"tag"`
+	Amount    float64 `json:"amount"`
+	Distance  float64 `json:"distance"`
+	Kcal      float64 `json:"kcal"`
+	Done      bool    `json:"done"`
+	Remind    bool    `json:"remind"`
+	Updated   int64   `json:"updated"`
 }
 
 var kinds = map[string]string{"task": "待办", "habit": "习惯", "med": "用药", "water": "喝水", "weight": "体重", "sport": "运动", "count": "倒数日", "note": "记事", "expense": "支出", "income": "收入"}

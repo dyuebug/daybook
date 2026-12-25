@@ -97,3 +97,21 @@ func TestLedgerPairedAccessAndCalendar(t *testing.T) {
 	testutil.Request(t, remote, "/api/delete", fmt.Sprintf(`{"id":%d}`, rec.ID), 200, "Authorization", auth)
 	check(20)
 }
+
+func TestFinancePairedAccess(t *testing.T) {
+	a := testApp(t)
+	remote := newApp(a.db, false).routes()
+	auth := "Bearer " + storage.Pref(a.db, "pair")
+	const prefix = "/api/finance/"
+	const payment = `{"requestId":"paired-transfer","date":"2024-02-29","type":"transfer","amount":"27.91","accountId":1,"toAccountId":2}`
+	testutil.Request(t, remote, prefix+"state", "", 401)
+	testutil.Request(t, remote, prefix+"save", payment, 401)
+	testutil.Request(t, remote, prefix+"save", payment, 200, "Authorization", auth)
+	testutil.Request(t, remote, prefix+"state", "", 200, "Authorization", auth)
+	for _, p := range []string{"backup", "export"} {
+		testutil.Request(t, remote, prefix+p, "", 400, "Authorization", auth)
+	}
+	for _, p := range []string{"migrate", "restore-backup", "import/commit", "settings"} {
+		testutil.Request(t, remote, prefix+p, `{"confirm":true}`, 400, "Authorization", auth)
+	}
+}

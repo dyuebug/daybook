@@ -10,7 +10,7 @@ export function shell() {
  ${group('', ['home', 'calendar', 'stats'])}${group('计划与记录', ['task', 'habit', 'count', 'note', 'ledger'])}${group('健康管理', ['water', 'med', 'weight', 'sport'])}
  <div class="foot">${s.local ? nav('assistant') : ''}${nav('settings')}<small><i></i> ${s.local ? '本地存储' : '已配对设备'}</small></div>`
   const create = s.page === 'ledger'
-    ? btn('new:income', icon('plus', 16) + '记收入', 'line') + btn('new:expense', icon('minus', 16) + '记支出', 'primary')
+    ? btn('new:income', icon('plus', 16) + '记收入', 'line') + btn('new:expense', icon('minus', 16) + '记支出', 'line') + btn('quick-money',icon('plus', 17)+'记一笔','primary','记一笔 (N)')
     : btn('new:' + (kinds.includes(s.page) ? s.page : 'choose'), icon('plus') + '新建', 'primary')
   $('#top').innerHTML = `${btn('menu', icon('menu'), 'mobile', '打开导航')}<h1>${meta[s.page][0]}</h1>
  ${btn('search', icon('search', 17) + '<span>搜索记录</span><kbd>Ctrl K</kbd>', 'search', '搜索记录')}
@@ -19,8 +19,8 @@ export function shell() {
   $('#bottom').innerHTML = ['home', 'task', 'habit', 'calendar', 'menu']
     .map((k, i) =>
       btn(
-        k === 'menu' ? 'menu' : 'go:' + k,
-        icon(meta[k]?.[1] || 'menu', 21) + ['今日', '待办', '习惯', '日历', '更多'][i],
+        s.page === 'ledger' && i === 2 ? 'quick-money' : k === 'menu' ? 'menu' : 'go:' + k,
+        s.page === 'ledger' && i === 2 ? icon('circle-plus',21)+'记一笔' : icon(meta[k]?.[1] || 'menu', 21) + ['今日', '待办', '习惯', '日历', '更多'][i],
         s.page === k ? 'active' : '',
       ),
     )

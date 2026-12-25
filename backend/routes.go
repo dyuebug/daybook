@@ -5,9 +5,11 @@ import (
 	"database/sql"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"daybook/backend/internal/assistant"
+	"daybook/backend/internal/finance"
 	"daybook/backend/internal/ical"
 	"daybook/backend/internal/records"
 	"daybook/backend/internal/reminders"
@@ -50,11 +52,19 @@ func (a *App) routes() http.Handler {
 }
 
 func (a *App) api(w http.ResponseWriter, r *http.Request) {
+	if strings.HasPrefix(r.URL.Path, "/api/finance/") {
+		finance.ServeHTTP(a.db, a.local, w, r)
+		return
+	}
 	switch r.Method + " " + r.URL.Path {
 	case "GET /api/info":
 		goal, _ := strconv.Atoi(storage.Pref(a.db, "goal"))
 		now := time.Now()
-		webapi.Reply(w, map[string]any{"today": now.Format(time.DateOnly), "clock": now.Format("15:04"), "local": a.local, "goal": goal})
+		privacy, precision := finance.DisplaySettings(a.db)
+		webapi.Reply(w, map[string]any{
+			"today": now.Format(time.DateOnly), "clock": now.Format("15:04"), "local": a.local, "goal": goal,
+			"ledgerPrivacy": privacy, "ledgerPrecision": precision,
+		})
 	case "GET /api/assistant", "POST /api/assistant":
 		if !a.local {
 			webapi.Fail(w, 403, "请在电脑端管理助手")

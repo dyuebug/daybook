@@ -47,7 +47,7 @@ export function openAssistant(view, initialTab = 'help') {
   const root = view.querySelector('#assistant')
   const find = (selector) => root.querySelector(selector)
   const panel = find('.wx-page')
-  let state, request, timer
+  let state, request, timer, retry
   let tab = initialTab,
     pending = false
 
@@ -130,6 +130,11 @@ export function openAssistant(view, initialTab = 'help') {
     }
     try {
       if (body?.action === 'upload') body = await attachment(body, state.model)
+      if (body?.action === 'chat') {
+        // 网络中断时保留原请求编号。成功后再次发送相同文字是另一笔操作。
+        if (retry?.text !== body.text) retry = { text: body.text, requestId: crypto.randomUUID() }
+        body.requestId = retry.requestId
+      }
       const data = await api('assistant', body, undefined, signal)
       if (signal.aborted) return
       if (!data?.wechat || !data?.qq) throw new Error('助手状态读取失败，请刷新后重试。')
@@ -147,6 +152,7 @@ export function openAssistant(view, initialTab = 'help') {
         if (tab === 'logs' && JSON.stringify(old.logs) !== JSON.stringify(data.logs)) logs()
         if (tab === 'agent') updateChat(old)
       } else if (body?.action === 'chat') {
+        retry = undefined
         if (old.wechat.status !== data.wechat.status || old.qq.status !== data.qq.status) chrome()
         updateChat(old)
         if (!keepDraft) find('#wx-chat').reset()

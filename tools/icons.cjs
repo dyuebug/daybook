@@ -5,6 +5,7 @@ const names =
     ' ',
   )
 names.push('wallet', 'arrow-up-right', 'arrow-down-left')
+names.push('eye','eye-off','download','upload','tag','shopping-bag','car','utensils','gamepad-2','gift','banknote','credit-card','landmark')
 const symbols = []
 for (const name of new Set(names)) {
   const path = root + 'icons/' + name + '.svg'

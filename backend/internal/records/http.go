@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"time"
 
+	"daybook/backend/internal/finance"
 	"daybook/backend/internal/webapi"
 )
 
@@ -43,7 +44,7 @@ func ServeHTTP(db *sql.DB, w http.ResponseWriter, r *http.Request) {
 	case "POST /api/delete":
 		var p struct{ ID int64 }
 		if err = webapi.Decode(w, r, &p); err == nil {
-			_, err = db.Exec("DELETE FROM records WHERE id=?", p.ID)
+			err = finance.DeleteRecord(db, p.ID)
 		}
 
 	default:

@@ -3,12 +3,13 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
 
-	"daybook/backend/internal/records"
+	"daybook/backend/internal/finance"
 )
 
 func TestLedgerCommands(t *testing.T) {
@@ -55,13 +56,13 @@ func TestLocalMoneyChannels(t *testing.T) {
 				return nil, nil
 			})
 			assistantRequest(t, a, `{"action":"configure","agent":"日程","model":"action-test"}`)
-			answer, err := a.run(context.Background(), input{Action: "chat", Text: "午饭花了25元"}, source, false)
+			answer, err := a.run(context.Background(), input{Action: "chat", Text: "午饭25元"}, source, false)
 			if err != nil || !strings.Contains(answer, "已记支出") {
 				t.Fatalf("未入账 %q %v", answer, err)
 			}
-			items, err := records.List(a.DB, records.Filter{Day: time.Now().Format(time.DateOnly), Kind: "expense"})
-			if err != nil || len(items) != 1 || items[0].Amount != 25 || items[0].Title != "午饭" || items[0].Remind {
-				t.Fatalf("入账错误 %+v %v", items, err)
+			report, err := finance.Report(a.DB, time.Now().Format(time.DateOnly), time.Now().Format(time.DateOnly))
+			if err != nil || len(report.Items) != 1 || report.Items[0].Amount != "25.00" || report.Items[0].Title != "午饭" || report.Items[0].Type != "expense" {
+				t.Fatalf("入账错误 %+v %v", report.Items, err)
 			}
 		})
 	}
@@ -87,8 +88,76 @@ func TestLedgerModelExtraction(t *testing.T) {
 	}
 }
 
+func TestLedgerNaturalDescriptions(t *testing.T) {
+	now := time.Date(2027, 1, 1, 12, 0, 0, 0, time.Local)
+	for _, tc := range []struct {
+		text, kind, title, tag, day string
+		amount                      float64
+	}{
+		{"今天买菜花了32元", "expense", "买菜", "购物", "2027-01-01", 32},
+		{"下班打车花了32元", "expense", "打车", "交通", "2027-01-01", 32},
+		{"昨晚吃火锅286元", "expense", "火锅", "餐饮", "2026-12-31", 286},
+		{"收到稿费500元", "income", "稿费", "兼职", "2027-01-01", 500},
+		{"午饭支出25元", "expense", "午饭", "餐饮", "2027-01-01", 25},
+		{"我买了耳机299元", "expense", "耳机", "购物", "2027-01-01", 299},
+		{"买了2杯拿铁花了36元", "expense", "拿铁", "餐饮", "2027-01-01", 36},
+		{"今天买了杯奶茶16", "expense", "奶茶", "餐饮", "2027-01-01", 16},
+		{"点了2份外卖 42.50元", "expense", "外卖", "餐饮", "2027-01-01", 42.5},
+		{"买了2张电影票88元", "expense", "电影票", "娱乐", "2027-01-01", 88},
+		{"今天发工资8000元", "income", "发工资", "工资", "2027-01-01", 8000},
+		{"领到奖金800元", "income", "奖金", "奖金", "2027-01-01", 800},
+		{"今天咖啡 18 元", "expense", "咖啡", "餐饮", "2027-01-01", 18},
+		{"咖啡 18", "expense", "咖啡", "餐饮", "2027-01-01", 18},
+		{"下班打车32元", "expense", "打车", "交通", "2027-01-01", 32},
+		{"记账，午饭25元", "expense", "午饭", "餐饮", "2027-01-01", 25},
+		{"昨天利息到账￥2.55", "income", "利息", "利息", "2026-12-31", 2.55},
+	} {
+		t.Run(tc.text, func(t *testing.T) {
+			a := testApp(t)
+			got, ok, err := a.executeCommand(tc.text, now)
+			if !ok || err != nil {
+				t.Fatalf("未识别 %q %v", got, err)
+			}
+			report, err := finance.Report(a.DB, tc.day, tc.day)
+			state, stateErr := finance.GetState(a.DB)
+			if err != nil || stateErr != nil || len(report.Items) != 1 || report.Items[0].Type != tc.kind || categoryTestLabel(state, report.Items[0].CategoryID) != tc.tag || report.Items[0].Title != tc.title || report.Items[0].Amount != fmt.Sprintf("%.2f", tc.amount) {
+				t.Fatalf("自然描述未正确入账 %q %#v %v", got, report.Items, err)
+			}
+		})
+	}
+}
+
+func categoryTestLabel(s finance.State, id int64) string {
+	for _, c := range s.Categories {
+		if c.ID == id {
+			if c.ParentID == 0 {
+				return c.Name
+			}
+			for _, p := range s.Categories {
+				if p.ID == c.ParentID {
+					return p.Name
+				}
+			}
+		}
+	}
+	return ""
+}
+
+func TestLooksLikeAgentActionDoesNotTreatOrdinaryNumbersAsLedger(t *testing.T) {
+	for _, text := range []string{"这台手机型号是 iPhone 17 吗？", "今年是哪一年？", "我有第17个问题", "今年是2026年", "型号是手机17", "跑步5公里"} {
+		if looksLikeAgentAction(text) {
+			t.Fatalf("普通数字消息不应触发 Agent %q", text)
+		}
+	}
+}
+
 func TestLedgerModelNeedsSourceEvidence(t *testing.T) {
 	a := testApp(t)
+	enableFinanceModel(t, a)
+	turn, err := a.newLedgerTurn(&state{}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
 	result := `{"action":"expense","title":"午饭","amount":25}`
 	a.modelTransport = assistantTransport(func(r *http.Request) (*http.Response, error) {
 		defer r.Body.Close()
@@ -99,11 +168,11 @@ func TestLedgerModelNeedsSourceEvidence(t *testing.T) {
 		"明天午饭花了25元", "记到笔记：午饭花了25元", "午饭花了25美元", "午饭花了25日元", "我买了25份午饭",
 		"记账，午饭花了25元，晚饭花了30元", "记账，午饭花了25元和3元", "记账，午饭花了-25元",
 		"记账，午饭花了25.001元", "记账，午饭花了多少元",
-		"记账，午饭25元", "记账，午饭花了25万元", "记账，午饭花了25元，明天提醒我",
-		"上个月午饭花了25元", "举个例子午饭花了25元", "假若午饭花了25元",
+		"记账，午饭花了25万元", "记账，午饭花了25元，明天提醒我",
+		"上个月午饭花了25元", "举个例子午饭花了25元", "假若午饭花了25元", "打算午饭25元", "午饭25元贵吗", "我买了25块饼干", "午饭25 晚饭36", "今天咖啡18杯", "今天午饭25元，晚饭也要25元", "明天要花25元买午饭", "午饭预算25元", "午饭25元起", "帮我记一下：午饭花了25元", "午饭花了25元左右", "午饭25块蛋糕", "午饭花了25元，收入25元",
 	} {
 		_, _, _ = a.executeCommand(text, time.Now())
-		_, _, _ = a.handleAgentAction(context.Background(), "action-test", text, time.Now())
+		_, _, _ = a.extractAction(context.Background(), "action-test", text, time.Now(), turn)
 		assertNoActionRecords(t, a)
 	}
 	// 原句本身有效，只有模型结果（午饭支出 25 元）与原句不符。
@@ -112,7 +181,7 @@ func TestLedgerModelNeedsSourceEvidence(t *testing.T) {
 		{"记账，午饭收入25元", "已记收入"},
 		{"记账，晚饭支出25元", "¥25.00「晚饭」"},
 	} {
-		_, _, _ = a.handleAgentAction(context.Background(), "action-test", tc.text, time.Now())
+		_, _, _ = a.extractAction(context.Background(), "action-test", tc.text, time.Now(), turn)
 		assertNoActionRecords(t, a)
 		local := testApp(t)
 		if got, ok, err := local.executeCommand(tc.text, time.Now()); !ok || err != nil || !strings.Contains(got, tc.want) {
@@ -121,12 +190,11 @@ func TestLedgerModelNeedsSourceEvidence(t *testing.T) {
 	}
 	for _, result = range []string{
 		`{"action":"expense","title":"午饭","amount":25,"date":"昨天"}`,
-		`{"action":"expense","title":"午饭","amount":25,"tag":"模型编造"}`,
 		`{"action":"expense","title":"午饭","amount":25,"time":"10:00"}`,
 		`{"action":"expense","title":"午饭","amount":25,"body":"模型编造"}`,
 		`{"action":"expense","title":"午饭","amount":0}`,
 	} {
-		_, _, _ = a.handleAgentAction(context.Background(), "action-test", "帮我记账，午饭支出25元", time.Now())
+		_, _, _ = a.extractAction(context.Background(), "action-test", "帮我记账，午饭支出25元", time.Now(), turn)
 		assertNoActionRecords(t, a)
 	}
 }
@@ -144,11 +212,121 @@ func TestLedgerHistoryStaysLocal(t *testing.T) {
 		}
 		return actionResponse("你好"), nil
 	})
-	for _, text := range []string{"帮我记账：午饭花了25元", "/income 8000 月薪", "/ledger", "你好"} {
+	for _, text := range []string{"帮我记账：午饭花了25元", "/income 8000 月薪", "/ledger", "咖啡 18", "昨晚吃火锅286元", "你好"} {
 		assistantRequest(t, a, `{"action":"chat","text":`+jsonString(text)+"}")
 	}
 	s, err := a.readState()
-	if err != nil || calls != 1 || len(s.Current) != 8 || !strings.Contains(s.Current[1].Text, "餐饮") || !strings.Contains(s.Current[3].Text, "工资") || !strings.Contains(s.Current[5].Text, "7975.00") {
+	if err != nil || calls != 1 || len(s.Current) != 12 || !strings.Contains(s.Current[1].Text, "餐饮") || !strings.Contains(s.Current[3].Text, "工资") || !strings.Contains(s.Current[5].Text, "7975.00") {
 		t.Fatalf("本地记账历史或分类错误，calls=%d err=%v", calls, err)
+	}
+}
+func TestMoneyModelCategories(t *testing.T) {
+	now := time.Date(2027, 1, 1, 12, 0, 0, 0, time.Local)
+	for _, tc := range []struct{ text, kind, title, tag, want string }{
+		{"昨晚吃火锅25元", "expense", "火锅", "餐饮", "餐饮"},
+		{"下班打车25元", "expense", "打车", "交通", "交通"},
+		{"昨天在楼下买了一束花，花了25元", "expense", "一束花", "购物", "购物"},
+		{"午饭支出25元", "expense", "午饭", "模型编造", "餐饮"},
+		{"午饭支出25元", "expense", "午饭", "工资", "餐饮"},
+		{"收到稿费25元", "income", "稿费", "餐饮", "兼职"},
+		{"修伞花了25元", "expense", "修伞", "未知", "其他"},
+	} {
+		a := testApp(t)
+		got, ok, err := a.modelMoney(agentAction{Action: tc.kind, Title: tc.title, Tag: tc.tag, Amount: "25"}, tc.text, now)
+		if err != nil || !ok || !strings.Contains(got, " · "+tc.want) {
+			t.Errorf("%q 得到 %q %v", tc.text, got, err)
+		}
+	}
+}
+func TestModelClassifiesUnfamiliarEvent(t *testing.T) {
+	a := testApp(t)
+	enableFinanceModel(t, a)
+	calls := 0
+	a.modelTransport = assistantTransport(func(r *http.Request) (*http.Response, error) {
+		defer r.Body.Close()
+		calls++
+		return actionResponse(`{"action":"expense","title":"修伞","amount":12.5,"tag":"日用"}`), nil
+	})
+	got, err := a.reply(context.Background(), &state{Model: "action-test"}, "修伞花了12.5元", time.Now())
+	if err != nil || calls != 1 || !strings.Contains(got, " · 购物/日用品") {
+		t.Fatalf("未使用模型分类 %q %v calls=%d", got, err, calls)
+	}
+}
+func TestNaturalAmountSafety(t *testing.T) {
+	for _, text := range []string{"午饭 25.001元", "工资-500元", "今天打车12元，午饭30元", "昨天今天咖啡18元", "咖啡18美元", "下周打车32元", "我想买了咖啡18元", "房租报价3000元", "我收到500元", "我看到打车32元", "大前天咖啡18元", "咖啡2杯", "买了2杯咖啡18", "买了2杯拿铁18元和25元", "买了1杯咖啡和2份外卖30元", "买了3.5斤水果25元", "今天收到25元", "午饭花了5元和20元", "买了2杯咖啡每杯18元", "打车￥1.234", "买了25块巧克力", "收到一笔钱500元", "电脑 17", "我今天跑了5公里", "买了25本书", "咖啡18元贵不贵", "今晚要吃火锅286元", "手机型号17", "我打算下班打车32元", "午饭花了25元，记到笔记", "买菜支出25元收入"} {
+		a := testApp(t)
+		_, _, _ = a.executeCommand(text, time.Now())
+		assertNoActionRecords(t, a)
+	}
+}
+func TestLedgerComplexDescriptionUsesModel(t *testing.T) {
+	a := testApp(t)
+	enableFinanceModel(t, a)
+	calls := 0
+	a.modelTransport = assistantTransport(func(r *http.Request) (*http.Response, error) {
+		defer r.Body.Close()
+		calls++
+		return actionResponse(`{"action":"expense","title":"书籍","date":"2024-02-29","amount":38.5,"tag":"购物"}`), nil
+	})
+	got, err := a.reply(context.Background(), &state{Model: "action-test"}, "2024-02-29 在街角的小店买了一本书籍，花了38.50元", time.Now())
+	if err != nil || calls != 1 || !strings.Contains(got, "¥38.50「书籍」") || !strings.Contains(got, "2024-02-29 · 购物") {
+		t.Fatalf("复杂描述 %q %v calls=%d", got, err, calls)
+	}
+}
+
+func TestMoneyOnlyCueCannotCreateTaskOrNote(t *testing.T) {
+	a := testApp(t)
+	enableFinanceModel(t, a)
+	for _, answer := range []string{`{"action":"task","title":"买花"}`, `{"action":"note","title":"买花","body":"买花"}`} {
+		a.modelTransport = assistantTransport(func(r *http.Request) (*http.Response, error) {
+			defer r.Body.Close()
+			return actionResponse(answer), nil
+		})
+		got, err := a.reply(context.Background(), &state{Model: "action-test"}, "我在楼下买了一束花25元", time.Now())
+		if err != nil || got != moneyHelp {
+			t.Fatalf("意外操作 %q %v", got, err)
+		}
+		assertNoActionRecords(t, a)
+	}
+}
+func TestOnlyExplicitTotalCanBeBooked(t *testing.T) {
+	a := testApp(t)
+	now := time.Date(2027, 1, 1, 12, 0, 0, 0, time.Local)
+	const text = "昨晚在店里买了2杯拿铁，花了36元"
+	intent := agentAction{Action: "expense", Title: "拿铁", Tag: "餐饮", Amount: "2"}
+	for _, wrong := range []json.Number{"2", "18", "72"} {
+		intent.Amount = wrong
+		got, _, err := a.modelMoney(intent, text, now)
+		if err != nil || got != moneyHelp {
+			t.Fatalf("模型金额 %v 误记 %s %v", wrong, got, err)
+		}
+		assertNoActionRecords(t, a)
+	}
+	intent.Amount = "36"
+	got, _, err := a.modelMoney(intent, text, now)
+	if err != nil || !strings.Contains(got, "¥36.00「拿铁」") || !strings.Contains(got, "2026-12-31 · 餐饮") {
+		t.Fatalf("总金额识别错误 %q %v", got, err)
+	}
+}
+func TestModelUnderstandsServiceOutsideCategoryList(t *testing.T) {
+	a := testApp(t)
+	enableFinanceModel(t, a)
+	now := time.Date(2027, 1, 1, 12, 0, 0, 0, time.Local)
+	calls := 0
+	a.modelTransport = assistantTransport(func(r *http.Request) (*http.Response, error) {
+		defer r.Body.Close()
+		calls++
+		return actionResponse(`{"action":"expense","title":"给猫洗了澡","tag":"日用","amount":68}`), nil
+	})
+	got, err := a.reply(context.Background(), &state{Model: "action-test"}, "昨晚给猫洗了澡68元", now)
+	if err != nil || calls != 1 || !strings.Contains(got, "¥68.00「给猫洗了澡」") || !strings.Contains(got, "2026-12-31 · 购物/日用品") {
+		t.Fatalf("陌生服务未按模型分类 %s %v %d", got, err, calls)
+	}
+}
+
+func enableFinanceModel(t *testing.T, a *Service) {
+	t.Helper()
+	if _, err := a.DB.Exec("UPDATE finance_books SET settings=json_set(settings,'$.allowModel',json('true'))"); err != nil {
+		t.Fatal(err)
 	}
 }

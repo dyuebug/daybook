@@ -1,4 +1,4 @@
-import { api, ledgerSummary, metrics, records } from '../shared/api.js'
+import { api, metrics, records } from '../shared/api.js'
 import { add, date, monthStart } from '../shared/dates.js'
 import { meta, pageSize, s, selectDay } from '../shared/state.js'
 import { $ } from '../shared/ui.js'
@@ -8,7 +8,7 @@ import { notebook } from '../pages/notebook/notebook.js'
 import { stats } from '../pages/stats/statistics.js'
 import { renderSettings } from '../pages/settings/channels.js'
 import { shell } from './shell.js'
-import { ledger } from '../pages/ledger/ledger.js'
+import { ledger, setLedgerPage } from '../pages/ledger/ledger.js'
 
 let closeAssistant, sequence = 0
 
@@ -45,18 +45,14 @@ export async function render() {
     const summary = await metrics(add(s.today, 1 - s.span), s.today)
     view = () => stats(summary)
   } else if (page === 'ledger') {
-    const to = add(monthStart(add(s.month, 31)), -1)
-    const query = new URLSearchParams({
-      day: s.day, kind: 'ledger', direction: s.direction, tag: s.ledgerTag, offset: s.offset,
-    })
-    const [items, summary] = await Promise.all([api('list?' + query), ledgerSummary(s.month, to)])
-    if (id !== sequence) return
-    if (s.offset && !items.length) {
-      s.offset = 0
-      return render()
+    try {
+      view = await ledger(render)
+    } catch (e) {
+      if (id !== sequence) return
+      shell()
+      $('#view').innerHTML = '<section class="empty">账本加载失败<button type="button" class="line" data-act="retry-book">重试</button></section>'
+      throw e
     }
-    rows = items.slice(0, pageSize)
-    view = () => ledger(summary, items.length > pageSize)
   } else if (page === 'settings') {
     const [config, assistant] = s.local
       ? await Promise.all([api('settings'), api('assistant')])
@@ -80,10 +76,15 @@ export function navigate(page) {
   closeAssistant?.()
   closeAssistant = null
   document.body.classList.remove('open')
+  const withinBook = s.page === 'ledger' && page.startsWith('ledger')
+  if (page === 'ledger' || page.startsWith('ledger/')) {
+    setLedgerPage(page.split('/')[1])
+    page = 'ledger'
+    $('#view').innerHTML = '<section class="empty" role="status">正在读取账本…</section>'
+  }
   s.page = Object.hasOwn(meta, page) && (page !== 'assistant' || s.local) ? page : 'home'
   s.offset = 0
-  s.direction = s.ledgerTag = ''
-  selectDay(s.today)
+  if (!withinBook) selectDay(s.today)
   window.scrollTo(0, 0)
   return render()
 }

@@ -5,8 +5,27 @@ import (
 	"errors"
 	"time"
 
+	"daybook/backend/internal/finance"
 	"daybook/backend/internal/storage"
+	"strconv"
 )
+
+// 共用投影让旧首页和搜索读取新账库。手续费、利息和退款只按其收支影响展示。
+func recordSource(db *sql.DB) string {
+	if !finance.Ready(db) {
+		return "(SELECT *,0 AS financeID,CAST(round(amount*100) AS INTEGER) AS minor FROM records)"
+	}
+	return `(SELECT *,0 AS financeID,0 AS minor FROM records WHERE kind NOT IN ('expense','income')
+ UNION ALL SELECT ` + strconv.FormatInt(finance.RecordOffset, 10) + `+t.id,
+ CASE WHEN t.kind IN ('income','collect') THEN 'income' ELSE 'expense' END,
+ json_extract(t.info,'$.title'),t.day,t.clock,json_extract(t.info,'$.note'),
+ coalesce(c.name,CASE WHEN t.kind='transfer' THEN '手续费' ELSE '利息' END),
+ CASE t.kind WHEN 'refund' THEN -t.amount WHEN 'transfer' THEN t.fee WHEN 'repay' THEN t.interest WHEN 'collect' THEN t.interest ELSE t.amount END/100.0,
+ 0,0,0,0,t.updated,t.id,
+ CASE t.kind WHEN 'refund' THEN -t.amount WHEN 'transfer' THEN t.fee WHEN 'repay' THEN t.interest WHEN 'collect' THEN t.interest ELSE t.amount END
+ FROM finance_transactions t LEFT JOIN finance_categories c ON c.id=t.category
+ WHERE t.book=1 AND t.deleted=0 AND (t.stats OR t.fee>0 OR t.interest>0))`
+}
 
 type Filter struct {
 	Day, Kind, Search string
@@ -23,7 +42,7 @@ func list(db *sql.DB, f Filter, direction, tag string) ([]Record, error) {
 		return nil, errors.New("筛选条件无效")
 	}
 	q := `SELECT id,kind,title,date,time,body,tag,amount,distance,kcal,
- CASE WHEN kind='habit' THEN EXISTS(SELECT 1 FROM checks WHERE record=id AND date=?) ELSE done END,remind,updated FROM records WHERE `
+ CASE WHEN kind='habit' THEN EXISTS(SELECT 1 FROM checks WHERE record=id AND date=?) ELSE done END,remind,updated,financeID FROM ` + recordSource(db) + ` WHERE `
 	args := []any{f.Day}
 	switch f.Kind {
 	case "":
@@ -71,7 +90,7 @@ func list(db *sql.DB, f Filter, direction, tag string) ([]Record, error) {
 	}
 	return storage.Query(db, q, func(rows *sql.Rows, r *Record) error {
 		return rows.Scan(&r.ID, &r.Kind, &r.Title, &r.Date, &r.Time, &r.Body, &r.Tag, &r.Amount,
-			&r.Distance, &r.Kcal, &r.Done, &r.Remind, &r.Updated)
+			&r.Distance, &r.Kcal, &r.Done, &r.Remind, &r.Updated, &r.FinanceID)
 	}, args...)
 }
 
@@ -92,10 +111,10 @@ func Metrics(db *sql.DB, from, to string) ([]Metric, error) {
 	if !startOK || !endOK || end.Before(start) || end.Sub(start) > 366*24*time.Hour {
 		return nil, errors.New("范围须在 367 天内")
 	}
-	const query = `WITH RECURSIVE days(d) AS (SELECT ?1 UNION ALL SELECT date(d,'+1 day') FROM days WHERE d<?2)
+	query := `WITH RECURSIVE days(d) AS (SELECT ?1 UNION ALL SELECT date(d,'+1 day') FROM days WHERE d<?2)
  SELECT date,kind,count(*),sum(done),
- CASE WHEN kind IN ('expense','income') THEN sum(CAST(round(amount*100) AS INTEGER))/100.0 ELSE sum(amount) END,
- sum(distance),sum(kcal) FROM records WHERE date BETWEEN ?1 AND ?2 AND kind!='habit' GROUP BY date,kind
+ CASE WHEN kind IN ('expense','income') THEN sum(minor)/100.0 ELSE sum(amount) END,
+ sum(distance),sum(kcal) FROM ` + recordSource(db) + ` WHERE date BETWEEN ?1 AND ?2 AND kind!='habit' GROUP BY date,kind
  UNION ALL SELECT d,'habit',count(*),(SELECT count(*) FROM checks WHERE date=d),0,0,0 FROM days JOIN records ON kind='habit' AND date<=d GROUP BY d`
 	return storage.Query(db, query, func(rows *sql.Rows, m *Metric) error {
 		return rows.Scan(&m.Date, &m.Kind, &m.N, &m.Done, &m.Amount, &m.Distance, &m.Kcal)

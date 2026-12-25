@@ -20,6 +20,17 @@ export async function api(path, body, pair = token, signal) {
   return data
 }
 
+export async function download(path, filename) {
+  const res = await request(path, null, { pair: token })
+  if (res.status === 401) throw new Error('PAIR')
+  if (!res.ok) throw new Error((await res.json()).error || '下载失败')
+  const link = document.createElement('a')
+  link.href = URL.createObjectURL(await res.blob())
+  link.download = filename
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(link.href), 60000)
+}
+
 export async function startSession(code = localStorage.getItem('pair') || '') {
   const pair = code.trim()
   const info = await api('info', undefined, pair)

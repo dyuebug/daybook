@@ -125,7 +125,7 @@ func (a *Service) wechatReply(ctx context.Context, m weixin.Message, first bool)
 	if ctx.Err() != nil {
 		return ""
 	}
-	in := input{Action: "chat", Text: m.Text}
+	in := input{Action: "chat", Text: m.Text, RequestID: m.ID, scope: m.From}
 	if m.Name != "" {
 		in.Action = "attachment"
 		in.Text = "收到附件 · " + m.Name

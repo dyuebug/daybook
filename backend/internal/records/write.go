@@ -2,7 +2,9 @@ package records
 
 import (
 	"database/sql"
+	"daybook/backend/internal/finance"
 	"errors"
+	"strconv"
 	"time"
 )
 
@@ -12,6 +14,14 @@ func Save(db *sql.DB, r *Record) error {
 		return e
 	}
 	r.Updated = time.Now().Unix()
+	if r.Kind == "income" || r.Kind == "expense" {
+		t, e := finance.SaveRecord(db, r.ID, finance.Transaction{Type: r.Kind, Date: r.Date, Time: r.Time, Title: r.Title, Amount: strconv.FormatFloat(r.Amount, 'f', -1, 64), Note: r.Body}, r.Tag)
+		if e == nil {
+			r.ID = finance.RecordOffset + t.ID
+			r.FinanceID = t.ID
+		}
+		return e
+	}
 	args := []any{r.Title, r.Date, r.Time, r.Body, r.Tag, r.Amount, r.Distance, r.Kcal, r.Done, r.Remind, r.Updated, r.Kind}
 	if r.ID == 0 {
 		return db.QueryRow(`INSERT INTO records(title,date,time,body,tag,amount,distance,kcal,done,remind,updated,kind)

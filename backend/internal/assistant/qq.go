@@ -249,7 +249,7 @@ func (a *Service) consumeQQ(ctx context.Context, msg notify.QQMessage) error {
 	}
 	q.Unlock()
 	a.mu.Lock()
-	answer, err := a.run(ctx, input{Action: "chat", Text: msg.Text}, "qq", first)
+	answer, err := a.run(ctx, input{Action: "chat", Text: msg.Text, RequestID: msg.ID, scope: s.Config.AppID + "/" + s.Config.OpenID}, "qq", first)
 	a.mu.Unlock()
 	if err != nil {
 		answer = "处理未完成，请在日序中检查记录后重试。"

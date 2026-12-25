@@ -4,6 +4,7 @@ package storage
 import (
 	"crypto/rand"
 	"database/sql"
+	"daybook/backend/internal/finance"
 
 	_ "modernc.org/sqlite"
 )
@@ -44,6 +45,9 @@ func Open(path string) (*sql.DB, error) {
 	db.SetMaxOpenConns(1)
 	if _, err = db.Exec(schema); err == nil {
 		_, err = db.Exec(`INSERT OR IGNORE INTO prefs VALUES ('feed',?),('pair',?),('goal','2000')`, rand.Text()+rand.Text(), rand.Text())
+	}
+	if err == nil {
+		err = finance.Init(db)
 	}
 	if err != nil {
 		db.Close()

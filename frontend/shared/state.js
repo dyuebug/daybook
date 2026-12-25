@@ -12,7 +12,7 @@ export const meta = {
   sport: ['运动打卡', 'bike'],
   count: ['倒数日', 'timer'],
   note: ['记事本', 'notebook-pen'],
-  ledger: ['记账本', 'wallet'],
+  ledger: ['个人记账', 'wallet'],
   expense: ['支出', 'arrow-up-right'],
   income: ['收入', 'arrow-down-left'],
   assistant: ['微信助手', 'headset'],
@@ -34,8 +34,6 @@ export const s = {
   q: '',
   span: 7,
   chart: 'task',
-  direction: '',
-  ledgerTag: '',
 }
 
 // 月视图始终跟随选中日期，避免翻月和新建记录各自维护月份。

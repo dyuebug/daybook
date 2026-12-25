@@ -416,6 +416,14 @@ section {
   --accent: #576fc0;
   --tint: #edf0fc;
 }
+.expense {
+  --accent: #c55d50;
+  --tint: #fff0ed;
+}
+.income {
+  --accent: #27835d;
+  --tint: #e8f7ee;
+}
 .empty {
   display: flex;
   flex-direction: column;

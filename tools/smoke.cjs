@@ -644,10 +644,11 @@ async function main() {
     await wait('今日待办')
     assert.ok((await page.locator('#view').innerText()).includes('1500'))
     await require('./assistant-smoke.cjs')(page, snap)
+    await require('./ledger-smoke.cjs')(page, snap)
     assert.deepEqual(issues, [])
     reportMemory('After desktop and mobile smoke')
     console.log(
-      'Smoke passed: desktop + mobile, CRUD, all eight kinds, writer, built-in and custom QQ binding, 5 mocked notification channels, calendar, settings, stats, search, reload',
+      'Smoke passed: desktop + mobile, CRUD, all ten kinds, writer, built-in and custom QQ binding, 5 mocked notification channels, calendar, settings, stats, search, reload',
     )
   } catch (e) {
     console.error(issues)

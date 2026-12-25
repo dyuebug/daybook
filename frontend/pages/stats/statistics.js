@@ -9,8 +9,8 @@ export function stats(metrics) {
       ? total(rows, 'done')
       : k === 'weight'
         ? num(total(rows) / (total(rows, 'n') || 1))
-        : total(rows, ['water', 'sport'].includes(k) ? 'amount' : 'n')
-  const unit = (k) => ({ water: 'mL', weight: 'kg', sport: '分钟', count: '个', note: '篇' })[k] || '次'
+        : total(rows, ['water', 'sport', 'expense', 'income'].includes(k) ? 'amount' : 'n')
+  const unit = (k) => ({ water: 'mL', weight: 'kg', sport: '分钟', count: '个', note: '篇', expense: '元', income: '元' })[k] || '次'
   const k = s.chart
   const byKind = groupBy(metrics, 'kind')
   const byDay = groupBy(byKind(k), 'date')

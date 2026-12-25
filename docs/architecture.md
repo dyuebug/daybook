@@ -12,6 +12,16 @@
 
 这是基于需求和运维成本的取舍。下方数据只测了当前实现，未对其他方案做同机性能排名。
 
+## 记账本的 GitHub 调研与取舍
+
+| 参考项目 | 借鉴的做法 | 日序中的实现 |
+| --- | --- | --- |
+| [Firefly III](https://github.com/firefly-iii/firefly-iii) | 分类、标签和收支报告 | 支出与收入按月分别汇总，点击分类筛选具体流水 |
+| [Accountant24](https://github.com/machulav/accountant24) | 从聊天中的消费描述提取交易，支持本地处理 | 常见短句离线解析，复杂表达使用既有模型，保存前核对原文并返回回执 |
+| [Actual Budget](https://github.com/actualbudget/actual) | 本地优先，数据由用户掌握 | 使用已有 SQLite 与配对权限，收支不进入公开订阅 |
+
+仅借鉴使用方式，未引入这些项目的代码或运行依赖。当前是一个人民币个人流水账本，不涉及银行同步、跨账户转账、预算和多币种。沿用 `records` 结构，`kind` 表示 `expense` 或 `income`，`amount` 是正数元，`tag` 存分类。校验金额最多两位小数。SQL 对每笔金额乘 100 后取整再求和，结余按整数分相减，最后换回元供 API 展示。无需迁移历史库。
+
 ## 运行边界
 
 ```text
@@ -26,6 +36,8 @@
 | 路径 | 方法 | 用途 |
 | --- | --- | --- |
 | `/api/info`、`/api/list`、`/api/metrics` | GET | 服务时间与权限、记录、统计 |
+| `/api/list?kind=ledger&day=YYYY-MM-DD` | GET | 该日所在自然月的账目，支持 direction、tag、q 和 offset，按日期、时间和编号倒序 |
+| `/api/ledger?from=YYYY-MM-DD&to=YYYY-MM-DD` | GET | 两端均包含，最多 367 天，返回收支、结余、分类金额和笔数 |
 | `/api/save`、`/api/check`、`/api/delete` | POST | 保存、打卡、删除 |
 | `/api/settings` | GET、POST | 仅本机管理通知、目标、订阅和配对 |
 | `/api/assistant` | GET、POST | 仅本机读取助手工作区、管理微信和 QQ 对话、模型服务、会话与导入资料 |

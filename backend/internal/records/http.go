@@ -17,9 +17,11 @@ func ServeHTTP(db *sql.DB, w http.ResponseWriter, r *http.Request) {
 	switch r.Method + " " + r.URL.Path {
 	case "GET /api/list":
 		offset, _ := strconv.Atoi(q.Get("offset"))
-		result, err = List(db, Filter{q.Get("day"), q.Get("kind"), q.Get("q"), offset})
+		result, err = list(db, Filter{q.Get("day"), q.Get("kind"), q.Get("q"), offset}, q.Get("direction"), q.Get("tag"))
 	case "GET /api/metrics":
 		result, err = Metrics(db, q.Get("from"), q.Get("to"))
+	case "GET /api/ledger":
+		result, err = Summary(db, q.Get("from"), q.Get("to"))
 	case "POST /api/save":
 		var rec Record
 		if err = webapi.Decode(w, r, &rec); err == nil {

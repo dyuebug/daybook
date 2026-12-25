@@ -13,10 +13,11 @@ import (
 )
 
 type chatLine struct {
-	Role   string `json:"role"`
-	Text   string `json:"text"`
-	At     int64  `json:"at"`
-	Source string `json:"source"`
+	Role      string `json:"role"`
+	Text      string `json:"text"`
+	At        int64  `json:"at"`
+	Source    string `json:"source"`
+	LocalOnly bool   `json:"localOnly,omitempty"`
 }
 
 type conversation struct {
@@ -88,7 +89,12 @@ func (a *Service) run(ctx context.Context, in input, source string, first bool) 
 	if first && s.Welcome != "" {
 		answer = s.Welcome + "\n\n" + answer
 	}
-	lines := []chatLine{{"user", fmt.Sprintf("%.2500s", text), now.Unix(), source}, {"assistant", fmt.Sprintf("%.3500s", answer), time.Now().Unix(), source}}
+	// 本地仍可查看记账消息和回执，后续普通问答不将其作为模型上下文。
+	private := ledgerMessage(text)
+	lines := []chatLine{
+		{Role: "user", Text: fmt.Sprintf("%.2500s", text), At: now.Unix(), Source: source, LocalOnly: private},
+		{Role: "assistant", Text: fmt.Sprintf("%.3500s", answer), At: time.Now().Unix(), Source: source, LocalOnly: private},
+	}
 	s.Logs = append(s.Logs, lines...)
 	s.Logs = s.Logs[max(0, len(s.Logs)-200):]
 	if text != "/clear" && text != "/new" {

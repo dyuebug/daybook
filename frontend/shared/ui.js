@@ -12,6 +12,8 @@ export const btn = (act, body, cls = '', title = '') =>
   `<button type="button" data-act="${act}" class="${cls}" ${title ? `title="${title}" aria-label="${title}"` : ''}>${body}</button>`
 export const badge = (k, i = meta[k][1]) => `<span class="symbol ${k}">${icon(i, 21)}</span>`
 export const num = (n) => Math.round(n * 100) / 100
+const yuan = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+export const money = (amount) => (amount < 0 ? '−¥' : '¥') + yuan.format(Math.abs(amount))
 export const total = (list, key = 'amount') => num(list.reduce((a, r) => a + r[key], 0))
 export const empty = (k, msg, action) =>
   `<div class="empty">${badge(k)}<span>${msg}</span>${action || ''}</div>`

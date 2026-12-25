@@ -37,6 +37,7 @@ export const calendarURL = (feed) => location.origin + '/calendar/' + feed + '.i
 export const records = (day, kind = '', offset = 0, q = '') =>
   api('list?' + new URLSearchParams({ day, kind, offset, q }))
 export const metrics = (from, to) => api('metrics?' + new URLSearchParams({ from, to }))
+export const ledgerSummary = (from, to) => api('ledger?' + new URLSearchParams({ from, to }))
 
 // 先推送绑定码，通过测试后，助手返回一次性确认凭证，自定义机器人返回 OpenID。
 export async function bindQQ(credentials, signal, onCode) {

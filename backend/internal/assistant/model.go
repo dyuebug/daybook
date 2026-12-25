@@ -142,6 +142,9 @@ func (a *Service) modelReply(ctx context.Context, s state, text string) (string,
 	}
 	lines := []modelLine{{Role: "system", Content: prompt}}
 	for _, line := range s.Current[max(0, len(s.Current)-10):] {
+		if line.LocalOnly {
+			continue
+		}
 		lines = append(lines, modelLine{Role: line.Role, Content: fmt.Sprintf("%.800s", line.Text)})
 	}
 	if reference.Len() > 0 {

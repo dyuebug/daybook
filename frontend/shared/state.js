@@ -12,12 +12,15 @@ export const meta = {
   sport: ['运动打卡', 'bike'],
   count: ['倒数日', 'timer'],
   note: ['记事本', 'notebook-pen'],
+  ledger: ['记账本', 'wallet'],
+  expense: ['支出', 'arrow-up-right'],
+  income: ['收入', 'arrow-down-left'],
   assistant: ['微信助手', 'headset'],
   settings: ['设置', 'settings'],
   search: ['搜索结果', 'search'],
 }
 
-const labels = { task: '待办', habit: '习惯', med: '用药', water: '喝水', weight: '体重', sport: '运动', count: '倒数日', note: '笔记' }
+const labels = { task: '待办', habit: '习惯', med: '用药', water: '喝水', weight: '体重', sport: '运动', count: '倒数日', note: '笔记', expense: '支出', income: '收入' }
 export const kinds = Object.keys(labels)
 export const label = (kind) => labels[kind]
 export const pageSize = 50
@@ -31,6 +34,8 @@ export const s = {
   q: '',
   span: 7,
   chart: 'task',
+  direction: '',
+  ledgerTag: '',
 }
 
 // 月视图始终跟随选中日期，避免翻月和新建记录各自维护月份。

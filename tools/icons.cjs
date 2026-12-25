@@ -4,6 +4,7 @@ const names =
   'house list-checks circle-check-big calendar-days chart-no-axes-combined pill glass-water droplet scale bike timer notebook-pen settings bell search plus chevron-left chevron-right chevron-down chevron-up arrow-right x check menu clock-3 calendar check-check square-pen trash-2 refresh-cw copy link-2 book-open dumbbell moon sun sunrise sunset coffee heart-pulse footprints person-standing brain music headset leaf target alarm-clock flag ellipsis send mail shield-check smartphone calendar-plus flame clipboard-check clipboard-list pencil-line sticky-note repeat-2 calendar-check-2 circle-help minus activity waves flower-2 cloud-sun panels-top-left layout-dashboard circle-check circle circle-plus sparkle sprout glass-water apple mountain tree-pine watch calendar-clock panel-left arrow-left maximize-2 minimize-2'.split(
     ' ',
   )
+names.push('wallet', 'arrow-up-right', 'arrow-down-left')
 const symbols = []
 for (const name of new Set(names)) {
   const path = root + 'icons/' + name + '.svg'

@@ -51,7 +51,8 @@ func ServeFeed(db *sql.DB, w http.ResponseWriter, r *http.Request) {
 // 先关闭游标再写网络，避免慢客户端长期占用唯一的数据库连接。
 func calendarBatch(ctx context.Context, db *sql.DB, after, last int64) ([]Event, int64, error) {
 	const size = 128
-	rows, err := db.QueryContext(ctx, "SELECT id,kind,title,date,time,updated,done FROM records WHERE id>? AND id<=? ORDER BY id LIMIT ?", after, last, size)
+	// 订阅链接可能分享给第三方，不发布账目及其发生时间。
+	rows, err := db.QueryContext(ctx, "SELECT id,kind,title,date,time,updated,done FROM records WHERE id>? AND id<=? AND kind NOT IN ('expense','income') ORDER BY id LIMIT ?", after, last, size)
 	if err != nil {
 		return nil, after, err
 	}

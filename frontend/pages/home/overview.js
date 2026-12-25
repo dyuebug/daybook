@@ -1,6 +1,6 @@
 import { groupBy, meta, s } from '../../shared/state.js'
 import { cn } from '../../shared/dates.js'
-import { badge, btn, icon, total } from '../../shared/ui.js'
+import { badge, btn, icon, money, total } from '../../shared/ui.js'
 import { habitIcon, row } from '../../shared/record-row.js'
 
 export const templates = ['阅读 30 分钟', '早睡', '冥想 10 分钟']
@@ -60,6 +60,11 @@ export function home(upcoming) {
     metric('weight', '体重', weight?.amount ?? '—', 'kg', 'new:weight', '记录') +
     metric('sport', '运动', sport, '分钟', 'new:sport', '打卡')
   const counts = upcoming.filter((r) => r.date >= s.today).slice(0, 3)
+  const expense = total(items('expense')), income = total(items('income'))
+  const ledger = expense || income
+    ? panel('ledger', today ? '今日收支' : '当日收支', btn('new:expense', icon('plus'), 'plain', '记支出'),
+        btn('go:ledger', `支出 ${money(expense)} · 收入 ${money(income)}`, 'write'))
+    : ''
   // 概览同时显示跨日倒数日，编辑按钮需要能按 ID 找回这些记录。
   counts.forEach((r) => {
     if (!s.rows.some((x) => x.id === r.id)) s.rows.push(r)
@@ -77,6 +82,7 @@ export function home(upcoming) {
  )}
  </div><div>
  ${panel('stats', '健康记录', '', health)}
+ ${ledger}
  ${panel('count', '倒数日', btn('new:count', icon('plus'), 'plain', '新建倒数日'), compactRows(counts) || btn('new:count', icon('calendar-plus', 18) + '添加值得期待的日子', 'write'))}
  </div></div>`
 }

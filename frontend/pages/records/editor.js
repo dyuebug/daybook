@@ -19,6 +19,8 @@ export function editor(k, r = {}) {
       med: '药品名称',
       count: '纪念日或事件',
       sport: '运动项目',
+      expense: '支出事项',
+      income: '收入来源',
     }
     contents = field(
       'title',
@@ -36,6 +38,14 @@ export function editor(k, r = {}) {
         '</datalist>'
   }
   if (k === 'task') contents += choose('tag', '优先级', r.tag, ['普通', '重要', '低优先级'])
+  if (k === 'expense' || k === 'income') {
+    const tags = k === 'expense'
+      ? ['餐饮', '交通', '购物', '居住', '医疗', '学习', '娱乐', '其他']
+      : ['工资', '奖金', '兼职', '理财', '其他']
+    contents += field('amount', '金额（元）', r.amount, 'number', 'min="0.01" max="1000000000" step="0.01" inputmode="decimal" required')
+    contents += field('tag', '分类', r.tag, 'text', 'list="ledger-tags" placeholder="选择或输入分类，默认其他" maxlength="50"')
+    contents += '<datalist id="ledger-tags">' + tags.map((tag) => `<option>${tag}</option>`).join('') + '</datalist>'
+  }
   if (k === 'med')
     contents +=
       field('tag', '剂量（按实际填写）', r.tag, 'text', 'maxlength="50"') +

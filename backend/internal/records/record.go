@@ -3,6 +3,7 @@ package records
 
 import (
 	"errors"
+	"math"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -24,7 +25,7 @@ type Record struct {
 	Updated  int64   `json:"updated"`
 }
 
-var kinds = map[string]string{"task": "待办", "habit": "习惯", "med": "用药", "water": "喝水", "weight": "体重", "sport": "运动", "count": "倒数日", "note": "记事"}
+var kinds = map[string]string{"task": "待办", "habit": "习惯", "med": "用药", "water": "喝水", "weight": "体重", "sport": "运动", "count": "倒数日", "note": "记事", "expense": "支出", "income": "收入"}
 
 // PublicTitle 仅允许待办、习惯和倒数日在外部提醒及订阅中展示原始标题。
 func PublicTitle(kind, title, suffix string) string {
@@ -63,6 +64,22 @@ func (r *Record) validate() error {
 		len(r.Body) > 60000 || len(r.Tag) > 160 ||
 		strings.IndexFunc(r.Title, func(c rune) bool { return c < 32 || c == 127 }) >= 0 {
 		return errors.New("请填写 1–120 字的名称，并检查备注长度")
+	}
+	if r.Kind == "expense" || r.Kind == "income" {
+		if !(r.Amount > 0 && r.Amount <= 1e9) || math.Round(r.Amount*100)/100 != r.Amount {
+			return errors.New("金额须在 0.01 至 10 亿元之间，最多两位小数")
+		}
+		if r.Remind || r.Done || r.Kcal != 0 || r.Distance != 0 {
+			return errors.New("账目不支持提醒、打卡或运动数据")
+		}
+		r.Tag = strings.TrimSpace(r.Tag)
+		if r.Tag == "" {
+			r.Tag = "其他"
+		}
+		if strings.IndexFunc(r.Tag, func(c rune) bool { return c < 32 || c == 127 }) >= 0 {
+			return errors.New("请检查账目分类")
+		}
+		return nil
 	}
 	if r.Amount < 0 || r.Amount > 1e6 || r.Distance < 0 || r.Distance > 1e5 || r.Kcal < 0 || r.Kcal > 1e6 {
 		return errors.New("数值超出范围")

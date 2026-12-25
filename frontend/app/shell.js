@@ -7,12 +7,15 @@ export function shell() {
     `<div class="group">${title ? `<small>${title}</small>` : ''}${keys.map(nav).join('')}</div>`
   $('#side').innerHTML =
     `<a class="brand" href="#home"><img src="/brand.svg" alt="">日序<span>Daybook</span></a>
- ${group('', ['home', 'calendar', 'stats'])}${group('计划与记录', ['task', 'habit', 'count', 'note'])}${group('健康管理', ['water', 'med', 'weight', 'sport'])}
+ ${group('', ['home', 'calendar', 'stats'])}${group('计划与记录', ['task', 'habit', 'count', 'note', 'ledger'])}${group('健康管理', ['water', 'med', 'weight', 'sport'])}
  <div class="foot">${s.local ? nav('assistant') : ''}${nav('settings')}<small><i></i> ${s.local ? '本地存储' : '已配对设备'}</small></div>`
+  const create = s.page === 'ledger'
+    ? btn('new:income', icon('plus', 16) + '记收入', 'line') + btn('new:expense', icon('minus', 16) + '记支出', 'primary')
+    : btn('new:' + (kinds.includes(s.page) ? s.page : 'choose'), icon('plus') + '新建', 'primary')
   $('#top').innerHTML = `${btn('menu', icon('menu'), 'mobile', '打开导航')}<h1>${meta[s.page][0]}</h1>
  ${btn('search', icon('search', 17) + '<span>搜索记录</span><kbd>Ctrl K</kbd>', 'search', '搜索记录')}
  ${btn('alerts', icon('bell', 21), 'plain bell', '提醒中心')}
- ${btn('new:' + (kinds.includes(s.page) ? s.page : 'choose'), icon('plus') + '新建', 'primary')}`
+ ${create}`
   $('#bottom').innerHTML = ['home', 'task', 'habit', 'calendar', 'menu']
     .map((k, i) =>
       btn(

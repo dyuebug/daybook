@@ -39,7 +39,7 @@ const success = {
   notify: '微信提醒设置已更新',
 }
 
-export function openAssistant(view) {
+export function openAssistant(view, initialTab = 'help') {
   document.body.classList.add('assistant-open')
   view.innerHTML = `<div id="assistant"><div class="wx-side"></div>
     <div class="wx-main"><div class="wx-head"></div>
@@ -48,7 +48,7 @@ export function openAssistant(view) {
   const find = (selector) => root.querySelector(selector)
   const panel = find('.wx-page')
   let state, request, timer
-  let tab = 'help',
+  let tab = initialTab,
     pending = false
 
   function feedback(message = '', error = false) {

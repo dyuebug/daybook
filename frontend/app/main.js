@@ -21,6 +21,12 @@ async function init(code) {
 }
 async function update(path, body, msg) {
   await api(path, body)
+  if (s.page === 'ledger' && path === 'save' && ['expense', 'income'].includes(body.kind)) {
+    selectDay(body.date)
+    s.offset = 0
+    if (s.direction !== body.kind || s.ledgerTag !== body.tag) s.ledgerTag = ''
+    if (s.direction !== body.kind) s.direction = ''
+  }
   if (path === 'assistant' && ['model-service', 'model-service-clear'].includes(body.action)) {
     delete s.modelServiceDraft
     s.modelChoices = []
@@ -132,12 +138,26 @@ async function action(act) {
       return action('day:' + s.today)
     case 'day':
       if (arg < '1900-01-01' || arg > '9998-12-31') return toast('日期超出范围')
+      if (s.page === 'ledger') {
+        s.offset = 0
+        s.ledgerTag = ''
+      }
       selectDay(arg)
+      return render()
+    case 'ledger-chat':
+      s.openChat = true
+      return go('assistant')
+    case 'ledger-filter':
+      s.direction = arg
+      s.ledgerTag = decodeURIComponent(act.split(':')[2] || '')
+      s.offset = 0
       return render()
     case 'prev':
     case 'next': {
       const n = cmd === 'prev' ? -1 : 1
-      return action('day:' + (s.page === 'calendar' ? monthStart(add(s.month, n < 0 ? -1 : 32)) : add(s.day, n)))
+      const byMonth = s.page === 'calendar' || s.page === 'ledger'
+      const next = byMonth ? monthStart(add(s.month, n < 0 ? -1 : 32)) : add(s.day, n)
+      return action('day:' + (s.page === 'ledger' && next === monthStart(s.today) ? s.today : next))
     }
     case 'more':
     case 'back':

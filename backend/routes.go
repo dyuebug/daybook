@@ -11,6 +11,7 @@ import (
 	"daybook/backend/internal/assistant"
 	"daybook/backend/internal/finance"
 	"daybook/backend/internal/ical"
+	"daybook/backend/internal/knowledge"
 	"daybook/backend/internal/records"
 	"daybook/backend/internal/reminders"
 	"daybook/backend/internal/storage"
@@ -52,6 +53,10 @@ func (a *App) routes() http.Handler {
 }
 
 func (a *App) api(w http.ResponseWriter, r *http.Request) {
+	if strings.HasPrefix(r.URL.Path, "/api/knowledge/") {
+		knowledge.ServeHTTP(a.db, w, r)
+		return
+	}
 	if r.Method == "POST" && (r.URL.Path == "/api/finance/parse" || r.URL.Path == "/api/finance/confirm" || r.URL.Path == "/api/finance/advisor") {
 		service := a.assistant
 		if !a.local {

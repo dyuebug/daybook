@@ -16,7 +16,7 @@ export async function api(path, body, pair = token, signal) {
   const res = await request(path, body, { pair, signal })
   if (res.status === 401) throw new Error('PAIR')
   const data = await res.json()
-  if (!res.ok) throw new Error(data.error || '保存失败，请重试')
+  if (!res.ok) throw Object.assign(new Error(data.error || '保存失败，请重试'), { status: res.status, code: data.code })
   return data
 }
 

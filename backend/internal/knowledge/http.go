@@ -1,0 +1,138 @@
+package knowledge
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+
+	"daybook/backend/internal/webapi"
+)
+
+type operation func(*sql.Tx) (any, error)
+
+// 在获取唯一数据库连接之前读完请求体，避免慢客户端阻塞其他业务。
+func post[P, R any](w http.ResponseWriter, r *http.Request, fn func(*sql.Tx, P) (R, error)) (operation, error) {
+	var p P
+	limit := int64(128 << 10)
+	switch r.URL.Path {
+	case "/api/knowledge/documents/save", "/api/knowledge/documents/create":
+		limit = 6*maxBody + (128 << 10) // JSON 控制字符最多展开为六字节
+	case "/api/knowledge/nodes/reorder":
+		limit = 2 << 20
+	}
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
+	decoder.DisallowUnknownFields()
+	err := decoder.Decode(&p)
+	if err == nil {
+		err = decoder.Decode(new(any))
+		if err == io.EOF {
+			return func(tx *sql.Tx) (any, error) { return fn(tx, p) }, nil
+		}
+	}
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		return nil, errRequestSize
+	}
+	return nil, errInput
+}
+
+func route(w http.ResponseWriter, r *http.Request) (operation, error) {
+	q := r.URL.Query()
+	id := q.Get("id")
+	switch r.Method + " " + r.URL.Path {
+	case "GET /api/knowledge/books":
+		return func(tx *sql.Tx) (any, error) { return books(tx, q.Get("deleted") == "1") }, nil
+	case "GET /api/knowledge/book":
+		return func(tx *sql.Tx) (any, error) { return book(tx, id, false) }, nil
+	case "GET /api/knowledge/node":
+		return func(tx *sql.Tx) (any, error) { return node(tx, id, false) }, nil
+	case "GET /api/knowledge/document":
+		return func(tx *sql.Tx) (any, error) { return document(tx, id) }, nil
+	case "GET /api/knowledge/tree":
+		return func(tx *sql.Tx) (any, error) { return tree(tx, q.Get("bookId"), q.Get("parentId")) }, nil
+	case "GET /api/knowledge/trash":
+		return func(tx *sql.Tx) (any, error) { return deletedNodes(tx, q.Get("bookId")) }, nil
+	case "POST /api/knowledge/books/save":
+		return post(w, r, saveBook)
+	case "POST /api/knowledge/books/delete":
+		return post(w, r, bookVisibility(false))
+	case "POST /api/knowledge/books/restore":
+		return post(w, r, bookVisibility(true))
+	case "POST /api/knowledge/folders/create":
+		return post(w, r, createFolder)
+	case "POST /api/knowledge/documents/create":
+		return post(w, r, createDocument)
+	case "POST /api/knowledge/documents/save":
+		return post(w, r, saveDocument)
+	case "POST /api/knowledge/nodes/rename":
+		return post(w, r, rename)
+	case "POST /api/knowledge/nodes/move":
+		return post(w, r, move)
+	case "POST /api/knowledge/nodes/reorder":
+		return post(w, r, reorder)
+	case "POST /api/knowledge/nodes/delete":
+		return post(w, r, deleteNode)
+	case "POST /api/knowledge/nodes/restore":
+		return post(w, r, restoreNode)
+	}
+	return nil, sql.ErrNoRows
+}
+
+func execute(ctx context.Context, db *sql.DB, op operation) (any, error) {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	result, err := op(tx)
+	if err != nil {
+		return nil, err
+	}
+	return result, tx.Commit()
+}
+
+var errRequestSize = errors.New("请求内容过大")
+
+func replyError(w http.ResponseWriter, err error) {
+	var dbErr interface{ Code() int }
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		webapi.Fail(w, 404, "知识库、节点或接口不存在")
+	case err == errConflict || err == errTree || err == errRestore:
+		code := "REVISION_CONFLICT"
+		if err == errTree {
+			code = "TREE_CONFLICT"
+		}
+		if err == errRestore {
+			code = "RESTORE_CONFLICT"
+		}
+		w.WriteHeader(409)
+		webapi.Reply(w, map[string]string{"error": err.Error(), "code": code})
+	case err == errInput || err == errParent || err == errCycle || err == errDepth:
+		webapi.Fail(w, 400, err.Error())
+	case err == errSize || err == errRequestSize:
+		webapi.Fail(w, 413, err.Error())
+	case errors.As(err, &dbErr) && (dbErr.Code()&255 == 5 || dbErr.Code()&255 == 6):
+		webapi.Fail(w, 503, "数据库繁忙，请稍后重试")
+	default:
+		webapi.Fail(w, 500, "知识库操作失败，请稍后重试")
+	}
+}
+
+// ServeHTTP 由统一的 webapi.Guard 校验本机和配对访问。
+func ServeHTTP(db *sql.DB, w http.ResponseWriter, r *http.Request) {
+	op, err := route(w, r)
+	if err != nil {
+		replyError(w, err)
+		return
+	}
+	value, err := execute(r.Context(), db, op)
+	if err != nil {
+		replyError(w, err)
+		return
+	}
+	webapi.Reply(w, value)
+}

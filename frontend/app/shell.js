@@ -7,7 +7,7 @@ export function shell() {
     `<div class="group">${title ? `<small>${title}</small>` : ''}${keys.map(nav).join('')}</div>`
   $('#side').innerHTML =
     `<a class="brand" href="#home"><img src="/brand.svg" alt="">日序<span>Daybook</span></a>
- ${group('', ['home', 'calendar', 'stats'])}${group('计划与记录', ['task', 'habit', 'count', 'note', 'ledger'])}${group('健康管理', ['water', 'med', 'weight', 'sport'])}
+ ${group('', ['home', 'calendar', 'stats'])}${group('计划与记录', ['task', 'habit', 'count', 'note', 'knowledge', 'ledger'])}${group('健康管理', ['water', 'med', 'weight', 'sport'])}
  <div class="foot">${s.local ? nav('assistant') : ''}${nav('settings')}<small><i></i> ${s.local ? '本地存储' : '已配对设备'}</small></div>`
   const create = s.page === 'ledger'
     ? btn('new:income', icon('plus', 16) + '记收入', 'line') + btn('new:expense', icon('minus', 16) + '记支出', 'line') + btn('quick-money',icon('plus', 17)+'记一笔','primary','记一笔 (N)')

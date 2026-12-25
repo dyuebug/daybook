@@ -1,0 +1,99 @@
+package storage
+
+import (
+	"database/sql"
+	"path/filepath"
+	"testing"
+)
+
+func knowledgeExec(t *testing.T, db *sql.DB, query string) {
+	t.Helper()
+	if _, err := db.Exec(query); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestKnowledgeMigrationPreservesExistingData(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "daybook.db")
+	legacy, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer legacy.Close()
+	knowledgeExec(t, legacy, schema)
+	knowledgeExec(t, legacy, `INSERT INTO records(kind,title,date,time,body,tag,amount,distance,kcal,done,remind,updated)
+		VALUES('note','旧笔记','2026-12-25','09:00','原有正文','',0,0,0,0,0,1)`)
+	if err := legacy.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	knowledgeExec(t, db, `INSERT INTO kb_books(id,name,description,icon,color,sort_order,revision,tree_revision,created_at,updated_at)
+		VALUES('one','第一本','','','',1024,1,1,1,1),('two','第二本','','','',2048,1,1,1,1);
+		INSERT INTO kb_nodes(id,book_id,parent_id,kind,title,sort_order,revision,created_at,updated_at)
+		VALUES('dir','one',NULL,'folder','目录',1024,1,1,1),('doc','one','dir','document','标题',1024,1,1,1);
+		INSERT INTO kb_documents(node_id,body) VALUES('doc','知识库正文')`)
+	if _, err := db.Exec("UPDATE kb_nodes SET book_id='two' WHERE id='dir'"); err == nil {
+		t.Fatal("允许将目录与其子文档分离到不同知识库")
+	}
+	knowledgeExec(t, db, `BEGIN;
+		UPDATE kb_nodes SET book_id='two' WHERE id='dir';
+		UPDATE kb_nodes SET book_id='two' WHERE id='doc';
+		COMMIT`)
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	reopened, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	for _, q := range []string{
+		"SELECT count(*) FROM records WHERE kind='note' AND body='原有正文'",
+		"SELECT count(*) FROM kb_migrations WHERE version=1 AND applied_at>0",
+		"SELECT count(*) FROM kb_documents d JOIN kb_nodes n ON n.id=d.node_id WHERE body='知识库正文' AND book_id='two'",
+	} {
+		var n int
+		if err := reopened.QueryRow(q).Scan(&n); err != nil || n != 1 {
+			t.Fatalf("%s: count=%d err=%v", q, n, err)
+		}
+	}
+}
+
+func TestKnowledgeMigrationRollback(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	knowledgeExec(t, db, "CREATE TABLE kb_nodes(legacy TEXT); INSERT INTO kb_nodes VALUES('保留')")
+	if err := initKnowledge(db); err == nil {
+		t.Fatal("同名表应阻止迁移")
+	}
+	var n int
+	if err := db.QueryRow("SELECT count(*) FROM sqlite_master WHERE name GLOB 'kb_*'").Scan(&n); err != nil || n != 1 {
+		t.Fatalf("迁移失败后遗留表或索引 count=%d err=%v", n, err)
+	}
+	var legacy string
+	if err := db.QueryRow("SELECT legacy FROM kb_nodes").Scan(&legacy); err != nil || legacy != "保留" {
+		t.Fatalf("原表被修改 legacy=%q err=%v", legacy, err)
+	}
+}
+
+func TestKnowledgeMigrationRejectsNewerVersion(t *testing.T) {
+	db, err := Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	knowledgeExec(t, db, "INSERT INTO kb_migrations(version,applied_at) SELECT max(version)+1,1 FROM kb_migrations")
+	if err := initKnowledge(db); err == nil {
+		t.Fatal("误接受高于当前程序的知识库版本")
+	}
+}

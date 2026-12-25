@@ -1,0 +1,13 @@
+.kb .kb-tree .kb-node {
+  touch-action: pan-y pinch-zoom;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.kb .kb-tree .kb-dragging { opacity: .48; }
+.kb .kb-tree [data-kb-drop="inside"] {
+  background: var(--kb-soft);
+  box-shadow: inset 0 0 0 1.5px var(--kb-accent);
+}
+.kb .kb-tree [data-kb-drop="before"] { box-shadow: inset 0 2px var(--kb-accent); }
+.kb .kb-tree [data-kb-drop="after"] { box-shadow: inset 0 -2px var(--kb-accent); }

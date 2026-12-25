@@ -12,6 +12,7 @@ export const meta = {
   sport: ['运动打卡', 'bike'],
   count: ['倒数日', 'timer'],
   note: ['记事本', 'notebook-pen'],
+  knowledge: ['知识库', 'book-open'],
   ledger: ['个人记账', 'wallet'],
   expense: ['支出', 'arrow-up-right'],
   income: ['收入', 'arrow-down-left'],

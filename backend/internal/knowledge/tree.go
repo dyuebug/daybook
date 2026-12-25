@@ -146,6 +146,14 @@ func rename(tx *sql.Tx, p renameInput) (Node, error) {
 	if title == n.Title {
 		return n, nil
 	}
+	if n.Kind == "document" {
+		d, err := document(tx, p.ID)
+		if err != nil {
+			return Node{}, err
+		}
+		d, err = writeDocument(tx, d, title, d.Body, "rename")
+		return d.Node, err
+	}
 	return updateTitle(tx, p.change, title)
 }
 

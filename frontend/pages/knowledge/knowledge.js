@@ -14,7 +14,23 @@ export function openKnowledge(view, top, [route, docId]) {
   const { signal } = controller
   const routeHash = location.hash
   let editor
-  const request = (path, body) => api('knowledge/' + path, body, undefined, signal)
+  async function request(path, body) {
+    // 弱网下不能让保存锁无限期阻止切换文档。超时不代表服务端一定未提交。
+    const attempt = new AbortController()
+    const cancel = () => attempt.abort()
+    if (signal.aborted) cancel()
+    else signal.addEventListener('abort', cancel, { once: true })
+    const timeout = setTimeout(cancel, 30000)
+    try {
+      return await api('knowledge/' + path, body, undefined, attempt.signal)
+    } catch (e) {
+      if (attempt.signal.aborted && !signal.aborted) throw new Error('请求超时，请核对结果后重试。')
+      throw e
+    } finally {
+      clearTimeout(timeout)
+      signal.removeEventListener('abort', cancel)
+    }
+  }
   const deleted = route === 'deleted'
   const bookId = deleted ? '' : route
   const mobile = matchMedia('(max-width: 800px)')

@@ -1,5 +1,9 @@
 import { icon } from '../../shared/ui.js'
 import { toast } from '../../app/dialog.js'
+import { draftStore } from './drafts.js'
+import { readLatest, recovery } from './recovery.js'
+import { showHistory } from './history.js'
+import { normalize, content, validate, same, sameDraft, saveQueue } from './autosave.js'
 import { button, ref } from './tree.js'
 import { bindFormat, toolbar } from './format.js'
 import { reading } from './reading.js'
@@ -22,11 +26,20 @@ function layout(id) {
         .map(([key, args]) => control(key, ...args))
         .join('')}
     </div>
+    ${control('history', 'clock-3', '历史版本', false)}
     ${control('outline', 'list-tree', '查看文档大纲', false)}
     ${control('fullscreen', 'maximize-2', '全屏阅读', false)}
     ${control('save', 'save', '保存')}
   </div>
-  <div class="kb-warning" role="alert" hidden></div>
+  <div class="kb-notices">
+    <div class="kb-storage-error" role="alert" hidden></div>
+    <div class="kb-draft-info" hidden><span></span>${control('drafts', 'eye', '查看草稿')}</div>
+    <div class="kb-warning" role="alert" hidden><span></span>
+      ${control('retry', 'refresh-cw', '重试')}
+      ${control('latest', 'eye', '查看服务端')}
+      ${control('copy', 'copy', '另存副本')}
+    </div>
+  </div>
   ${toolbar()}
   <div class="kb-panes">
     <div class="kb-draft">
@@ -45,7 +58,6 @@ function layout(id) {
   <div class="kb-editor-info"><span>Markdown</span><span class="kb-count"></span><span class="kb-save-state" role="status"></span></div>`
 }
 
-const normalize = (value) => value.replace(/\r\n?/g, '\n')
 export function openEditor(root, doc, request, overlay, onSaved) {
   const controller = new AbortController()
   const { signal } = controller
@@ -70,13 +82,58 @@ export function openEditor(root, doc, request, overlay, onSaved) {
   source.value = original
   title.value = doc.title
   const changed = () => title.value.trim() !== doc.title || source.value !== original
-  const pending = () => saving || composing || changed()
+  let conflict = false,
+    recovered,
+    uncertain = false
+  const scope = { instanceId: doc.instanceId, userId: doc.userId }
+  const pending = () => saving || composing || conflict || uncertain || changed()
+  const drafts = draftStore(doc, (message) => {
+    const error = find('.kb-storage-error')
+    if (signal.aborted) return toast(message)
+    error.hidden = false
+    error.textContent = message
+  })
+  const queue = saveQueue(save, signal)
+  const panel = recovery({
+    overlay,
+    drafts,
+    info: find('.kb-draft-info'),
+    request,
+    current: () => doc,
+    recover,
+    useServer,
+    replace,
+    signal,
+  })
+  const time = () => new Date(doc.updatedAt).toLocaleTimeString('zh-CN', { hour12: false })
+  function backup() {
+    if (changed() || saving || conflict || uncertain) {
+      return drafts.put({
+        title: title.value.trim(),
+        body: source.value,
+        revision: conflict && recovered ? recovered.revision : doc.revision,
+      })
+    }
+    return drafts.clear()
+  }
 
   function state() {
-    const dirty = changed()
-    status.textContent = saving ? '保存中…' : !warning.hidden ? '保存失败' : dirty ? '未保存' : '已保存'
+    const dirty = changed() || conflict || uncertain
+    status.textContent = saving
+      ? '保存中…'
+      : conflict
+        ? '版本冲突'
+        : !warning.hidden
+          ? '保存失败'
+          : dirty
+            ? '未保存'
+            : '已保存 · ' + time()
+    action('retry').hidden = conflict
+    action('copy').hidden = action('latest').hidden = !conflict
+    action('history').disabled = pending()
+    action('history').title = pending() ? '请先保存文档再查看历史' : '历史版本'
     status.classList.toggle('kb-unsaved', dirty)
-    action('save').disabled = saving || !dirty
+    action('save').disabled = saving || conflict || !dirty
     action('save').hidden = mode === 'read' && !dirty && !saving
     find('.kb-editor-info').hidden = mode === 'read' && !dirty && !saving
     find('.kb-meta span').textContent = dirty ? '未保存草稿' : find('.kb-count').textContent
@@ -97,8 +154,19 @@ export function openEditor(root, doc, request, overlay, onSaved) {
   }
   function input() {
     clearTimeout(timer)
+    backup()
     if (composing) return
-    if (!changed()) warning.hidden = true
+    if (!conflict) {
+      warning.hidden = true
+      if (changed() || saving || uncertain) queue.input()
+      else {
+        queue.cancel()
+        if (recovered) {
+          recovered = null
+          panel.scan()
+        }
+      }
+    }
     state()
     timer = setTimeout(update, 200)
   }
@@ -125,42 +193,170 @@ export function openEditor(root, doc, request, overlay, onSaved) {
     if (editing && !small.matches) source.focus({ preventScroll: true })
   }
   function warn(message) {
-    warning.textContent = message
+    warning.querySelector('span').textContent = message
     warning.hidden = false
     state()
   }
-  async function save() {
-    if (saving || composing || !changed() || reader.inert) return
-    const name = title.value.trim()
-    if (!name || /\p{Cc}/u.test(name) || Array.from(name).length > 200) {
-      warn('请填写 1 至 200 个字符的文档标题，不能含控制字符')
-      if (mode !== 'split') switchMode('edit')
-      title.focus()
-      return
+  function baseline(saved) {
+    doc = saved
+    original = normalize(doc.body)
+    conflict = uncertain = false
+    warning.hidden = true
+    onSaved(doc)
+  }
+  function load(saved) {
+    baseline(saved)
+    title.value = doc.title
+    source.value = original
+    update()
+  }
+  async function finishRecovery(confirmed) {
+    const row = recovered
+    if (!row) return
+    recovered = null
+    // 恢复 A 后另写 B，保存 B 不能作为删除 A 的凭据。
+    if (sameDraft(row, confirmed)) await drafts.remove(row)
+    if (!signal.aborted) panel.scan()
+  }
+  function recover(row) {
+    if (pending()) return toast('请先处理当前修改')
+    recovered = row
+    find('.kb-draft-info').hidden = true
+    title.value = row.title
+    source.value = normalize(row.body)
+    conflict = row.revision !== doc.revision
+    if (conflict) warn('草稿版本冲突，自动保存已暂停。')
+    switchMode('edit')
+    input()
+  }
+  function useServer(remote) {
+    queue.cancel()
+    load(remote)
+    drafts.clear()
+    finishRecovery(recovered)
+    state()
+  }
+  function replace(remote) {
+    baseline(remote)
+    if (!changed()) {
+      drafts.clear()
+      finishRecovery(remote)
+      return update()
     }
-    // 仅改标题时保留原始换行。正文原来统一使用 CRLF 时也沿用该格式。
-    const raw = source.value
-    const crlf = doc.body.includes('\r\n') && !doc.body.replaceAll('\r\n', '').includes('\n')
-    const body = raw === original ? doc.body : crlf ? raw.replaceAll('\n', '\r\n') : raw
+    backup()
+    queue.flush()
+  }
+  function failed(e) {
+    if (e.status === 409) {
+      conflict = true
+      queue.cancel()
+      warn(
+        e.code === 'SCOPE_CONFLICT'
+          ? '服务器身份已变化，已暂停提交。请复制内容后重新连接。'
+          : '版本冲突，自动保存已暂停。',
+      )
+    } else if (e.message === 'PAIR') warn('配对已失效。请先复制草稿，再重新配对。')
+    else warn(e instanceof TypeError ? '连接失败，当前修改尚未确认。请检查网络后重试。' : e.message)
+  }
+  async function submit(snapshot, auto) {
+    if (uncertain) {
+      const remote = await readLatest(request, doc)
+      if (same(snapshot, remote)) return remote
+      if (remote.revision !== doc.revision || !same(doc, remote))
+        throw Object.assign(new Error('版本冲突'), { status: 409, code: 'REVISION_CONFLICT' })
+    }
+    return request('documents/save', { ...ref(doc), ...scope, ...snapshot, auto })
+  }
+  async function save(auto) {
+    if (signal.aborted || saving || composing || conflict || reader.inert || (!changed() && !uncertain)) return
+    const snapshot = content(doc, title.value, source.value)
+    try {
+      validate(snapshot)
+    } catch (e) {
+      return warn(e.message)
+    }
     saving = true
     warning.hidden = true
     state()
     try {
-      const saved = await request('documents/save', { ...ref(doc), title: name, body })
+      const saved = await submit(snapshot, auto)
       if (signal.aborted) return
-      // 只推进基线。请求期间新输入的标题和正文仍在原控件中。
-      doc = saved
-      original = normalize(saved.body)
-      onSaved(saved)
+      if (!same(snapshot, saved) || saved.id !== doc.id) throw new Error('保存结果不一致，请核对后重试。')
+      baseline(saved)
+      finishRecovery(snapshot)
+      // 回包只能确认发送时的快照，后续输入仍以新 revision 保留。
+      if (!changed() && !composing) {
+        drafts.clear()
+        queue.cancel()
+      } else {
+        backup()
+      }
       update()
     } catch (e) {
       if (signal.aborted) return
-      if (e.status === 409) warn('文档版本冲突。已保留本地修改，请先复制草稿，再刷新知识库查看最新版本。')
-      else if (e.message === 'PAIR') warn('配对已失效。请先复制草稿，再重新配对。')
-      else warn(e instanceof TypeError ? '连接失败，草稿已保留。请检查网络后重试。' : e.message)
+      uncertain = !e.status || e.status >= 500
+      failed(e)
     } finally {
       saving = false
       if (!signal.aborted) state()
+    }
+  }
+  async function exclusive(operation) {
+    if (saving || composing || signal.aborted) return
+    queue.cancel()
+    saving = true
+    bar.inert = find('.kb-draft').inert = true
+    state()
+    try {
+      await operation()
+    } finally {
+      saving = false
+      if (!signal.aborted) {
+        bar.inert = find('.kb-draft').inert = false
+        state()
+      }
+    }
+  }
+  async function restore(version) {
+    if (pending()) throw new Error('请先处理当前修改')
+    await exclusive(async () => {
+      const saved = await request('documents/restore-version', { ...ref(doc), ...scope, version })
+      if (signal.aborted) return
+      load(saved)
+      panel.scan()
+      if (overlay.dialog.open) overlay.close()
+      toast('已恢复为版本 ' + saved.revision)
+    })
+  }
+  async function copy() {
+    if (!conflict || saving) return
+    const local = content(doc, title.value, source.value)
+    const snapshot = { ...local }
+    snapshot.title =
+      Array.from(local.title || '无标题')
+        .slice(0, 195)
+        .join('') + '（副本）'
+    try {
+      validate(snapshot)
+      await exclusive(async () => {
+        const result = await request('documents/create', {
+          ...scope,
+          ...snapshot,
+          bookId: doc.bookId,
+          parentId: doc.parentId,
+        })
+        if (signal.aborted) return
+        if (!same(snapshot, result)) throw new Error('副本保存结果不一致。')
+        await finishRecovery(local)
+        await drafts.clear()
+        if (signal.aborted) return
+        conflict = uncertain = false
+        source.value = original
+        title.value = doc.title
+        location.hash = '#knowledge/' + result.bookId + '/' + result.id
+      })
+    } catch (e) {
+      if (!signal.aborted) warn('另存副本失败，请核对目录和网络后重试。' + (e instanceof TypeError ? '' : e.message))
     }
   }
 
@@ -170,6 +366,7 @@ export function openEditor(root, doc, request, overlay, onSaved) {
     'compositionstart',
     () => {
       composing = true
+      queue.cancel()
       clearTimeout(timer)
     },
     { signal },
@@ -196,8 +393,12 @@ export function openEditor(root, doc, request, overlay, onSaved) {
     'click',
     (e) => {
       const key = e.target.closest('[data-editor]')?.dataset.editor
-      if (!key || composing) return
-      if (key === 'save') save()
+      if (!key || composing || bar.inert) return
+      if (key === 'save' || key === 'retry') queue.flush()
+      else if (key === 'drafts') panel.inspect()
+      else if (key === 'latest' && !saving) panel.latest()
+      else if (key === 'copy') copy()
+      else if (key === 'history' && !pending()) showHistory({ overlay, request, doc, restore, signal })
       else if (key === 'fullscreen') fullscreen(!full)
       else if (key === 'outline') sections.show()
       else if (Object.hasOwn(modes, key)) switchMode(key)
@@ -225,7 +426,7 @@ export function openEditor(root, doc, request, overlay, onSaved) {
       if (key !== 's' || (mode === 'read' && !pending())) return
       e.preventDefault()
       e.stopPropagation()
-      if (!e.isComposing && !e.repeat && e.keyCode !== 229) save()
+      if (!e.isComposing && !e.repeat && e.keyCode !== 229) queue.flush()
     },
     { signal, capture: true },
   )
@@ -238,7 +439,19 @@ export function openEditor(root, doc, request, overlay, onSaved) {
     },
     { signal },
   )
+  const background = () => {
+    if (pending() && !bar.inert) backup()
+  }
+  document.addEventListener(
+    'visibilitychange',
+    () => {
+      if (document.hidden) background()
+    },
+    { signal },
+  )
+  window.addEventListener('pagehide', background, { signal })
   switchMode('read')
+  panel.scan()
   return {
     pending,
     canLeave() {
@@ -246,7 +459,16 @@ export function openEditor(root, doc, request, overlay, onSaved) {
         toast(saving ? '正在保存，请稍后再试' : '请先完成输入')
         return false
       }
-      return !changed() || confirm('当前文档尚未保存，确定放弃修改并离开吗？')
+      if (!pending()) return true
+      if (drafts.busy) {
+        toast('正在写入本地草稿，请稍后再试')
+        return false
+      }
+      return confirm(
+        find('.kb-storage-error').hidden
+          ? '尚未保存到服务器。保留本地草稿并离开？'
+          : '本地存储不可用，离开将丢失未保存内容。确定离开？',
+      )
     },
     close() {
       clearTimeout(timer)

@@ -64,7 +64,7 @@ func TestMoveRollbackAndRestore(t *testing.T) {
 	a := mustRun(t, db, saveBook, bookInput{Name: "来源"})
 	b := mustRun(t, db, saveBook, bookInput{Name: "目标"})
 	folder := mustRun(t, db, createFolder, createInput{a.ID, "", "资料"})
-	doc := mustRun(t, db, createDocument, createDocumentInput{createInput{a.ID, folder.ID, "原文"}, "引用 ' ? % 中文"})
+	doc := mustRun(t, db, createDocument, createDocumentInput{createInput: createInput{a.ID, folder.ID, "原文"}, Body: "引用 ' ? % 中文"})
 	deleted := mustRun(t, db, deleteNode, change{doc.ID, doc.Revision})
 	readBook := func(tx *sql.Tx, id string) (Book, error) { return book(tx, id, false) }
 	a = mustRun(t, db, readBook, a.ID)
@@ -114,7 +114,7 @@ func TestMoveRollbackAndRestore(t *testing.T) {
 func TestInsertionAndDocumentRevision(t *testing.T) {
 	db := testutil.Open(t)
 	b := mustRun(t, db, saveBook, bookInput{Name: "混排"})
-	doc := mustRun(t, db, createDocument, createDocumentInput{createInput{b.ID, "", "引号 ' 测试"}, "原文"})
+	doc := mustRun(t, db, createDocument, createDocumentInput{createInput: createInput{b.ID, "", "引号 ' 测试"}, Body: "原文"})
 	before := doc.ID
 	for range 14 {
 		n := mustRun(t, db, createFolder, createInput{b.ID, "", "插到首位"})
@@ -131,7 +131,7 @@ func TestInsertionAndDocumentRevision(t *testing.T) {
 		}
 	}
 	body := doc.Body
-	p := saveDocumentInput{renameInput{change{doc.ID, doc.Revision}, doc.Title}, &body}
+	p := saveDocumentInput{renameInput: renameInput{change{doc.ID, doc.Revision}, doc.Title}, Body: &body}
 	same := mustRun(t, db, saveDocument, p)
 	if same.Revision != doc.Revision {
 		t.Fatal("正文未变化时不应推进版本")

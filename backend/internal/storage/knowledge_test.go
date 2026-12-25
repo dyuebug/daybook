@@ -97,3 +97,55 @@ func TestKnowledgeMigrationRejectsNewerVersion(t *testing.T) {
 		t.Fatal("误接受高于当前程序的知识库版本")
 	}
 }
+
+func TestKnowledgeUpgradeFromV1(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "v1.db")
+	legacy, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer legacy.Close()
+	knowledgeExec(t, legacy, schema)
+	knowledgeExec(t, legacy, knowledgeCore)
+	knowledgeExec(t, legacy, `CREATE TABLE kb_migrations(version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL);
+		INSERT INTO kb_migrations VALUES(1,1);
+		INSERT INTO kb_books VALUES('b','旧知识库','','','',1,1,1,1,1,NULL);
+		INSERT INTO kb_nodes VALUES('d','b',NULL,'document','原题',1,8,1,1,NULL,NULL);
+		INSERT INTO kb_documents VALUES('d','原始内容')`)
+	if err = legacy.Close(); err != nil {
+		t.Fatal(err)
+	}
+	read := func(path string) [2]string {
+		t.Helper()
+		db, err := Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		var s [2]string
+		if err = db.QueryRow("SELECT instance_id,user_id FROM kb_scope WHERE id=1").Scan(&s[0], &s[1]); err != nil || s[0] == "" || s[1] == "" {
+			t.Fatalf("缺少草稿标识: %v", err)
+		}
+		return s
+	}
+	first := read(path)
+	if read(path) != first {
+		t.Fatal("重启改变了草稿归属")
+	}
+	if other := read(":memory:"); first[0] == other[0] || first[1] == other[1] {
+		t.Fatal("不同实例的草稿标识重复")
+	}
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var ok bool
+	err = db.QueryRow(`SELECT EXISTS(SELECT 1 FROM kb_migrations WHERE version=2)
+		AND EXISTS(SELECT 1 FROM kb_nodes n JOIN kb_documents d ON n.id=d.node_id
+			WHERE n.id='d' AND n.revision=8 AND n.title='原题' AND d.body='原始内容')
+		AND NOT EXISTS(SELECT 1 FROM kb_versions)`).Scan(&ok)
+	if err != nil || !ok {
+		t.Fatalf("升级时改写或复制了旧文档: %v", err)
+	}
+}

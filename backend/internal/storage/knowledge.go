@@ -10,9 +10,12 @@ import (
 //go:embed migrations/001_knowledge.sql
 var knowledgeCore string
 
+//go:embed migrations/002_knowledge_history.sql
+var knowledgeHistory string
+
 // 按版本顺序追加迁移。建表、建索引和登记版本在同一个事务中完成。
 func initKnowledge(db *sql.DB) error {
-	migrations := []string{knowledgeCore}
+	migrations := []string{knowledgeCore, knowledgeHistory}
 	tx, err := db.Begin()
 	if err != nil {
 		return err

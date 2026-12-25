@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 
 	"daybook/backend/internal/webapi"
 )
@@ -51,6 +52,14 @@ func route(w http.ResponseWriter, r *http.Request) (operation, error) {
 		return func(tx *sql.Tx) (any, error) { return node(tx, id, false) }, nil
 	case "GET /api/knowledge/document":
 		return func(tx *sql.Tx) (any, error) { return document(tx, id) }, nil
+	case "GET /api/knowledge/history":
+		return func(tx *sql.Tx) (any, error) { return history(tx, id) }, nil
+	case "GET /api/knowledge/version":
+		rev, err := strconv.ParseInt(q.Get("revision"), 10, 64)
+		if err != nil || rev <= 0 {
+			return nil, errInput
+		}
+		return func(tx *sql.Tx) (any, error) { return version(tx, id, rev) }, nil
 	case "GET /api/knowledge/tree":
 		return func(tx *sql.Tx) (any, error) { return tree(tx, q.Get("bookId"), q.Get("parentId")) }, nil
 	case "GET /api/knowledge/trash":
@@ -67,6 +76,8 @@ func route(w http.ResponseWriter, r *http.Request) (operation, error) {
 		return post(w, r, createDocument)
 	case "POST /api/knowledge/documents/save":
 		return post(w, r, saveDocument)
+	case "POST /api/knowledge/documents/restore-version":
+		return post(w, r, restoreVersion)
 	case "POST /api/knowledge/nodes/rename":
 		return post(w, r, rename)
 	case "POST /api/knowledge/nodes/move":
@@ -101,13 +112,16 @@ func replyError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		webapi.Fail(w, 404, "知识库、节点或接口不存在")
-	case err == errConflict || err == errTree || err == errRestore:
+	case err == errConflict || err == errTree || err == errRestore || err == errScope:
 		code := "REVISION_CONFLICT"
 		if err == errTree {
 			code = "TREE_CONFLICT"
 		}
 		if err == errRestore {
 			code = "RESTORE_CONFLICT"
+		}
+		if err == errScope {
+			code = "SCOPE_CONFLICT"
 		}
 		w.WriteHeader(409)
 		webapi.Reply(w, map[string]string{"error": err.Error(), "code": code})

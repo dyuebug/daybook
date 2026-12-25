@@ -7,12 +7,34 @@ import (
 
 type createDocumentInput struct {
 	createInput
+	scope
 	Body string
 }
 
 type saveDocumentInput struct {
 	renameInput
+	scope
 	Body *string
+	Auto bool
+}
+
+type scope struct {
+	InstanceID string `json:"instanceId"`
+	UserID     string `json:"userId"`
+}
+
+// 旧客户端不带标识，沿用原有认证。新客户端携带两项，防止同一地址换库后写错实例。
+func (s scope) checkScope(actual scope) error {
+	if s != (scope{}) && s != actual {
+		return errScope
+	}
+	return nil
+}
+
+func readScope(tx *sql.Tx) (scope, error) {
+	var s scope
+	err := tx.QueryRow("SELECT instance_id,user_id FROM kb_scope WHERE id=1").Scan(&s.InstanceID, &s.UserID)
+	return s, err
 }
 
 func validateBody(body string) error {
@@ -33,7 +55,11 @@ func document(tx *sql.Tx, id string) (Document, error) {
 	if n.Kind != "document" {
 		return Document{}, sql.ErrNoRows
 	}
-	d := Document{Node: n}
+	s, err := readScope(tx)
+	if err != nil {
+		return Document{}, err
+	}
+	d := Document{Node: n, scope: s}
 	err = tx.QueryRow("SELECT body FROM kb_documents WHERE node_id=?", id).Scan(&d.Body)
 	return d, err
 }
@@ -42,12 +68,19 @@ func createDocument(tx *sql.Tx, p createDocumentInput) (Document, error) {
 	if err := validateBody(p.Body); err != nil {
 		return Document{}, err
 	}
+	s, err := readScope(tx)
+	if err != nil {
+		return Document{}, err
+	}
+	if err = p.checkScope(s); err != nil {
+		return Document{}, err
+	}
 	n, err := createNode(tx, p.createInput, "document")
 	if err != nil {
 		return Document{}, err
 	}
 	_, err = tx.Exec("INSERT INTO kb_documents(node_id,body) VALUES(?,?)", n.ID, p.Body)
-	return Document{n, p.Body}, err
+	return Document{Node: n, scope: s, Body: p.Body}, err
 }
 
 // 标题、正文和移动共用节点修订号。缺失 body 不能被解释为清空正文。
@@ -63,18 +96,40 @@ func saveDocument(tx *sql.Tx, p saveDocumentInput) (Document, error) {
 	if err != nil {
 		return Document{}, err
 	}
+	if err = p.checkScope(d.scope); err != nil {
+		return Document{}, err
+	}
 	if err = p.check(d.Revision); err != nil {
 		return Document{}, err
 	}
-	if d.Title == title && d.Body == *p.Body {
+	reason := "manual"
+	if p.Auto {
+		reason = "auto"
+	}
+	return writeDocument(tx, d, title, *p.Body, reason)
+}
+
+// 仅在校验客户端 revision 后调用。恢复即使内容相同也要生成独立记录。
+func writeDocument(tx *sql.Tx, d Document, title, body, reason string) (Document, error) {
+	if d.Title == title && d.Body == body && reason != "restore" {
 		return d, nil
 	}
-	n, err := updateTitle(tx, p.change, title)
+	last, err := preserveCurrent(tx, d, reason)
 	if err != nil {
 		return Document{}, err
 	}
-	if d.Body != *p.Body {
-		err = changed(tx.Exec("UPDATE kb_documents SET body=? WHERE node_id=?", *p.Body, p.ID))
+	n, err := updateTitle(tx, change{d.ID, d.Revision}, title)
+	if err != nil {
+		return Document{}, err
 	}
-	return Document{n, *p.Body}, err
+	if d.Body != body {
+		if err = changed(tx.Exec("UPDATE kb_documents SET body=? WHERE node_id=?", body, d.ID)); err != nil {
+			return Document{}, err
+		}
+	}
+	d.Node, d.Body = n, body
+	if reason != "auto" || n.UpdatedAt-last >= snapshotInterval || n.UpdatedAt < last {
+		err = snapshot(tx, d, reason)
+	}
+	return d, err
 }

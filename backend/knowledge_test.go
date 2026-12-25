@@ -16,6 +16,7 @@ const kbPrefix = "/api/knowledge/"
 // 只依赖 HTTP 契约，避免生产结构变化时测试跟着改动而漏掉接口回归。
 type kbResult struct {
 	ID, BookID, ParentID, Kind, Title, Name, Description, Body string
+	InstanceID, UserID                                         string
 	Revision, TreeRevision, SortOrder                          int64
 	Nodes                                                      []kbResult
 }

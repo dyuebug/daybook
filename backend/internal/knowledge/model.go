@@ -45,6 +45,7 @@ type Node struct {
 
 type Document struct {
 	Node
+	scope
 	Body string `json:"body"`
 }
 
@@ -61,6 +62,7 @@ type change struct {
 var (
 	errInput    = errors.New("请检查知识库、节点及提交参数")
 	errConflict = errors.New("内容已变更，请重新读取后再操作")
+	errScope    = errors.New("服务实例或用户已变更，请重新打开文档")
 	errTree     = errors.New("目录已变更，请刷新目录后重试")
 	errParent   = errors.New("目标必须是同一知识库内有效的目录")
 	errCycle    = errors.New("不能移动到自身或下级目录")

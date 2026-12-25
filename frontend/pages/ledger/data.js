@@ -77,7 +77,7 @@ function settingsForm(ctx) {
     check('reminders', '启用记账提醒', s.reminders) +
     check('budgetAlerts', '启用预算提醒', s.budgetAlerts) +
     check('allowModel', '允许模型参与记账解析与分类', s.allowModel) +
-    '<small>启用后，输入的记账内容可能发送至已配置的模型服务。关闭后仍可用本地规则解析和手动记账。</small>'
+    '<small>启用后，输入的记账内容可能发送至已配置的模型服务。财务助手仍需逐次勾选授权。关闭后仍可使用本地分析、规则解析和手动记账。</small>'
   show(dialog('记账设置', content, 'data-settings'))
 }
 

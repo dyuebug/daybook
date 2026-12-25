@@ -52,10 +52,14 @@ func (a *App) routes() http.Handler {
 }
 
 func (a *App) api(w http.ResponseWriter, r *http.Request) {
-	if r.Method == "POST" && (r.URL.Path == "/api/finance/parse" || r.URL.Path == "/api/finance/confirm") {
+	if r.Method == "POST" && (r.URL.Path == "/api/finance/parse" || r.URL.Path == "/api/finance/confirm" || r.URL.Path == "/api/finance/advisor") {
 		service := a.assistant
 		if !a.local {
 			service = &assistant.Service{DB: a.db}
+		}
+		if r.URL.Path == "/api/finance/advisor" {
+			service.ServeAdvisor(w, r, a.local)
+			return
 		}
 		service.ServeLedgerDraft(w, r, a.local)
 		return

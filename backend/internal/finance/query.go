@@ -189,6 +189,41 @@ func filter(v url.Values) (string, []any, error) {
 		return "", nil, invalid
 	}
 	var args []any
+	// 明细跳转沿用统计的净支出、利息与手续费口径。
+	switch v.Get("flow") {
+	case "income":
+		where += " AND ((stats AND kind='income') OR (kind='collect' AND interest>0))"
+	case "expense":
+		where += " AND ((stats AND kind IN ('expense','refund')) OR fee>0 OR (kind='repay' AND interest>0))"
+	case "inflow", "outflow":
+		account, err := strconv.ParseInt(v.Get("accountId"), 10, 64)
+		if err != nil || account <= 0 || v.Get("scope") != "" {
+			return "", nil, invalid
+		}
+		direction := "e.delta>0"
+		if v.Get("flow") == "outflow" {
+			direction = "e.delta<0"
+		}
+		where += " AND EXISTS(SELECT 1 FROM finance_entries e WHERE e.tx=finance_transactions.id AND e.account=? AND " + direction + ")"
+		args = append(args, account)
+	case "":
+	default:
+		return "", nil, invalid
+	}
+	if raw := v.Get("id") + v.Get("ids"); raw != "" {
+		ids := strings.Split(raw, ",")
+		if len(ids) > detailBatchSize || v.Get("id") != "" && (len(ids) != 1 || v.Get("ids") != "") {
+			return "", nil, invalid
+		}
+		for _, id := range ids {
+			n, err := strconv.ParseInt(id, 10, 64)
+			if err != nil || n <= 0 {
+				return "", nil, invalid
+			}
+			args = append(args, n)
+		}
+		where += " AND id IN (" + strings.Repeat("?,", len(ids)-1) + "?)"
+	}
 	for _, key := range []string{"from", "to", "min", "max", "type", "accountId", "categoryId", "tag", "merchant", "q"} {
 		s := strings.TrimSpace(v.Get(key))
 		if s == "" {
@@ -220,9 +255,19 @@ func filter(v url.Values) (string, []any, error) {
 			where += " AND kind=?"
 			args = append(args, s)
 		case "accountId":
-			where += " AND (account=? OR destination=?)"
-			args = append(args, s, s)
+			if v.Get("scope") != "" {
+				// 转入方不承担手续费，按收支或预算统计时只计付款账户。
+				where += " AND account=?"
+				args = append(args, s)
+			} else {
+				where += " AND (account=? OR destination=?)"
+				args = append(args, s, s)
+			}
 		case "categoryId":
+			if s == "0" && v.Get("scope") == "stats" {
+				where += " AND category IS NULL"
+				continue
+			}
 			where += " AND (category=? OR category IN(SELECT id FROM finance_categories WHERE parent=?))"
 			args = append(args, s, s)
 		case "tag":

@@ -118,6 +118,7 @@ export async function recent(ctx) {
     ${templates}${agent}</div></div>`
 }
 
+const flows = { income: '统计收入', expense: '净支出', inflow: '账户流入', outflow: '账户流出' }
 const scopes = { stats: '计入收支统计', budget: '计入预算' }
 function filterForm(ctx) {
   const { base } = ctx
@@ -192,6 +193,8 @@ export async function view(ctx) {
     .map((k) => {
       const val = filters[k]
       if (k === 'scope') return `<span>${scopes[val]}</span>`
+      if (k === 'flow') return `<span>${flows[val]}</span>`
+      if (k === 'ids') return `<span>助手选中 ${val.split(',').length} 笔</span>`
       const labels = {
         from: '从 ',
         to: '至 ',
@@ -203,7 +206,7 @@ export async function view(ctx) {
       }
       const caption =
         k === 'categoryId'
-          ? categoryName(ctx.base, val)
+          ? (val === '0' ? '未分类费用' : categoryName(ctx.base, val))
           : k === 'accountId'
             ? byId(ctx.base.accounts, val)?.name
             : k === 'type'

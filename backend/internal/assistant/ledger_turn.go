@@ -18,6 +18,7 @@ type ledgerContext struct {
 	Owner                       string
 	LastID, LastVersion, LastAt int64
 	Pending                     []finance.Transaction
+	Inferred                    [][]string
 	Operation                   string
 	Expires                     int64
 }
@@ -69,7 +70,10 @@ func (t *ledgerTurn) respond(ctx context.Context, text, model string) (string, e
 	if answer, handled, err := t.confirm(text); handled {
 		return answer, err
 	}
-	t.Pending = nil
+	if draftCommand.MatchString(text) {
+		return t.editDraft(ctx, text, model)
+	}
+	t.Pending, t.Inferred = nil, nil
 	command, args, _ := strings.Cut(text, " ")
 	args = strings.TrimSpace(args)
 	switch command {
@@ -100,27 +104,14 @@ func (t *ledgerTurn) respond(ctx context.Context, text, model string) (string, e
 	if answer, handled, err := t.complexTrade(text); handled {
 		return answer, err
 	}
-	if reply, handled := t.splitBatch(text); handled {
-		return reply, nil
-	}
-	allowModel := model != "" && t.Settings.AllowModel
-	event, ok, err := t.localEvent(text, allowModel)
+	result, err := t.parseDrafts(ctx, text, model, false)
 	if err != nil {
+		if errors.Is(err, errDraft) {
+			return moneyHelp, nil
+		}
 		return err.Error(), nil
 	}
-	if ok {
-		reply, _, e := t.postEvent(event, text, false)
-		return reply, e
-	}
-	if allowModel && looksLikeAgentAction(text) {
-		if _, admissible := moneyEvidence(text, t.now); admissible {
-			reply, handled, err := t.extractAction(ctx, model, text, t.now, t)
-			if handled || err != nil {
-				return reply, err
-			}
-		}
-	}
-	return moneyHelp, nil
+	return t.preview(result.Items), nil
 }
 
 // 明示账户优先于规则。仅当通用账户类型唯一时才使用简称。
@@ -408,8 +399,17 @@ func (t *ledgerTurn) postEvent(r moneyEvent, text string, explicit bool) (string
 	if err != nil {
 		return err.Error(), true, nil
 	}
-	reply, err := t.post(tr)
-	return reply, true, err
+	item := draftItem{Transaction: tr, Inferred: []string{"time"}}
+	if !moneyDate.MatchString(text) {
+		item.Inferred = append(item.Inferred, "date")
+	}
+	if id, _, _ := t.account(text); id == 0 {
+		item.Inferred = append(item.Inferred, "accountId")
+	}
+	if !explicit || r.Tag == "" {
+		item.Inferred = append(item.Inferred, "categoryId")
+	}
+	return t.preview([]draftItem{item}), true, nil
 }
 
 func (t *ledgerTurn) modelMoney(i agentAction, text string) (string, bool, error) {

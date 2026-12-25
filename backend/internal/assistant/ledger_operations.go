@@ -1,8 +1,10 @@
 package assistant
 
 import (
+	"context"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -23,20 +25,16 @@ func (t *ledgerTurn) details(v finance.Transaction) string {
 	return strings.Join(append(fields, acct), " · ")
 }
 
-func (t *ledgerTurn) post(tr finance.Transaction) (string, error) {
-	saved, err := finance.Save(t.DB, tr, t.source)
-	if err != nil {
-		return "", err
-	}
+func (t *ledgerTurn) receipt(saved finance.Transaction, edited bool) string {
 	if saved.Deleted {
-		return "该消息对应的账单已删除，没有重复入账。", nil
+		return "该消息对应的账单已删除，没有重复入账。"
 	}
 	t.LastID, t.LastVersion, t.LastAt = saved.ID, saved.Version, t.now.Unix()
 	prefix := "已记"
-	if tr.ID != 0 {
+	if edited {
 		prefix = "已修改"
 	}
-	return fmt.Sprintf("%s%s #%d ¥%s「%s」\n%s", prefix, kindName[saved.Type], saved.ID, saved.Amount, saved.Title, t.details(saved)), nil
+	return fmt.Sprintf("%s%s #%d ¥%s「%s」\n%s", prefix, kindName[saved.Type], saved.ID, saved.Amount, saved.Title, t.details(saved))
 }
 
 func (t *ledgerTurn) confirm(text string) (string, bool, error) {
@@ -46,14 +44,14 @@ func (t *ledgerTurn) confirm(text string) (string, bool, error) {
 		return "", false, nil
 	}
 	if len(t.Pending) == 0 || t.now.Unix() >= t.Expires {
-		t.Pending = nil
+		t.Pending, t.Inferred = nil, nil
 		return "当前没有有效的待确认操作，请重新发送原始请求。", true, nil
 	}
 	if strings.HasSuffix(text, "删除") != (t.Operation == "delete") {
 		return "操作不匹配，没有修改账本。", true, nil
 	}
 	pending := t.Pending
-	t.Pending = nil
+	t.Pending, t.Inferred = nil, nil
 	if strings.HasPrefix(text, "取消") {
 		return "已取消，未修改账本。", true, nil
 	}
@@ -68,6 +66,9 @@ func (t *ledgerTurn) confirm(text string) (string, bool, error) {
 	if err != nil {
 		return "未能确认入账：" + err.Error(), true, nil
 	}
+	if len(saved) == 1 {
+		return t.receipt(saved[0], pending[0].ID != 0), true, nil
+	}
 	t.LastID = 0
 	for _, tr := range saved {
 		if tr.Deleted {
@@ -77,38 +78,89 @@ func (t *ledgerTurn) confirm(text string) (string, bool, error) {
 	return fmt.Sprintf("已确认并记入 %d 笔账单。", len(saved)), true, nil
 }
 
-var batchComma = regexp.MustCompile(`,([\p{Han}¥￥])`)
-var splitSeparator = regexp.MustCompile(`[，；;、\n]|, +`)
+var draftCommand = regexp.MustCompile(`^(删除|修改)第([1-8])笔(?:[ ：:]+(.+))?$`)
+var inferredNames = map[string]string{"date": "日期", "time": "时间", "type": "类型", "accountId": "账户", "categoryId": "分类"}
 
-func (t *ledgerTurn) splitBatch(text string) (string, bool) {
-	// 保留 1,000 等金额中的千位逗号。
-	parts := splitSeparator.Split(batchComma.ReplaceAllString(text, "，$1"), 10)
-	if len(parts) < 2 || len(parts) > 8 {
-		return "", false
-	}
-	var batch []finance.Transaction
-	for _, part := range parts {
-		part = strings.TrimSpace(part)
-		r, ok, err := t.localEvent(part, false)
-		if !ok || err != nil {
-			return "", false
+func (t *ledgerTurn) preview(items []draftItem) string {
+	t.Pending = nil
+	t.Inferred = nil
+	for i, item := range items {
+		tr := item.Transaction
+		if len(items) > 1 {
+			tr.RequestID = fmt.Sprintf("%s-%d", t.request, i)
 		}
-		tr, err := t.build(r, part, false)
-		if err != nil {
-			return err.Error(), true
-		}
-		tr.RequestID = fmt.Sprintf("%s-%d", t.request, len(batch))
-		batch = append(batch, tr)
+		t.Pending = append(t.Pending, tr)
+		t.Inferred = append(t.Inferred, item.Inferred)
 	}
-	t.Pending = batch
 	t.Operation = "save"
 	t.Expires = t.now.Add(10 * time.Minute).Unix()
+	return t.previewText()
+}
+
+func (t *ledgerTurn) previewText() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "请核对以下 %d 笔，10 分钟内回复「确认记账」或「取消记账」", len(batch))
-	for _, tr := range batch {
-		fmt.Fprintf(&b, "\n%s ¥%s「%s」 · %s", kindName[tr.Type], tr.Amount, tr.Title, t.details(tr))
+	fmt.Fprintf(&b, "请核对以下 %d 笔，尚未入账。10 分钟内回复「确认记账」或「取消记账」。", len(t.Pending))
+	if t.Pending[0].ID != 0 {
+		fmt.Fprintf(&b, "将修改账单 #%d。", t.Pending[0].ID)
 	}
-	return b.String(), true
+	for i, tr := range t.Pending {
+		fmt.Fprintf(&b, "\n%d. %s ¥%s「%s」\n%s · %s", i+1, kindName[tr.Type], tr.Amount, tr.Title, t.details(tr), tr.Time)
+		if tr.Merchant != "" {
+			fmt.Fprintf(&b, " · 商家 %s", tr.Merchant)
+		}
+		if tr.Note != "" {
+			fmt.Fprintf(&b, " · 备注 %s", tr.Note)
+		}
+		for _, tag := range tr.Tags {
+			fmt.Fprintf(&b, " #%s", tag)
+		}
+		if i < len(t.Inferred) && len(t.Inferred[i]) > 0 {
+			labels := []string{}
+			for _, k := range t.Inferred[i] {
+				labels = append(labels, inferredNames[k])
+			}
+			fmt.Fprintf(&b, "（推断 %s）", strings.Join(labels, "、"))
+		}
+	}
+	if t.Pending[0].ID == 0 && (t.Pending[0].Type == "income" || t.Pending[0].Type == "expense") {
+		b.WriteString("\n可发「修改第1笔 早餐15元」重新描述，或「删除第1笔」移除草稿。")
+	}
+	if len([]rune(b.String())) > 3000 {
+		t.Pending, t.Inferred = nil, nil
+		return "预览太长，请拆开发送，未入账。"
+	}
+	return b.String()
+}
+
+func (t *ledgerTurn) editDraft(ctx context.Context, text, model string) (string, error) {
+	m := draftCommand.FindStringSubmatch(text)
+	n, _ := strconv.Atoi(m[2])
+	if t.Operation != "save" || n > len(t.Pending) || t.now.Unix() >= t.Expires || len(t.Pending) != len(t.Inferred) {
+		return "没有对应的有效草稿，请重新发送。", nil
+	}
+	i := n - 1
+	old := t.Pending[i]
+	if old.ID != 0 || old.Type != "income" && old.Type != "expense" {
+		return "此操作请取消后重新发送。", nil
+	}
+	if m[1] == "删除" && m[3] == "" {
+		t.Pending = append(t.Pending[:i], t.Pending[i+1:]...)
+		t.Inferred = append(t.Inferred[:i], t.Inferred[i+1:]...)
+		if len(t.Pending) == 0 {
+			return "已取消，未修改账本。", nil
+		}
+	} else if m[1] == "修改" && m[3] != "" {
+		result, err := t.parseDrafts(ctx, m[3], model, false)
+		if err != nil || len(result.Items) != 1 {
+			return "请完整描述一笔收支，原草稿未变。", nil
+		}
+		item := result.Items[0]
+		item.Transaction.RequestID = old.RequestID
+		t.Pending[i], t.Inferred[i] = item.Transaction, item.Inferred
+	} else {
+		return "请发送「修改第1笔 早餐15元」或「删除第1笔」。", nil
+	}
+	return t.previewText(), nil
 }
 
 var (
@@ -158,6 +210,5 @@ func (t *ledgerTurn) correct(text string) (string, bool, error) {
 		}
 	}
 	tr.RuleKeyword = ""
-	answer, err := t.post(tr)
-	return answer, true, err
+	return t.preview([]draftItem{{Transaction: tr}}), true, nil
 }

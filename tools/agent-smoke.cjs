@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict')
 const http = require('node:http')
+const { send, confirmChat } = require('./draft-smoke.cjs')
 
 // 由主烟测调用，模型、数据库及应用端口均为隔离的本地测试资源。
 module.exports = async function agentSmoke(page, snap) {
@@ -52,11 +53,6 @@ module.exports = async function agentSmoke(page, snap) {
     return response.json()
   }
   const ready = () => page.waitForSelector('#assistant:not([aria-busy]) #wx-chat')
-  const send = async (text) => {
-    await page.fill('#wx-chat textarea', text)
-    await page.click('#wx-chat button')
-    await ready()
-  }
   try {
     await api({
       action: 'model-service',
@@ -69,9 +65,9 @@ module.exports = async function agentSmoke(page, snap) {
     await page.click('#side [data-act="go:assistant"]')
     await page.click('#assistant [data-tab="agent"]')
     await ready()
-    await send(taskText)
+    await send(page, taskText)
     assert.match(await page.innerText('#wx-current'), /已添加待办 #[0-9]+「整理学习计划」/)
-    await send(noteText)
+    await send(page, noteText)
     assert.match(await page.innerText('#wx-current'), /已记入「间隔复习笔记」/)
     const headers = { 'X-Daybook': '1', Origin: base }
     const stateResponse = await page.request.get(base + '/api/finance/state', { headers })
@@ -81,19 +77,25 @@ module.exports = async function agentSmoke(page, snap) {
       const saved = await page.request.post(base + '/api/finance/settings', { headers, data: { ...settings, allowModel } })
       assert.ok(saved.ok(), await saved.text())
     }
+    assert.equal(settings.allowModel, false)
+    await confirmChat(page, '前天早餐12元', '12.00', true)
+    assert.deepEqual(inputs, [taskText, noteText])
     await setFinanceModel(true)
     try {
-      await send(ledgerText)
+      const book = await confirmChat(page, ledgerText, '38.50')
+      assert.equal(book.date, '2024-02-29')
+      assert.equal(book.type, 'expense')
+      assert.match(book.title, /书籍/)
     } finally {
       await setFinanceModel(settings.allowModel)
     }
-    assert.match(await page.innerText('#wx-current'), /已记支出 #\d+ ¥38\.50「书籍」/)
-    assert.match(await page.innerText('#wx-current'), /2024-02-29 · 购物/)
-    await send('2024-02-29 下班打车32元')
-    assert.match(await page.innerText('#wx-current'), /¥32\.00「打车」\s*[\d-]+ · 交通/)
-    await send('2024-02-29 收到稿费500元')
-    assert.match(await page.innerText('#wx-current'), /已记收入 #\d+ ¥500\.00「稿费」\s*[\d-]+ · 兼职/)
-    await send('帮我创建一个待办')
+    const taxi = await confirmChat(page, '2024-02-29 下班打车32元', '32.00')
+    assert.equal(taxi.type, 'expense')
+    assert.match(taxi.title, /打车/)
+    const income = await confirmChat(page, '2024-02-29 收到稿费500元', '500.00')
+    assert.equal(income.type, 'income')
+    assert.match(income.title, /稿费/)
+    await send(page, '帮我创建一个待办')
     assert.match(await page.innerText('#wx-current'), /请补充具体的待办事项/)
     const result = await page.request.get(base + '/api/assistant', {
       headers: { 'X-Daybook': '1', Origin: base },

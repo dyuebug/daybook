@@ -1,0 +1,127 @@
+dialog:has(#draft-input, #draft-preview) {
+  width: min(640px, 96vw);
+  overflow-wrap: anywhere;
+}
+.draft-policy,
+.draft-info > div,
+.draft-tools {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.draft-policy {
+  margin-top: 12px;
+  font-size: 13px;
+  color: var(--sub);
+}
+.draft-tip {
+  color: var(--green);
+  font-size: 14px;
+}
+.draft-notice {
+  margin-top: 8px;
+  font-size: 14px;
+  color: #885323;
+}
+.draft-row {
+  margin-top: 12px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 14px;
+}
+.draft-info > div {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  margin-bottom: 4px;
+}
+.draft-income {
+  color: var(--green);
+}
+.draft-expense {
+  color: #ad4137;
+}
+.draft-inferred {
+  display: inline-block;
+  margin-top: 6px;
+  background: #fff4de;
+  color: #83501f;
+  font-size: 12px;
+  padding: 2px 7px;
+  border-radius: 6px;
+}
+.draft-tools {
+  margin-top: 8px;
+}
+.draft-tools small {
+  flex: 1;
+  min-width: 0;
+}
+.draft-tools button {
+  padding: 0 8px;
+  font-size: 13px;
+  min-height: 34px;
+}
+.draft-fields:not([hidden]) {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  border-top: 1px solid var(--line);
+  margin-top: 12px;
+  padding-top: 12px;
+}
+.draft-fields label {
+  margin: 0;
+}
+.draft-fields label:last-child {
+  grid-column: 1/-1;
+}
+#draft-preview .actions {
+  position: sticky;
+  bottom: -24px;
+  margin-top: 14px;
+  padding: 12px 0;
+  background: var(--paper);
+  border-top: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+#draft-preview output {
+  margin: 0;
+  width: 100%;
+}
+#draft-preview output:empty {
+  display: none;
+}
+@media (max-width: 740px) {
+  #draft-preview .actions {
+    bottom: -18px;
+  }
+  .draft-fields:not([hidden]) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 450px) {
+  .draft-fields:not([hidden]) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .draft-row {
+    padding: 10px;
+  }
+  .draft-tools {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  .draft-tools small {
+    flex-basis: 100%;
+  }
+  #draft-preview .actions button,
+  #draft-input .actions button {
+    padding-inline: 10px;
+  }
+  .book-nav .book-actions {
+    gap: 3px;
+  }
+  .book-nav [data-act='draft:open'] {
+    gap: 4px;
+    padding-inline: 7px;
+  }
+}

@@ -76,8 +76,8 @@ function settingsForm(ctx) {
     check('privacy', '隐藏金额', s.privacy) +
     check('reminders', '启用记账提醒', s.reminders) +
     check('budgetAlerts', '启用预算提醒', s.budgetAlerts) +
-    check('allowModel', '允许模型参与记账分类', s.allowModel) +
-    '<small>启用后，记账消息可能发送至已配置的模型服务。关闭时仍可使用本地规则。</small>'
+    check('allowModel', '允许模型参与记账解析与分类', s.allowModel) +
+    '<small>启用后，输入的记账内容可能发送至已配置的模型服务。关闭后仍可用本地规则解析和手动记账。</small>'
   show(dialog('记账设置', content, 'data-settings'))
 }
 
@@ -158,7 +158,7 @@ function settingsView(ctx) {
     s.monthStart +
     ' 日开始 · ' +
     esc(s.timezone) +
-    '<br>模型分类' +
+    '<br>模型解析与分类' +
     (s.allowModel ? '已授权' : '未授权') +
     '</p>' +
     '<div class="book-actions">' +

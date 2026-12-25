@@ -11,9 +11,9 @@ import (
 )
 
 const (
-	moneyDateExpr = `今天|昨晚|昨天|前天|[0-9]{4}-[0-9]{2}-[0-9]{2}`
+	moneyDateExpr = `今天|昨晚|昨天|前天|上周[一二三四五六日天]|[0-9]{4}-[0-9]{2}-[0-9]{2}`
 	moneyNumber   = `(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]{1,2})?`
-	moneyHelp     = "没有入账。请逐笔发送事项和人民币金额，例如「下班打车32元」或「收到稿费500元」。也可用 /expense 或 /income 指明收支方向。"
+	moneyHelp     = "没有入账。请写明每笔事项和人民币金额，例如「下班打车32元」或「收到稿费500元」。也可用 /expense 或 /income 指明收支方向。"
 )
 
 var (
@@ -44,7 +44,7 @@ func ledgerMessage(text string) bool {
 	case "/income", "/expense", "/ledger":
 		return true
 	}
-	return financeTerms.MatchString(text) || moneyCandidate(text)
+	return financeTerms.MatchString(text) || moneyCandidate(text) || draftCommand.MatchString(text)
 }
 
 var barePurchase = regexp.MustCompile(`(?:消费|花了|买了|支付|收款|付了|赚了|充话费|采购|发薪|发了工资|发工资|打车|借款|咖啡|午饭|晚饭|早餐|奶茶|退款|报销|转账)[^0-9]*[0-9]+(?:\.[0-9]+)?[。!！ ]*$`)
@@ -58,6 +58,10 @@ func moneyCandidate(text string) bool {
 }
 
 func ledgerDate(day string, now time.Time) string {
+	if strings.HasPrefix(day, "上周") && moneyDate.FindString(day) == day {
+		weekday := map[string]int{"一": 0, "二": 1, "三": 2, "四": 3, "五": 4, "六": 5, "日": 6, "天": 6}[strings.TrimPrefix(day, "上周")]
+		return now.AddDate(0, 0, weekday-7-(int(now.Weekday())+6)%7).Format(time.DateOnly)
+	}
 	switch day {
 	case "", "今天":
 		return now.Format(time.DateOnly)

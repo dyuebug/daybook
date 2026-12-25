@@ -103,7 +103,7 @@ export async function recent(ctx) {
   const data = await finance('transactions?' + new URLSearchParams({ from: ctx.from, to: ctx.to, limit: 10 }))
   const agent = s.local
     ? `<section class="ledger-agent"><h2>${icon('headset')} 一句话记账</h2>
-    <p>直接发送「午饭 25」「下班打车32元」「收到稿费500元」等消息，Agent 会自动分类并记录收支。</p>
+    <p>发送「午饭 25，下班打车 32 元」，Agent 会逐笔分类，等你确认后再入账。</p>
     ${btn('ledger-chat', '打开 Agent 对话' + icon('arrow-right', 16), 'soft')}</section>`
     : ''
   const templates = ctx.base.templates?.length

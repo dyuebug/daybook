@@ -32,6 +32,7 @@ const modules = {
   categories: () => categories,
   entries: () => entries,
   trade: () => editor,
+  draft: () => import('./draft.js'),
 }
 const moduleName = (page) => {
   if (['overview', 'stats'].includes(page)) return 'analytics'
@@ -72,7 +73,8 @@ function navigation(ctx) {
     : ''
   return `<nav class="book-nav" aria-label="个人记账">
     <div class="book-tabs">${tabs}<details class="book-more"><summary class="${primary.includes(page) ? '' : 'active'}">${caption}${icon('chevron-down', 14)}</summary><div>${submenu}</div></details></div>
-    ${selector}${btn('book-private', icon(ctx.privacy ? 'eye-off' : 'eye', 18), 'plain', ctx.privacy ? '显示金额' : '隐藏金额')}
+    ${selector}<div class="book-actions">${btn('draft:open', icon('sparkle', 16) + 'AI 记账', 'soft')}
+    ${btn('book-private', icon(ctx.privacy ? 'eye-off' : 'eye', 18), 'plain', ctx.privacy ? '显示金额' : '隐藏金额')}</div>
   </nav>`
 }
 
@@ -151,7 +153,7 @@ export async function openMoney(kind, row, render) {
 }
 export const financialForm = (form) =>
   !!form?.matches(
-    '#editor[data-trade], [id^="accounts-"], [id^="categories-"], [id^="entries-"], [id^="analytics-"], [id^="planning-"], [id^="data-"]',
+    '#editor[data-trade], [id^="accounts-"], [id^="categories-"], [id^="entries-"], [id^="analytics-"], [id^="planning-"], [id^="data-"], [id^="draft-"]',
   )
 export const bookAction = (act) => act.startsWith('book') || Object.hasOwn(modules, act.split(':')[0])
 export function dirty() {

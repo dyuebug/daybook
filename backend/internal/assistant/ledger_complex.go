@@ -122,6 +122,20 @@ func (t *ledgerTurn) complexTrade(text string) (string, bool, error) {
 		return moneyHelp, true, nil
 	}
 	tr.Amount = finance.Money(n)
-	answer, err := t.post(tr)
-	return answer, true, err
+	item := draftItem{Inferred: []string{"date", "time"}}
+	if tr.Type == "refund" {
+		original, err := finance.Get(t.DB, tr.OriginalTransactionID)
+		if err != nil || original.Type != "expense" || original.Deleted {
+			return "没有找到对应支出，请指定账单编号。", true, nil
+		}
+		tr.AccountID, tr.CategoryID = original.AccountID, original.CategoryID
+		tr.Title = "退款 · " + original.Title
+		item.Inferred = append(item.Inferred, "accountId", "categoryId")
+	} else if tr.Type != "transfer" {
+		item.Inferred = append(item.Inferred, "accountId")
+	} else {
+		tr.Title = "转账"
+	}
+	item.Transaction = tr
+	return t.preview([]draftItem{item}), true, nil
 }

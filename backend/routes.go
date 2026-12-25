@@ -52,6 +52,14 @@ func (a *App) routes() http.Handler {
 }
 
 func (a *App) api(w http.ResponseWriter, r *http.Request) {
+	if r.Method == "POST" && (r.URL.Path == "/api/finance/parse" || r.URL.Path == "/api/finance/confirm") {
+		service := a.assistant
+		if !a.local {
+			service = &assistant.Service{DB: a.db}
+		}
+		service.ServeLedgerDraft(w, r, a.local)
+		return
+	}
 	if strings.HasPrefix(r.URL.Path, "/api/finance/") {
 		finance.ServeHTTP(a.db, a.local, w, r)
 		return

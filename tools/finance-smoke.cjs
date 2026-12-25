@@ -137,6 +137,7 @@ module.exports = async function financeSmoke(page, snap) {
   await page.waitForSelector('.book p:text("暂无导入批次")')
   await next('overview', '.ledger-totals')
   await balance('¥7,920.8')
+  await require('./draft-smoke.cjs').draftSmoke(page, snap)
   console.log(
     'Finance smoke passed: privacy, credit, calculator, refund, transfer, calendar, trash, rules, settings, export, import, undo, restore',
   )

@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict')
+const { send, confirmChat } = require('./draft-smoke.cjs')
 
 // 使用主烟测的临时数据库和真实页面，本机指令不依赖模型或外部渠道。
 module.exports = async function ledgerSmoke(page, snap) {
@@ -34,11 +35,10 @@ module.exports = async function ledgerSmoke(page, snap) {
   await click('today')
   await expectBalance('¥0.00')
   await click('ledger-chat')
-  for (const text of ['午饭花了25元', '/income 8000 #工资 月薪', '/expense 4.20 #交通 地铁', '/ledger']) {
-    await page.fill('#wx-chat textarea', text)
-    await page.click('#wx-chat button')
-    await page.waitForSelector('#assistant:not([aria-busy]) #wx-chat')
-  }
+  await confirmChat(page, '午饭花了25元', '25.00')
+  await confirmChat(page, '/income 8000 #工资 月薪', '8000.00')
+  await confirmChat(page, '/expense 4.20 #交通 地铁', '4.20')
+  await send(page, '/ledger')
   assert.match(await page.innerText('#wx-current'), /结余 ¥7970\.80/)
   await page.goBack()
   await expectBalance('¥7,970.80')

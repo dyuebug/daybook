@@ -12,9 +12,11 @@ import (
 	"strings"
 )
 
-var backupTables = []string{"finance_books", "finance_accounts", "finance_categories", "finance_rules", "finance_import_batches", "finance_transactions", "finance_entries", "finance_attachments", "finance_budgets", "finance_templates", "finance_schedules", "finance_schedule_runs", "finance_legacy_map"}
+var legacyBackupTables = []string{"finance_books", "finance_accounts", "finance_categories", "finance_rules", "finance_import_batches", "finance_transactions", "finance_entries", "finance_attachments", "finance_budgets", "finance_templates", "finance_schedules", "finance_schedule_runs", "finance_legacy_map"}
 
-const backupVersion = "daybook-finance-v1"
+var backupTables = append(legacyBackupTables, "finance_goals", "finance_savings")
+
+const backupVersion = "daybook-finance-v2"
 const maxArchive = 64 << 20
 const maxExpanded = 256 << 20
 
@@ -84,7 +86,11 @@ func verifyArchive(data []byte) ([]*zip.File, error) {
 		return nil, badBackup
 	}
 	z, e := zip.NewReader(bytes.NewReader(data), int64(len(data)))
-	if e != nil || z.Comment != backupVersion || len(z.File) != len(backupTables) {
+	if e != nil {
+		return nil, badBackup
+	}
+	legacy := z.Comment == "daybook-finance-v1" && len(z.File) == len(legacyBackupTables)
+	if !legacy && (z.Comment != backupVersion || len(z.File) != len(backupTables)) {
 		return nil, badBackup
 	}
 	left := uint64(maxExpanded)
@@ -119,7 +125,10 @@ func restore(db *sql.DB, data string) error {
 				return x
 			}
 		}
-		return checkBackup(tx)
+		if err := checkBackup(tx); err != nil {
+			return err
+		}
+		return checkSavingsBackup(tx)
 	})
 	if e != nil {
 		return badBackup

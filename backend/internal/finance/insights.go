@@ -8,6 +8,7 @@ import (
 
 // InsightQuery 由服务端解析，日期和本地实体 ID 不接受模型赋值。
 type InsightQuery struct {
+	Goals                           []SavingGoal
 	ByCategory                      bool
 	Kind, From, To, Period, Compare string
 	AccountID, CategoryID, Target   int64

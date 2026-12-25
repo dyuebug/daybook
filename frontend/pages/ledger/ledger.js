@@ -14,6 +14,7 @@ const pages = {
   accounts: '账户',
   stats: '统计',
   budgets: '预算',
+  savings: '储蓄',
   advisor: '财务助手',
   categories: '分类管理',
   rules: '自动分类',
@@ -24,8 +25,9 @@ const pages = {
   trash: '回收站',
   settings: '记账设置',
 }
-const primary = Object.keys(pages).slice(0, 6)
+const primary = Object.keys(pages).slice(0, 7)
 const modules = {
+  savings: () => import('./savings.js'),
   advisor: () => import('./advisor.js'),
   analytics: () => import('./analytics.js'),
   planning: () => import('./planning.js'),
@@ -37,7 +39,7 @@ const modules = {
   draft: () => import('./draft.js'),
 }
 const moduleName = (page) => {
-  if (page === 'advisor') return page
+  if (page === 'advisor' || page === 'savings') return page
   if (['overview', 'stats'].includes(page)) return 'analytics'
   if (['data', 'settings'].includes(page)) return 'data'
   if (['transactions', 'trash'].includes(page)) return 'entries'
@@ -156,7 +158,7 @@ export async function openMoney(kind, row, render) {
 }
 export const financialForm = (form) =>
   !!form?.matches(
-    '#editor[data-trade], [id^="accounts-"], [id^="categories-"], [id^="entries-"], [id^="analytics-"], [id^="planning-"], [id^="data-"], [id^="draft-"], #advisor-query',
+    '#editor[data-trade], [id^="accounts-"], [id^="categories-"], [id^="entries-"], [id^="analytics-"], [id^="planning-"], [id^="savings-"], [id^="data-"], [id^="draft-"], #advisor-query',
   )
 export const bookAction = (act) => act.startsWith('book') || Object.hasOwn(modules, act.split(':')[0])
 export function dirty() {

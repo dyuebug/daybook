@@ -27,7 +27,7 @@ func recordID(tx *sql.Tx, id int64) (int64, error) {
 }
 func SaveRecord(db *sql.DB, id int64, t Transaction, tag string) (Transaction, error) {
 	var out Transaction
-	err := write(db, func(tx *sql.Tx) error {
+	err := writeFunds(db, func(tx *sql.Tx) error {
 		if !Ready(tx) {
 			return ErrMigration
 		}
@@ -65,7 +65,7 @@ func SaveRecord(db *sql.DB, id int64, t Transaction, tag string) (Transaction, e
 	return out, err
 }
 func DeleteRecord(db *sql.DB, id int64) error {
-	return write(db, func(tx *sql.Tx) error {
+	return writeFunds(db, func(tx *sql.Tx) error {
 		if !Ready(tx) {
 			var money bool
 			if e := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM records WHERE id=? AND kind IN ('income','expense'))", id).Scan(&money); e != nil {

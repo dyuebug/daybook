@@ -10,8 +10,14 @@ import (
 )
 
 func planning(tx *sql.Tx, s *State, day string) error {
+	done, err := rowsOf(tx, `SELECT g.name FROM finance_goals g JOIN finance_savings m ON m.goal=g.id WHERE g.status='active' AND m.day<=? GROUP BY g.id HAVING sum(m.delta)>=g.target ORDER BY g.id`, func(r *sql.Rows, name *string) error { return r.Scan(name) }, day)
+	if err != nil {
+		return err
+	}
 	s.Alerts = []string{}
-	var err error
+	for _, name := range done {
+		s.Alerts = append(s.Alerts, name+" · 储蓄目标已达成")
+	}
 	s.Budgets, err = rowsOf(tx, `SELECT b.id,b.info,b.amount,coalesce((SELECT sum(CASE WHEN t.kind='refund' AND t.budget THEN -t.amount WHEN t.kind='expense' AND t.budget THEN t.amount WHEN b.category IS NULL AND t.kind='repay' THEN t.interest WHEN b.category IS NULL THEN t.fee ELSE 0 END) FROM finance_transactions t WHERE t.deleted=0 AND t.book=1 AND t.day BETWEEN json_extract(b.info,'$.from') AND json_extract(b.info,'$.to') AND (b.category IS NULL OR t.category=b.category OR t.category IN (SELECT id FROM finance_categories WHERE parent=b.category))),0) FROM finance_budgets b ORDER BY b.id DESC`, func(r *sql.Rows, b *Budget) error {
 		var id, n, used int64
 		var info string
@@ -204,7 +210,7 @@ func saveSchedule(tx *sql.Tx, v Schedule) error {
 // 每个到期日独立提交，失败保留该日等待修正。任务不依赖通知渠道。
 func tick(db *sql.DB, id int64, now time.Time) (bool, error) {
 	ran := false
-	err := write(db, func(tx *sql.Tx) error {
+	err := writeFunds(db, func(tx *sql.Tx) error {
 		rows, e := rowsOf(tx, "SELECT id,info FROM finance_schedules WHERE id=?", scanSchedule, id)
 		if e != nil || len(rows) == 0 {
 			return e

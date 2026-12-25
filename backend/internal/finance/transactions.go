@@ -21,7 +21,7 @@ func SaveMany(db *sql.DB, ts []Transaction, source string) ([]Transaction, error
 		return nil, ErrMigration
 	}
 	var out []Transaction
-	err := write(db, func(tx *sql.Tx) error {
+	err := writeFunds(db, func(tx *sql.Tx) error {
 		for _, t := range ts {
 			v, e := post(tx, t, source, 0)
 			if e != nil {
@@ -187,6 +187,9 @@ func post(tx *sql.Tx, t Transaction, source string, batch int64) (Transaction, e
 		if e != nil || old.Version != t.Version || old.Deleted || old.Type == "adjustment" {
 			return t, stale
 		}
+		if old.Source == "savings" {
+			return t, savingLocked
+		}
 		if e = checkRelations(tx, t); e != nil {
 			return t, e
 		}
@@ -281,7 +284,7 @@ func abs(n int64) int64 {
 	return n
 }
 func Change(db *sql.DB, id, version int64, deleted bool) error {
-	return write(db, func(tx *sql.Tx) error { return change(tx, id, version, deleted) })
+	return writeFunds(db, func(tx *sql.Tx) error { return change(tx, id, version, deleted) })
 }
 func change(tx *sql.Tx, id, version int64, deleted bool) error {
 	t, e := get(tx, id, false)
@@ -293,6 +296,9 @@ func change(tx *sql.Tx, id, version int64, deleted bool) error {
 	}
 	if version != t.Version {
 		return stale
+	}
+	if t.Source == "savings" {
+		return savingLocked
 	}
 	t.Deleted = deleted
 	if e = checkRelations(tx, t); e != nil {
@@ -321,7 +327,7 @@ func adjust(db *sql.DB, p adjustment) (Transaction, error) {
 	if err != nil || !validDate(p.Date) || !validName(p.RequestID) {
 		return out, invalid
 	}
-	err = write(db, func(tx *sql.Tx) error {
+	err = writeFunds(db, func(tx *sql.Tx) error {
 		var id int64
 		e := tx.QueryRow("SELECT id FROM finance_transactions WHERE source='adjust' AND request=?", p.RequestID).Scan(&id)
 		if e == nil {

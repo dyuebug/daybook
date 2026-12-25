@@ -14,6 +14,9 @@ import (
 //go:embed migrations/001_finance.sql
 var schema string
 
+//go:embed migrations/002_savings.sql
+var savingsSchema string
+
 func encode(x any) string { data, _ := json.Marshal(x); return string(data) }
 func ref(id int64) any {
 	if id == 0 {
@@ -62,8 +65,11 @@ func Ready(q reader) bool {
 func Init(db *sql.DB) error {
 	if Ready(db) {
 		var v int
-		if db.QueryRow("SELECT max(version) FROM finance_migrations").Scan(&v) != nil || v != 1 {
+		if db.QueryRow("SELECT max(version) FROM finance_migrations").Scan(&v) != nil || (v != 1 && v != 2) {
 			return errors.New("不支持该财务数据库版本")
+		}
+		if v == 1 {
+			return write(db, func(tx *sql.Tx) error { _, err := tx.Exec(savingsSchema); return err })
 		}
 		return nil
 	}
@@ -90,7 +96,7 @@ const categories = `餐饮 早餐 午餐 晚餐 外卖 零食 饮料 聚餐
 其他 其他支出`
 
 func seed(tx *sql.Tx) error {
-	if _, e := tx.Exec(schema); e != nil {
+	if _, e := tx.Exec(schema + "\n" + savingsSchema); e != nil {
 		return e
 	}
 	s := Settings{DefaultAccountID: 1, IncomeAccountID: 4, DefaultType: "expense", Precision: 2, MonthStart: 1, WeekStart: 1, IncomeColor: "#12654e", ExpenseColor: "#ba5346", BudgetAlerts: true, Timezone: "Local"}

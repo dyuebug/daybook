@@ -39,7 +39,7 @@ func accountName(items []Account, id int64) string {
 	return ""
 }
 func undoBatch(db *sql.DB, id int64) error {
-	return write(db, func(tx *sql.Tx) error {
+	return writeFunds(db, func(tx *sql.Tx) error {
 		var undone bool
 		if tx.QueryRow("SELECT undone FROM finance_import_batches WHERE id=?", id).Scan(&undone) != nil || undone {
 			return invalid
@@ -154,7 +154,7 @@ func importHTTP(db *sql.DB, r *http.Request) (imported, error) {
 		return out, e
 	}
 	commit := strings.HasSuffix(r.URL.Path, "commit")
-	e = write(db, func(tx *sql.Tx) error {
+	e = writeFunds(db, func(tx *sql.Tx) error {
 		var bid int64
 		if commit {
 			err := tx.QueryRow("SELECT n FROM finance_import_batches WHERE request=?", v.RequestID).Scan(&out.Count)

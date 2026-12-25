@@ -139,6 +139,7 @@ module.exports = async function financeSmoke(page, snap) {
   await balance('¥7,920.8')
   await require('./draft-smoke.cjs').draftSmoke(page, snap)
   await require('./advisor-smoke.cjs')(page, snap)
+  await require('./savings-smoke.cjs')(page, snap)
   console.log(
     'Finance smoke passed: privacy, credit, calculator, refund, transfer, calendar, trash, rules, settings, export, import, undo, restore',
   )

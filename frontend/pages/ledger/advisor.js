@@ -6,7 +6,7 @@ const examples = [
   ['查看收支', 'wallet', '近30天收入和支出是多少？', '本月餐饮花了多少？', '微信零钱余额和本月流水', '本月钱都花在哪了？'],
   ['总结与对比', 'chart-no-axes-combined', '上个月的财务总结', '今年的财务总结', '本月收支同比和环比'],
   ['消费习惯', 'repeat-2', '有哪些固定支出？', '本月有异常消费吗？'],
-  ['计划与预测', 'target', '今年储蓄目标30000元，完成了多少？', '本月预算执行情况', '预测下个月的支出'],
+  ['计划与预测', 'target', '今年储蓄目标30000元，完成了多少？', '本月预算执行情况', '预测下个月的支出', '我的储蓄目标进度如何？'],
 ]
 
 function topics() {
@@ -116,6 +116,7 @@ function resultMarkup(result, ctx, question) {
     ${metrics ? '<div class="advisor-metrics">' + metrics + '</div>' : ''}
     ${chart(result, ctx)}
     ${table(result, ctx)}
+    ${result.kind === 'savings' ? btn('book:savings', '查看储蓄目标' + icon('arrow-up-right', 15), 'soft') : ''}
     ${result.basis ? '<small class="advisor-basis"><b>计算依据</b>' + esc(result.basis) + '</small>' : ''}
   </section>`
 }

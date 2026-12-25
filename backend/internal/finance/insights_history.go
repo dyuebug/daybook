@@ -47,7 +47,11 @@ func historyInsight(db *sql.DB, s State, q InsightQuery, out *Insight) error {
 		}
 	}
 	if q.Kind == "savings" && q.Target <= 0 {
-		out.Notice = "请在问题中写明目标金额，例如「今年储蓄目标 30000 元，完成了多少？」"
+		if len(q.Goals) != 0 {
+			savedGoalsProgress(q.Goals, out)
+			return nil
+		}
+		out.Notice = "请先创建储蓄目标，或写明目标金额按期间结余测算，例如「今年储蓄目标 30000 元，完成了多少？」"
 		return nil
 	}
 	if q.Kind == "forecast" {

@@ -63,7 +63,7 @@ export function changed(form) {
   form.querySelector('#credit-fields').hidden = !credit(kind)
 }
 
-function card(a, ctx) {
+function card(a, ctx, fund) {
   const debt = a.nature === 'liability',
     bal = cents(a.balance),
     limit = cents(a.creditLimit || '0'),
@@ -112,6 +112,9 @@ function card(a, ctx) {
     ctx.money(bal) +
     '</strong>' +
     line +
+    (fund && cents(fund.reserved) > 0n
+      ? '<small>储蓄已分配 ' + ctx.money(fund.reserved) + ' · 可用 ' + ctx.money(fund.available) + '</small>'
+      : '') +
     '<small>' +
     esc(a.note) +
     '</small><div class="fp-tools">' +
@@ -127,7 +130,11 @@ export async function view(ctx) {
   const all = [...base.accounts].sort(
     (a, b) => a.archived - b.archived || a.sortOrder - b.sortOrder || a.id - b.id,
   )
-  const report = await finance('report?' + new URLSearchParams({ from, to }))
+  const [report, savings] = await Promise.all([
+    finance('report?' + new URLSearchParams({ from, to })),
+    ctx.privacy ? { funds: [] } : finance('savings'),
+  ])
+  const funds = new Map(savings.funds.map((f) => [f.accountId, f]))
   const selected =
     byId(report.accounts, focus) || byId(report.accounts, base.settings.defaultAccountId) || report.accounts[0]
   const end = cents(selected.balance)
@@ -176,7 +183,7 @@ export async function view(ctx) {
     btn('book:settings', '默认账户设置', 'line') +
     '</div>' +
     '<small>欠款显示为负数。归档后保留流水和资产统计设置。</small><div class="fp-grid">' +
-    all.map((a) => card(a, ctx)).join('') +
+    all.map((a) => card(a, ctx, funds.get(a.id))).join('') +
     '</div></section>'
   )
 }

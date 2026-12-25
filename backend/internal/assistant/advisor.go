@@ -153,6 +153,10 @@ func (t *ledgerTurn) advisorQuery(question string) (finance.InsightQuery, string
 	if advisorWrite.MatchString(text) {
 		return q, "", errors.New("财务助手仅支持只读查询，不能修改账本或执行命令")
 	}
+	// 目标可能与分类、账户或日期重名，先用完整目标名称匹配。
+	if goals, err := t.advisorGoals(text); err != nil || goals != nil {
+		return finance.InsightQuery{Kind: "savings", From: t.Today, To: t.Today, Goals: goals}, "", err
+	}
 	account, rest, err := t.account(text)
 	if err != nil {
 		return q, "", advisorAmbiguous
@@ -249,7 +253,9 @@ func (a *Service) advise(ctx context.Context, in advisorRequest, local bool, now
 	ctx, cancel := context.WithTimeout(ctx, 18*time.Second)
 	defer cancel()
 	model := ""
-	if in.UseModel {
+	if in.UseModel && q.Goals != nil {
+		result.ModelNotice = "已保存的储蓄目标仅在本机查询。"
+	} else if in.UseModel {
 		if local && turn.Settings.AllowModel && !turn.Settings.Privacy {
 			if s, e := a.readState(); e == nil {
 				model = s.Model

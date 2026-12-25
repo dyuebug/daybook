@@ -104,6 +104,9 @@ func saveAccount(tx *sql.Tx, a Account) error {
 	if e != nil {
 		return e
 	}
+	if e = checkGoalAccount(tx, a, today(s)); e != nil {
+		return e
+	}
 	if a.Archived && (s.DefaultAccountID == a.ID || s.IncomeAccountID == a.ID) {
 		return errors.New("请先更换默认账户")
 	}

@@ -78,6 +78,25 @@ func ServeHTTP(db *sql.DB, local bool, w http.ResponseWriter, r *http.Request) {
 	var result any
 	var e error
 	switch r.Method + " " + r.URL.Path {
+	case "GET /api/finance/savings":
+		w.Header().Set("Cache-Control", "no-store")
+		result, e = Savings(db)
+	case "GET /api/finance/savings/history":
+		w.Header().Set("Cache-Control", "no-store")
+		var id int64
+		if id, e = idQuery(q); e == nil {
+			result, e = savingHistory(db, id)
+		}
+	case "POST /api/finance/savings/save":
+		var p goalInput
+		if e = decode(r, &p); e == nil {
+			result, e = saveGoal(db, p)
+		}
+	case "POST /api/finance/savings/move":
+		var p savingMove
+		if e = decode(r, &p); e == nil {
+			result, e = moveSaving(db, p)
+		}
 	case "GET /api/finance/state":
 		result, e = GetState(db)
 	case "GET /api/finance/transactions":
@@ -108,7 +127,7 @@ func ServeHTTP(db *sql.DB, local bool, w http.ResponseWriter, r *http.Request) {
 			CategoryID int64
 		}
 		if e = decode(r, &p); e == nil {
-			e = write(db, func(tx *sql.Tx) error {
+			e = writeFunds(db, func(tx *sql.Tx) error {
 				if len(p.Items) == 0 {
 					return invalid
 				}
@@ -135,7 +154,7 @@ func ServeHTTP(db *sql.DB, local bool, w http.ResponseWriter, r *http.Request) {
 	case "POST /api/finance/account/save":
 		var a Account
 		if e = decode(r, &a); e == nil {
-			e = write(db, func(tx *sql.Tx) error { return saveAccount(tx, a) })
+			e = writeFunds(db, func(tx *sql.Tx) error { return saveAccount(tx, a) })
 			result = map[string]bool{"ok": true}
 		}
 	case "POST /api/finance/account/adjust":

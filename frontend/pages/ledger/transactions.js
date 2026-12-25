@@ -71,8 +71,8 @@ function row(t, ctx, options = {}) {
       collect: '↙ ',
     }[k] || (cents(t.entries?.[0]?.delta || '0') < 0n ? '−' : '+')
   const fallback = { transfer: 'repeat-2', refund: 'refresh-cw', adjustment: 'scale' }[k] || 'wallet'
-  const pick = !options.recent ? `<input type="checkbox" data-pick="${t.id}" aria-label="勾选${esc(t.title)}">` : ''
-  const edit = k !== 'adjustment' && !t.deleted
+  const pick = !options.recent && t.source !== 'savings' ? `<input type="checkbox" data-pick="${t.id}" aria-label="勾选${esc(t.title)}">` : ''
+  const edit = k !== 'adjustment' && !t.deleted && t.source !== 'savings'
   const action = edit ? 'entries:edit:' + t.id : 'entries:detail:' + t.id
   const extra = t.deleted
     ? btn('entries:restore:' + t.id, '恢复', 'soft')
@@ -248,8 +248,9 @@ function detail(t, ctx) {
     )
     .join('')
   if (t.originalTransactionId) html += btn('entries:detail:' + t.originalTransactionId, '查看原消费', 'soft')
-  html += `<small>来源 ${esc(t.source)} · 编号 ${t.id}</small><div class="book-actions">`
-  if (t.deleted) html += btn('entries:restore:' + t.id, '恢复', 'primary')
+  html += `<small>来源 ${t.source === 'savings' ? '储蓄转入' : esc(t.source)} · 编号 ${t.id}</small><div class="book-actions">`
+  if (t.source === 'savings') html += '<p>此转账关联储蓄历史。如需转回，请先在储蓄目标中取出对应金额，再记录反向转账。</p>'
+  else if (t.deleted) html += btn('entries:restore:' + t.id, '恢复', 'primary')
   else if (t.type === 'adjustment') html += btn('entries:delete:' + t.id, '删除校准记录', 'danger')
   else
     html +=
@@ -342,7 +343,7 @@ export async function action(act, ctx) {
         await finance(cmd, { id: t.id, version: t.version })
         return ctx.saved(cmd === 'restore' ? '账单已恢复' : '已移入回收站')
       }
-      if (cmd === 'detail') return detail(t, ctx)
+      if (cmd === 'detail' || t.source === 'savings') return detail(t, ctx)
       if (cmd === 'copy')
         return ctx.openEditor({ ...t, id: 0, version: 0, date: ctx.today, time: ctx.clock, ruleKeyword: '' })
       if (cmd === 'refund')

@@ -3,6 +3,8 @@ package knowledge
 import (
 	"database/sql"
 	"strings"
+
+	"daybook/backend/internal/storage"
 )
 
 type createDocumentInput struct {
@@ -80,6 +82,12 @@ func createDocument(tx *sql.Tx, p createDocumentInput) (Document, error) {
 		return Document{}, err
 	}
 	_, err = tx.Exec("INSERT INTO kb_documents(node_id,body) VALUES(?,?)", n.ID, p.Body)
+	if err == nil {
+		err = linkAttachments(tx, n.ID, 0, p.Body)
+	}
+	if err == nil {
+		_, err = storage.EnsureKnowledgeSearch(tx, false)
+	}
 	return Document{Node: n, scope: s, Body: p.Body}, err
 }
 
@@ -123,6 +131,9 @@ func writeDocument(tx *sql.Tx, d Document, title, body, reason string) (Document
 		return Document{}, err
 	}
 	if d.Body != body {
+		if err = linkAttachments(tx, d.ID, 0, body); err != nil {
+			return Document{}, err
+		}
 		if err = changed(tx.Exec("UPDATE kb_documents SET body=? WHERE node_id=?", body, d.ID)); err != nil {
 			return Document{}, err
 		}
@@ -130,6 +141,9 @@ func writeDocument(tx *sql.Tx, d Document, title, body, reason string) (Document
 	d.Node, d.Body = n, body
 	if reason != "auto" || n.UpdatedAt-last >= snapshotInterval || n.UpdatedAt < last {
 		err = snapshot(tx, d, reason)
+	}
+	if err == nil {
+		_, err = storage.EnsureKnowledgeSearch(tx, false)
 	}
 	return d, err
 }

@@ -21,7 +21,7 @@ func post[P, R any](w http.ResponseWriter, r *http.Request, fn func(*sql.Tx, P) 
 	switch r.URL.Path {
 	case "/api/knowledge/documents/save", "/api/knowledge/documents/create":
 		limit = 6*maxBody + (128 << 10) // JSON 控制字符最多展开为六字节
-	case "/api/knowledge/nodes/reorder":
+	case "/api/knowledge/nodes/reorder", "/api/knowledge/pins/reorder":
 		limit = 2 << 20
 	}
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
@@ -44,6 +44,16 @@ func route(w http.ResponseWriter, r *http.Request) (operation, error) {
 	q := r.URL.Query()
 	id := q.Get("id")
 	switch r.Method + " " + r.URL.Path {
+	case "GET /api/knowledge/attachments":
+		return func(tx *sql.Tx) (any, error) { return listAttachments(tx, q) }, nil
+	case "GET /api/knowledge/attachment":
+		return func(tx *sql.Tx) (any, error) {
+			return scanAttachment(tx.QueryRow("SELECT "+attachmentColumns+" FROM kb_attachments a WHERE id=? AND deleted_at IS NULL", id))
+		}, nil
+	case "GET /api/knowledge/attachments/refs":
+		return func(tx *sql.Tx) (any, error) { return attachmentRefs(tx, id) }, nil
+	case "POST /api/knowledge/attachments/delete":
+		return post(w, r, markRemoval)
 	case "GET /api/knowledge/books":
 		return func(tx *sql.Tx) (any, error) { return books(tx, q.Get("deleted") == "1") }, nil
 	case "GET /api/knowledge/book":
@@ -89,7 +99,7 @@ func route(w http.ResponseWriter, r *http.Request) (operation, error) {
 	case "POST /api/knowledge/nodes/restore":
 		return post(w, r, restoreNode)
 	}
-	return nil, sql.ErrNoRows
+	return discoveryRoute(w, r)
 }
 
 func execute(ctx context.Context, db *sql.DB, op operation) (any, error) {
@@ -110,6 +120,12 @@ var errRequestSize = errors.New("请求内容过大")
 func replyError(w http.ResponseWriter, err error) {
 	var dbErr interface{ Code() int }
 	switch {
+	case err == errTagExists:
+		w.WriteHeader(http.StatusConflict)
+		webapi.Reply(w, map[string]string{"code": "TAG_EXISTS", "error": err.Error()})
+	case err == errProtected || err == errRemoved:
+		w.WriteHeader(http.StatusConflict)
+		webapi.Reply(w, map[string]string{"code": "ATTACHMENT_CONFLICT", "error": err.Error()})
 	case errors.Is(err, sql.ErrNoRows):
 		webapi.Fail(w, 404, "知识库、节点或接口不存在")
 	case err == errConflict || err == errTree || err == errRestore || err == errScope:
@@ -137,7 +153,18 @@ func replyError(w http.ResponseWriter, err error) {
 }
 
 // ServeHTTP 由统一的 webapi.Guard 校验本机和配对访问。
-func ServeHTTP(db *sql.DB, w http.ResponseWriter, r *http.Request) {
+func ServeHTTP(db *sql.DB, dir string, w http.ResponseWriter, r *http.Request) {
+	switch r.Method + " " + r.URL.Path {
+	case "POST /api/knowledge/attachments/upload":
+		uploadFile(db, dir, w, r)
+		return
+	case "GET /api/knowledge/attachments/file":
+		downloadFile(db, dir, w, r)
+		return
+	case "GET /api/knowledge/documents/export":
+		exportDocument(db, dir, w, r)
+		return
+	}
 	op, err := route(w, r)
 	if err != nil {
 		replyError(w, err)
@@ -147,6 +174,13 @@ func ServeHTTP(db *sql.DB, w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		replyError(w, err)
 		return
+	}
+	if files, ok := value.([]attachment); ok {
+		if err = finishRemoval(db, dir, files); err != nil {
+			webapi.Fail(w, 500, "部分文件删除未完成，请刷新附件管理并重试")
+			return
+		}
+		value = map[string]int{"deleted": len(files)}
 	}
 	webapi.Reply(w, value)
 }

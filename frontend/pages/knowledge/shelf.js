@@ -11,10 +11,14 @@ function cover(book) {
   return `<span class="kb-volume" style="--cover:${color};color:${ink}" aria-hidden="true">${icon(symbol, 22)}</span>`
 }
 
-function bookRow(book, deleted) {
+export const star = `<svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="1.8">
+  <path d="m12 2.5 3 6.1 6.8 1-4.9 4.7 1.2 6.7-6.1-3.2L5.9 21l1.2-6.7-4.9-4.7 6.8-1z"/></svg>`
+
+function bookRow(book, deleted, favorite) {
   const name = esc(book.name)
   const id = esc(book.id)
   const date = new Date(deleted ? book.deletedAt : book.createdAt).toLocaleDateString('zh-CN')
+  const label = favorite ? '取消收藏' : '收藏知识库'
   const details = `${cover(book)}<span class="kb-shelf-copy">
     <b>${name}</b>${book.description ? `<span>${esc(book.description)}</span>` : ''}
     <small>${deleted ? '删除于' : '创建于'} ${date}</small>
@@ -31,7 +35,10 @@ function bookRow(book, deleted) {
     <div class="kb-shelf-actions">${
       deleted
         ? action('restore-book', '恢复', 'refresh-cw')
-        : action('edit-book', '编辑', 'square-pen') + action('delete-book', '删除', 'trash-2')
+        : `<button type="button" data-home="book-favorite" data-id="${id}" aria-pressed="${favorite}"
+          title="${label}" aria-label="${label}「${name}」">${star}</button>` +
+          action('edit-book', '编辑', 'square-pen') +
+          action('delete-book', '删除', 'trash-2')
     }</div>
   </li>`
 }
@@ -60,16 +67,17 @@ function blank(deleted) {
 
 const createButton = `<button type="button" class="primary" data-kb="new-book">${icon('plus', 17)}新建知识库</button>`
 
-export function shelf(books, deleted = false) {
+export function shelf(books, deleted = false, favorites = new Set()) {
   return `<div class="kb-shelf">
     <div class="kb-shelf-bar">
       <h2>${deleted ? '已删除' : '我的知识库'}<small>${books.length}</small></h2>
       ${
         deleted
           ? `<button type="button" data-kb="shelf">${icon('arrow-left', 16)}返回知识库</button>`
-          : `<button type="button" data-kb="deleted">${icon('trash-2', 16)}已删除</button>${books.length ? createButton : ''}`
+          : `<button type="button" data-kb="attachments">${icon('file-text', 16)}附件管理</button>
+             <button type="button" data-kb="deleted">${icon('trash-2', 16)}已删除</button>${books.length ? createButton : ''}`
       }
     </div>
-    ${books.length ? `<ul>${books.map((book) => bookRow(book, deleted)).join('')}</ul>` : blank(deleted)}
+    ${books.length ? `<ul>${books.map((book) => bookRow(book, deleted, favorites.has(book.id))).join('')}</ul>` : blank(deleted)}
   </div>`
 }

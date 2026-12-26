@@ -26,6 +26,7 @@ type Metric = records.Metric
 
 // App 为每个监听入口固定权限。只有本机实例启动后台任务。
 type App struct {
+	assets    string
 	db        *sql.DB
 	local     bool
 	assistant *assistant.Service
@@ -54,7 +55,7 @@ func (a *App) routes() http.Handler {
 
 func (a *App) api(w http.ResponseWriter, r *http.Request) {
 	if strings.HasPrefix(r.URL.Path, "/api/knowledge/") {
-		knowledge.ServeHTTP(a.db, w, r)
+		knowledge.ServeHTTP(a.db, a.assets, w, r)
 		return
 	}
 	if r.Method == "POST" && (r.URL.Path == "/api/finance/parse" || r.URL.Path == "/api/finance/confirm" || r.URL.Path == "/api/finance/advisor") {

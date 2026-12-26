@@ -2,6 +2,9 @@ import { api } from '../../shared/api.js'
 import { esc, icon, btn } from '../../shared/ui.js'
 import { error, toast } from '../../app/dialog.js'
 import { shelf } from './shelf.js'
+import { home, docTools } from './home.js'
+import { discovery } from './discovery.js'
+import { attachmentManager } from './manager.js'
 import { Directory, button, preference, remember, ref, query } from './tree.js'
 import { form, bookForm, nodeForm, nodeMenu, movePicker } from './forms.js'
 import { workspace, breadcrumbs, renderIntro } from './workspace.js'
@@ -9,18 +12,23 @@ import { openEditor } from './editor.js'
 import { bindGestures } from './gestures.js'
 import { layers } from './layers.js'
 
+// 跨文档定位只传递一次，不把搜索词写入地址或浏览器历史。
+let nextMatch
+
 export function openKnowledge(view, top, [route, docId]) {
   const controller = new AbortController()
   const { signal } = controller
   const routeHash = location.hash
-  let editor
+  let editor, personal
+  const match = docId && nextMatch?.id === docId ? nextMatch.q : ''
+  nextMatch = null
   async function request(path, body) {
     // 弱网下不能让保存锁无限期阻止切换文档。超时不代表服务端一定未提交。
     const attempt = new AbortController()
     const cancel = () => attempt.abort()
     if (signal.aborted) cancel()
     else signal.addEventListener('abort', cancel, { once: true })
-    const timeout = setTimeout(cancel, 30000)
+    const timeout = setTimeout(cancel, path === 'search/rebuild' ? 120000 : 30000)
     try {
       return await api('knowledge/' + path, body, undefined, attempt.signal)
     } catch (e) {
@@ -32,7 +40,8 @@ export function openKnowledge(view, top, [route, docId]) {
     }
   }
   const deleted = route === 'deleted'
-  const bookId = deleted ? '' : route
+  const managing = route === 'attachments'
+  const bookId = deleted || managing ? '' : route
   const mobile = matchMedia('(max-width: 800px)')
   const system = matchMedia('(prefers-color-scheme: dark)')
   let dark = preference('dark', system.matches)
@@ -48,6 +57,7 @@ export function openKnowledge(view, top, [route, docId]) {
   const root = view.firstElementChild
   const find = (selector) => root.querySelector(selector)
   const overlay = layers(root, signal)
+  const manager = managing && attachmentManager(root, request, overlay, signal, problem)
   const { dialog } = overlay
   const work = find('.kb-work')
   const treeBox = find('.kb-tree')
@@ -59,11 +69,29 @@ export function openKnowledge(view, top, [route, docId]) {
       if (hash === location.hash) locate()
       else location.hash = hash
     })
+  function openResult(item, q) {
+    if (item.kind === 'book') return visit(item.id)
+    if (item.kind === 'tag') return search(item.id)
+    if (item.id === doc?.id) return overlay.close(true, () => editor?.locateText(q))
+    nextMatch = { id: item.id, q }
+    visit(item.bookId + '/' + item.id)
+  }
+  const { search, tags } = discovery({
+    root,
+    overlay,
+    request,
+    signal,
+    problem,
+    openResult,
+    refresh: () => personal?.refresh().catch(problem),
+  })
   function heading() {
     document.body.classList.toggle('kb-dark', dark)
     top.innerHTML = `${btn('menu', icon('menu'), 'mobile', '打开导航')}
-      ${bookId ? button('shelf', 'arrow-left', '返回知识库首页') : ''}
+      ${bookId || managing ? button('shelf', 'arrow-left', '返回知识库首页') : ''}
       <h1>${bookId ? esc(book?.name || '知识库') : '知识库'}</h1>
+      <button type="button" data-kb="search" aria-label="搜索知识库" aria-keyshortcuts="Control+k">
+        ${icon('search', 17)}<span>搜索知识库</span><kbd>Ctrl K</kbd></button>
       ${button('refresh', 'refresh-cw', '刷新知识库')}
       ${button('theme', dark ? 'sun' : 'moon', dark ? '切换浅色主题' : '切换深色主题')}`
     document.title = (doc?.title || book?.name || '知识库') + ' · 日序'
@@ -107,17 +135,23 @@ export function openKnowledge(view, top, [route, docId]) {
     if (editor && !editor.canLeave()) return
     editor?.close()
     editor = null
+    personal = null
     const seq = ++loading
     const content = bookId ? find('.kb-reader') : find('.kb-content')
     root.setAttribute('aria-busy', 'true')
     setReady(false)
     if (!content.firstElementChild) content.innerHTML = '<div class="kb-status" role="status">正在读取知识库…</div>'
     try {
+      if (managing) return await manager.refresh()
       if (!bookId) {
         const result = await request(deleted ? 'books?deleted=1' : 'books')
         if (seq !== loading) return
         books = result
-        content.innerHTML = shelf(books, deleted)
+        if (deleted) content.innerHTML = shelf(books, true)
+        else {
+          personal = home({ root, request, overlay, signal, problem, visit, search, tags, books })
+          await personal.refresh()
+        }
         return
       }
       const directory = new Directory(bookId, request)
@@ -146,6 +180,9 @@ export function openKnowledge(view, top, [route, docId]) {
           drawTree()
           breadcrumbs(root, book, tree, doc)
         })
+        personal = docTools({ root, request, signal, problem, tags, doc })
+        personal.refresh().catch(problem)
+        if (match && seq === 1) editor.locateText(match)
       } else renderIntro(root, book, tree)
       setReady(true)
       locate()
@@ -248,10 +285,14 @@ export function openKnowledge(view, top, [route, docId]) {
     const selected = books.find((b) => b.id === id)
     const node = tree?.nodes.get(id)
     switch (key) {
+      case 'search':
+        return search()
       case 'shelf':
         return visit()
       case 'deleted':
         return visit('deleted')
+      case 'attachments':
+        return visit('attachments')
       case 'open-book':
         return visit(id)
       case 'back':
@@ -403,9 +444,11 @@ export function openKnowledge(view, top, [route, docId]) {
   window.addEventListener(
     'keydown',
     (e) => {
-      if (dialog.open && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'k') {
+        if (e.target.closest?.('.kb-source,.kb-doc-title')) return
         e.preventDefault()
         e.stopPropagation()
+        if (!document.querySelector('dialog[open]') && !e.repeat && !e.isComposing && e.keyCode !== 229) search()
       }
       if (e.key === 'Escape' && overlay.drawer && !dialog.open) overlay.close()
     },

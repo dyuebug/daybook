@@ -1,0 +1,152 @@
+.kb .kb-body .kb-asset {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 7px 9px;
+  margin: 10px 0;
+  border: 1px solid var(--kb-line);
+  border-radius: 12px;
+  background: var(--kb-bg);
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--kb-text);
+}
+.kb .kb-asset > svg {
+  color: var(--kb-accent);
+  margin-inline: 4px;
+  flex: none;
+}
+.kb .kb-asset > span {
+  flex: 1;
+  min-width: 0;
+  margin-right: 4px;
+}
+.kb .kb-asset small {
+  display: block;
+  color: var(--kb-sub);
+  font-size: 12px;
+}
+.kb .kb-body .kb-photo {
+  display: block;
+  text-align: center;
+  margin: 14px 0;
+}
+.kb .kb-photo img:not([hidden]) {
+  display: block;
+  min-width: 44px;
+  min-height: 44px;
+  object-fit: contain;
+  margin: auto;
+  cursor: zoom-in;
+  border-radius: 7px;
+}
+.kb .kb-photo > small {
+  display: block;
+  font-size: 13px;
+  margin-top: 6px;
+  color: var(--kb-sub);
+}
+.kb .kb-body :is(.kb-asset, .kb-photo) button {
+  flex: none;
+  min-width: 36px;
+  min-height: 38px;
+  padding: 4px;
+  border-radius: 8px;
+  font-size: 13px;
+  color: var(--kb-accent);
+  vertical-align: middle;
+}
+.kb .kb-photo button:disabled {
+  min-height: 100px;
+}
+.kb .kb-body .kb-asset button[data-file="remove"] {
+  color: var(--kb-danger);
+}
+.kb dialog:has(.kb-gallery) {
+  width: min(1300px, 98vw);
+  padding: 0;
+  color: var(--kb-text);
+  max-width: 100vw;
+  max-height: 100dvh;
+  overflow: hidden;
+}
+.kb dialog:has(.kb-gallery)::backdrop {
+  background: #071310ba;
+}
+.kb .kb-gallery {
+  height: 92dvh;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
+  background: var(--kb-paper);
+  font-size: 14px;
+}
+.kb .kb-gallery-tools {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 8px;
+  gap: 4px;
+}
+.kb .kb-gallery-tools span {
+  margin-right: auto;
+  padding-left: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.kb .kb-gallery bdi {
+  padding: 6px 10px 0;
+  text-align: center;
+  max-height: 10dvh;
+  overflow: auto;
+}
+.kb .kb-gallery-tools :is(button, a),
+.kb .kb-stage button {
+  border-radius: 9px;
+  padding: 0 6px;
+  min-width: 42px;
+  min-height: 44px;
+  font-size: 14px;
+  color: inherit;
+}
+.kb .kb-gallery-tools a:not([hidden]) {
+  display: grid;
+  place-items: center;
+  color: var(--kb-accent);
+}
+.kb .kb-stage {
+  background: #101615;
+  color: #f6fffa;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.kb .kb-stage img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+@media (max-width: 800px) {
+  .kb dialog:has(.kb-gallery) {
+    width: 100vw;
+    border-radius: 0;
+    border: 0;
+  }
+  .kb .kb-gallery {
+    height: 100dvh;
+    padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
+  }
+  .kb .kb-body .kb-asset {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  .kb .kb-asset > span {
+    flex-basis: calc(100% - 52px);
+  }
+  .kb .kb-body .kb-asset button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}

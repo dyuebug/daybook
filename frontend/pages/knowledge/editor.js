@@ -1,11 +1,13 @@
 import { icon } from '../../shared/ui.js'
 import { toast } from '../../app/dialog.js'
+import { download } from '../../shared/api.js'
 import { draftStore } from './drafts.js'
 import { readLatest, recovery } from './recovery.js'
 import { showHistory } from './history.js'
 import { normalize, content, validate, same, sameDraft, saveQueue } from './autosave.js'
 import { button, ref } from './tree.js'
 import { bindFormat, toolbar } from './format.js'
+import { bindUploads, sendAttachment } from './uploads.js'
 import { reading } from './reading.js'
 import { fitKeyboard } from './keyboard.js'
 
@@ -49,7 +51,7 @@ function layout(id) {
     <div class="kb-preview" tabindex="0" aria-label="文档内容">
       <div class="kb-paper">
         <div class="kb-title"><h2></h2>${button('more', 'ellipsis', '文档操作', id)}</div>
-        <div class="kb-meta">${icon('clock-3', 14)}<time></time><span></span></div>
+        <div class="kb-meta">${icon('clock-3', 14)}<time></time><span></span>${control('export', 'download', '导出 ZIP')}</div>
         <div class="kb-body"></div>
         <p class="kb-blank">这篇文档还没有正文。点击「编辑」开始写作。</p>
       </div>
@@ -86,7 +88,16 @@ export function openEditor(root, doc, request, overlay, onSaved) {
     recovered,
     uncertain = false
   const scope = { instanceId: doc.instanceId, userId: doc.userId }
-  const pending = () => saving || composing || conflict || uncertain || changed()
+  const uploads = bindUploads({
+    reader,
+    source,
+    bar,
+    signal,
+    composing: () => composing,
+    send: (file, abort) => sendAttachment(doc, file, abort),
+    onChange: state,
+  })
+  const pending = () => saving || composing || conflict || uncertain || uploads.pending() || changed()
   const drafts = draftStore(doc, (message) => {
     const error = find('.kb-storage-error')
     if (signal.aborted) return toast(message)
@@ -131,6 +142,7 @@ export function openEditor(root, doc, request, overlay, onSaved) {
     action('retry').hidden = conflict
     action('copy').hidden = action('latest').hidden = !conflict
     action('history').disabled = pending()
+    action('export').disabled = pending()
     action('history').title = pending() ? '请先保存文档再查看历史' : '历史版本'
     status.classList.toggle('kb-unsaved', dirty)
     action('save').disabled = saving || conflict || !dirty
@@ -230,6 +242,7 @@ export function openEditor(root, doc, request, overlay, onSaved) {
     input()
   }
   function useServer(remote) {
+    uploads.clear()
     queue.cancel()
     load(remote)
     drafts.clear()
@@ -247,6 +260,7 @@ export function openEditor(root, doc, request, overlay, onSaved) {
     queue.flush()
   }
   function failed(e) {
+    if (e.code === 'ATTACHMENT_CONFLICT') return warn(e.message)
     if (e.status === 409) {
       conflict = true
       queue.cancel()
@@ -330,6 +344,7 @@ export function openEditor(root, doc, request, overlay, onSaved) {
   }
   async function copy() {
     if (!conflict || saving) return
+    if (uploads.pending()) return toast('请等待上传完成或取消上传')
     const local = content(doc, title.value, source.value)
     const snapshot = { ...local }
     snapshot.title =
@@ -395,7 +410,15 @@ export function openEditor(root, doc, request, overlay, onSaved) {
       const key = e.target.closest('[data-editor]')?.dataset.editor
       if (!key || composing || bar.inert) return
       if (key === 'save' || key === 'retry') queue.flush()
-      else if (key === 'drafts') panel.inspect()
+      else if (key === 'export' && !pending()) {
+        const button = action('export')
+        button.disabled = true
+        download('knowledge/documents/export?id=' + doc.id, doc.title + '.zip')
+          .catch((e) => toast(e.message === 'PAIR' ? '请重新配对' : e.message))
+          .finally(() => {
+            button.disabled = pending()
+          })
+      } else if (key === 'drafts') panel.inspect()
       else if (key === 'latest' && !saving) panel.latest()
       else if (key === 'copy') copy()
       else if (key === 'history' && !pending()) showHistory({ overlay, request, doc, restore, signal })
@@ -454,6 +477,11 @@ export function openEditor(root, doc, request, overlay, onSaved) {
   panel.scan()
   return {
     pending,
+    locateText(q) {
+      if (composing) return
+      if (mode !== 'read') switchMode('read')
+      sections.locate(q)
+    },
     canLeave() {
       if (saving || composing) {
         toast(saving ? '正在保存，请稍后再试' : '请先完成输入')
@@ -464,10 +492,13 @@ export function openEditor(root, doc, request, overlay, onSaved) {
         toast('正在写入本地草稿，请稍后再试')
         return false
       }
+      const cancel = uploads.pending() ? '离开将取消未完成的附件上传。' : ''
+      if (cancel && !changed() && !conflict && !uncertain) return confirm(cancel + '确定离开？')
       return confirm(
-        find('.kb-storage-error').hidden
-          ? '尚未保存到服务器。保留本地草稿并离开？'
-          : '本地存储不可用，离开将丢失未保存内容。确定离开？',
+        cancel +
+          (find('.kb-storage-error').hidden
+            ? '尚未保存到服务器。保留本地草稿并离开？'
+            : '本地存储不可用，离开将丢失未保存内容。确定离开？'),
       )
     },
     close() {

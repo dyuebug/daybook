@@ -1,6 +1,14 @@
 # 个人知识库
 
-知识库使用原有 SQLite 连接和 HTTP API。第四阶段在 Markdown 编辑器上增加自动保存、浏览器草稿和版本历史。已有记事本继续使用原表和读写方式。
+知识库使用原有 SQLite 连接和 HTTP API。第四阶段在 Markdown 编辑器上增加自动保存、浏览器草稿和版本历史。第五阶段增加本地图片、附件管理和单篇 ZIP 导出。第六阶段增加全局检索、标签、收藏、置顶和最近访问。已有记事本继续使用原表和读写方式。
+
+## 第六阶段搜索与个人首页
+
+点击顶部「搜索知识库」或按 Ctrl+K 查看文档、知识库和标签。源码编辑区内 Ctrl+K 仍用于插入链接。首页可快速记录、继续阅读、查看最近编辑、管理收藏和置顶。详见[搜索方案、接口示例、重建与验收](knowledge-base/search.md)。
+
+## 第五阶段图片与附件
+
+在编辑工具栏选择图片或文件，也可以拖入文件或粘贴图片。在知识库首页进入「附件管理」，可查看当前正文、回收站和历史版本的引用。清理前须核对其他设备的草稿。详见[上传、浏览、管理、接口和验收](knowledge-base/attachments.md)。
 
 ## 第四阶段保存与恢复
 
@@ -36,7 +44,7 @@
 | dompurify | 3.5.2 | Apache-2.0 或 MPL-2.0 | 按允许列表清洗渲染结果，直接挂载 DOM 片段 |
 | @highlightjs/cdn-assets | 11.13.0 | BSD-3-Clause | highlight.js 常用语言模块，按围栏语言标记高亮 |
 
-依赖锁定在 tools/package-lock.json。更新依赖后执行 `npm ci --prefix tools` 和 `node tools/knowledge-vendor.cjs`，将浏览器模块及许可证一同纳入 frontend/pages/knowledge/vendor。部署沿用单程序内嵌或分离版静态文件，运行时不需要 Node 或 CDN。原始 HTML 显示为文本。支持 HTTP、HTTPS、mailto 和文内标题链接。图片只加载同源非 API 地址，远程图片显示替代文字。没有新增上传接口。未标记语言、未收录语言或超过 65536 个 UTF-16 码元的代码块按纯文本展示。
+依赖锁定在 tools/package-lock.json。更新依赖后执行 `npm ci --prefix tools` 和 `node tools/knowledge-vendor.cjs`，将浏览器模块及许可证一同纳入 frontend/pages/knowledge/vendor。部署沿用单程序内嵌或分离版静态文件，运行时不需要 Node 或 CDN。原始 HTML 显示为文本。支持 HTTP、HTTPS、mailto 和文内标题链接。普通图片只加载同源非 API 地址，远程图片显示替代文字。第五阶段的附件图片通过认证接口取得 Blob。未标记语言、未收录语言或超过 65536 个 UTF-16 码元的代码块按纯文本展示。
 
 沿用 `documents/save` 的 id、revision、title、body，标题最多 200 个字符，正文上限为 2 MiB UTF-8，保存的是源码。只改标题时保留原始换行，修改正文时保留统一的 CRLF，其余换行按 LF 保存。已有纯文本可直接编辑，阅读时符合 Markdown 语法的内容会按格式展示。保存和冲突处理见第四阶段。
 
@@ -62,7 +70,7 @@
 
 ## 数据与迁移
 
-`storage.Open` 在原数据库连接上应用内嵌迁移 `001_knowledge.sql` 和 `002_knowledge_history.sql`。建表、建索引和登记版本一起提交，失败时回滚本次知识库迁移。重启跳过已应用的版本。遇到同名表冲突、版本断档或超出程序支持范围的版本，停止启动并保留数据，先核对数据库及程序版本。
+`storage.Open` 在原数据库连接上应用内嵌迁移 `001_knowledge.sql`、`002_knowledge_history.sql`、`003_knowledge_attachments.sql`、`004_knowledge_personal.sql` 和 `005_knowledge_search.sql`。必需表、索引和版本记录一起提交，失败时回滚本次知识库迁移。可选全文索引通过保存点隔离，无法启用时使用兼容查询。重启跳过已应用的版本。遇到必需表同名冲突、版本断档或超出程序支持范围的版本，停止启动并保留数据，先核对数据库及程序版本。
 
 | 表 | 内容 |
 | --- | --- |
@@ -72,12 +80,21 @@
 | `kb_documents` | 以节点 ID 为主键的正文，每篇一个当前版本 |
 | `kb_scope` | 实例和所有者的持久标识，不保存配对凭证 |
 | `kb_versions` | 以文档 ID 和修订号为复合主键，保存时间、原因、标题和正文 |
+| `kb_attachments` | 附件元数据、摘要、相对路径和删除标记，文件保存在数据目录的 assets 下 |
+| `kb_document_attachments` | 正文引用及行号，软删除仍保留 |
+| `kb_version_attachments` | 快照引用及行号，随快照裁剪 |
+| `kb_removed_attachments` | 已清理的随机路径和时间，用于检测离线草稿中的失效链接 |
+| `kb_favorites`、`kb_pins` | 收藏的库或文档、独立排序的置顶文档 |
+| `kb_recent_views`、`kb_visit_clock` | 访问时间、阅读比例和单调递增的访问标识 |
+| `kb_document_edits`、`kb_visible_edits` | 最后编辑时间表和可见文档视图 |
+| `kb_tags`、`kb_document_tags` | 标签及文档多对多关联 |
+| `kb_search_rows`、`kb_document_fts` | 整数键与待同步标志、可选 trigram 虚拟表 |
 
 ID 使用服务端生成的随机字符串，时间字段为 Unix 毫秒。根节点的父 ID 存为 NULL，API 返回空字符串。复合外键在事务提交时检查父子是否同库。显式索引分别服务于库列表、同级排序及子树遍历、恢复批次、回收列表。正文按单篇加载。
 
 ## 接口清单
 
-统一前缀 `/api/knowledge/`。沿用现有本机及配对访问规则，必须带 `X-Daybook: 1`。配对端还需 `Authorization: Bearer <配对码>`。浏览器使用同源地址。POST 请求为 UTF-8 JSON 对象，表中的问号表示可选字段。
+统一前缀 `/api/knowledge/`。沿用现有本机及配对访问规则，必须带 `X-Daybook: 1`。配对端还需 `Authorization: Bearer <配对码>`。浏览器使用同源地址。除[附件上传](knowledge-base/attachments.md)使用 multipart 外，POST 请求为 UTF-8 JSON 对象，表中的问号表示可选字段。
 
 | 方法 | 路径 | 请求与成功响应 |
 | --- | --- | --- |
@@ -101,6 +118,8 @@ ID 使用服务端生成的随机字符串，时间字段为 Unix 毫秒。根�
 | POST | `nodes/delete` | `id, revision`，返回软删除后的节点 |
 | GET | `trash?bookId=…` | 返回该库每个删除批次的根节点数组，无正文 |
 | POST | `nodes/restore` | `id, revision`，返回恢复后的节点 |
+
+第六阶段的 `search`、`tags`、`home`、`personal`、`favorites`、`pins` 和 `recent` 接口见[详细参数和示例](knowledge-base/search.md#接口清单)。
 
 ### 一致性约定
 
@@ -176,5 +195,5 @@ Invoke-KnowledgeApi "document?id=$($d.id)"
 ## 升级与安全回滚
 
 1. 正式升级前停止访问该数据目录的所有日序进程，完整备份实际 `-data` 目录及旧版程序。保留同一时点的 SQLite 主文件和可能存在的 WAL、SHM 文件。用副本检查能否正常打开。
-2. 如需回退，停止新版，另存一份升级后的完整数据目录。迁移 002 应用后，仅支持迁移 001 的后端将拒绝打开数据库。仅回退界面时可保留新版后端并使用上一版分离前端，先处理未保存的浏览器草稿。旧前端不会提供自动保存或历史恢复入口。
+2. 如需回退，停止新版，另存一份升级后的完整数据目录，包括与数据库同一时点的 `assets/`。旧后端拒绝超出其支持版本的数据库，迁移 005 后不要用仅支持 001–004 的后端直接打开。先处理浏览器中未提交的草稿。第五阶段之前的前端缺少附件解析，第三阶段前端还缺少自动保存和历史恢复入口。
 3. 如需还原数据库结构，将升级前备份复制到独立目录，用旧版指向该目录，验证后再切换。该副本不包含升级后任何模块的新写入，须先保留并核对这部分数据。不要直接删表、手改版本号或单独替换正在使用的数据库文件。

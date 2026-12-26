@@ -9,7 +9,18 @@ import (
 
 func New(addr string, handler http.Handler) *http.Server {
 	return &http.Server{
-		Addr: addr, Handler: handler,
+		Addr: addr, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			// 同时覆盖本机代理和后端。只为附件传输放宽期限，保留请求头超时。
+			switch r.Method + " " + r.URL.Path {
+			case "POST /api/knowledge/attachments/upload":
+				rc := http.NewResponseController(w)
+				_ = rc.SetReadDeadline(time.Now().Add(3 * time.Minute))
+				_ = rc.SetWriteDeadline(time.Now().Add(4 * time.Minute))
+			case "GET /api/knowledge/attachments/file", "GET /api/knowledge/documents/export":
+				_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(5 * time.Minute))
+			}
+			handler.ServeHTTP(w, r)
+		}),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      45 * time.Second,
@@ -22,7 +33,7 @@ func Protect(local bool, next http.Handler) http.Handler {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' blob:; style-src 'self' 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
 		if local {
 			host, _, _ := net.SplitHostPort(r.Host)
 			if host != "localhost" && host != "127.0.0.1" {

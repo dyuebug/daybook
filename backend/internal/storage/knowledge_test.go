@@ -65,6 +65,38 @@ func TestKnowledgeMigrationPreservesExistingData(t *testing.T) {
 	}
 }
 
+func TestKnowledgeUpgradeFromAttachments(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	for _, ddl := range []string{knowledgeCore, knowledgeHistory, knowledgeAttachments} {
+		knowledgeExec(t, db, ddl)
+	}
+	knowledgeExec(t, db, `CREATE TABLE kb_migrations(version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL);
+		INSERT INTO kb_migrations VALUES(1,1),(2,2),(3,3);
+		INSERT INTO kb_books(id,name,description,icon,color,sort_order,revision,tree_revision,created_at,updated_at)
+		VALUES('b','旧库','','','',1024,1,1,1,1);
+		INSERT INTO kb_nodes(id,book_id,parent_id,kind,title,sort_order,revision,created_at,updated_at)
+		VALUES('d','b',NULL,'document','旧标题',1024,3,1,123);
+		INSERT INTO kb_documents VALUES('d','迁移前的正文')`)
+	for i := 0; i < 2; i++ {
+		if err := initKnowledge(db); err != nil {
+			t.Fatal(err)
+		}
+		var count int
+		err := db.QueryRow(`SELECT count(*) FROM kb_document_fts
+			JOIN kb_search_rows r ON r.seq=kb_document_fts.rowid
+			JOIN kb_visible_edits v ON v.id=r.node_id
+			WHERE kb_document_fts MATCH '迁移前' AND v.edited_at=123 AND r.dirty=0`).Scan(&count)
+		if err != nil || count != 1 {
+			t.Fatalf("旧文档回填异常 count=%d err=%v", count, err)
+		}
+	}
+}
+
 func TestKnowledgeMigrationRollback(t *testing.T) {
 	db, err := sql.Open("sqlite", ":memory:")
 	if err != nil {
@@ -142,10 +174,52 @@ func TestKnowledgeUpgradeFromV1(t *testing.T) {
 	defer db.Close()
 	var ok bool
 	err = db.QueryRow(`SELECT EXISTS(SELECT 1 FROM kb_migrations WHERE version=2)
+		AND EXISTS(SELECT 1 FROM kb_migrations WHERE version=3)
 		AND EXISTS(SELECT 1 FROM kb_nodes n JOIN kb_documents d ON n.id=d.node_id
 			WHERE n.id='d' AND n.revision=8 AND n.title='原题' AND d.body='原始内容')
 		AND NOT EXISTS(SELECT 1 FROM kb_versions)`).Scan(&ok)
 	if err != nil || !ok {
 		t.Fatalf("升级时改写或复制了旧文档: %v", err)
+	}
+}
+
+func TestKnowledgeAttachmentsUpgradeFromV2(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "v2.db")
+	old, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer old.Close()
+	for _, script := range []string{schema, knowledgeCore, knowledgeHistory} {
+		knowledgeExec(t, old, script)
+	}
+	knowledgeExec(t, old, `CREATE TABLE kb_migrations(version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL);
+		INSERT INTO kb_migrations VALUES(1,1),(2,2);
+		UPDATE kb_scope SET user_id='owner',instance_id='local';
+		INSERT INTO kb_books VALUES('b','资料','','','',1,1,1,1,1,NULL);
+		INSERT INTO kb_nodes VALUES('d','b',NULL,'document','笔记',1,2,1,1,NULL,NULL);
+		INSERT INTO kb_documents VALUES('d','原文');
+		INSERT INTO kb_versions VALUES('d',1,1,'initial','笔记','旧文')`)
+	if err := old.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		db, err := Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ok bool
+		err = db.QueryRow(`SELECT (SELECT count(*) FROM kb_migrations)=5
+			AND EXISTS(SELECT 1 FROM kb_scope WHERE user_id='owner' AND instance_id='local')
+			AND EXISTS(SELECT 1 FROM kb_documents WHERE body='原文')
+			AND EXISTS(SELECT 1 FROM kb_versions WHERE body='旧文')
+			AND NOT EXISTS(SELECT 1 FROM kb_attachments)
+			AND NOT EXISTS(SELECT 1 FROM kb_document_attachments)
+			AND NOT EXISTS(SELECT 1 FROM kb_version_attachments)
+			AND NOT EXISTS(SELECT 1 FROM kb_removed_attachments)`).Scan(&ok)
+		db.Close()
+		if err != nil || !ok {
+			t.Fatalf("迁移或重启未保留 v2 数据: %v", err)
+		}
 	}
 }

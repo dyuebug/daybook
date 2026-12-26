@@ -1,11 +1,14 @@
 import { esc, icon } from '../../shared/ui.js'
 import { preference, remember, button } from './tree.js'
 import { renderMarkdown } from './markdown.js'
+import { attachmentView } from './viewer.js'
+import { api } from '../../shared/api.js'
 
 // 大纲与进度只跟随独立的预览滚动区，不改动应用的 hash 路由。
 export function reading(root, id, overlay, signal) {
   const preview = root.querySelector('.kb-preview')
   const body = preview.querySelector('.kb-body')
+  const attachments = attachmentView(root, overlay, signal)
   const outline = root.querySelector('.kb-outline')
   const key = 'progress.' + id
   let headings = [],
@@ -13,9 +16,49 @@ export function reading(root, id, overlay, signal) {
     frame,
     timer,
     last
-  let fraction = Math.min(1, Math.max(0, Number(preference(key, 0)) || 0))
+  const previousProgress = preference(key, null)
+  const legacy = typeof previousProgress === 'number'
+  let fraction = Math.min(1, Math.max(0, Number(legacy ? previousProgress : previousProgress?.position) || 0))
   const distance = () => preview.scrollHeight - preview.clientHeight
-  const persist = () => remember(key, fraction)
+  let visit,
+    touched = false,
+    sending = false,
+    queued,
+    restoring = true
+  async function report() {
+    if (!visit || sending || queued === undefined) return
+    const position = queued
+    queued = undefined
+    sending = true
+    try {
+      await api('knowledge/recent/visit', { id, visitedAt: visit.visitedAt, position })
+    } catch {
+      // 断网时仍保留本机进度。下次滚动或切后台再试。
+      if (queued === undefined) queued = position
+      sending = false
+      return
+    }
+    sending = false
+    report()
+  }
+  function persist() {
+    if (!touched) return
+    remember(key, { position: fraction })
+    queued = fraction
+    report()
+  }
+  api('knowledge/recent/visit', { id, initialPosition: legacy ? fraction : undefined })
+    .then((result) => {
+      visit = result
+      if (touched || signal.aborted) return report()
+      fraction = result.position
+      remember(key, { position: fraction })
+      if (preview.closest('[data-mode=read]')) preview.scrollTop = distance() * fraction
+    })
+    .catch(() => {})
+    .finally(() => {
+      restoring = false
+    })
 
   function highlight() {
     frame = null
@@ -46,10 +89,14 @@ export function reading(root, id, overlay, signal) {
   }
   function scroll() {
     if (preview.hidden) return
-    if (distance() > 0 && preview.closest('[data-mode=read]'))
-      fraction = Math.min(1, Math.max(0, preview.scrollTop / distance()))
+    if (distance() > 0 && preview.closest('[data-mode=read]')) {
+      if (!restoring || touched || Math.abs(preview.scrollTop - distance() * fraction) > 1) {
+        touched = true
+        fraction = Math.min(1, Math.max(0, preview.scrollTop / distance()))
+      }
+    }
     clearTimeout(timer)
-    timer = setTimeout(persist, 160)
+    timer = setTimeout(persist, 350)
     schedule()
   }
   function draw(markdown, read) {
@@ -57,6 +104,7 @@ export function reading(root, id, overlay, signal) {
       const previous = preview.scrollTop
       try {
         headings = renderMarkdown(body, markdown)
+        attachments(body, markdown)
       } catch {
         // 解析异常也要允许阅读和编辑原文。
         headings = []
@@ -77,6 +125,25 @@ export function reading(root, id, overlay, signal) {
     }
     if (read) preview.scrollTop = distance() * fraction
     schedule()
+  }
+  function locate(q) {
+    if (!q) return
+    const word = q.toLowerCase()
+    const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT)
+    let node
+    while ((node = walker.nextNode())) {
+      const start = node.data.toLowerCase().indexOf(word)
+      if (start < 0 || start + q.length > node.length) continue
+      const range = document.createRange()
+      range.setStart(node, start)
+      range.setEnd(node, start + q.length)
+      const box = range.getBoundingClientRect()
+      if (!box.height) continue
+      touched = true
+      preview.scrollTop += box.top - preview.getBoundingClientRect().top - preview.clientHeight / 3
+      scroll()
+      return
+    }
   }
   function jump(event) {
     const item = event.target.closest('[data-section]')
@@ -103,11 +170,18 @@ export function reading(root, id, overlay, signal) {
   overlay.dialog.addEventListener('click', jump, { signal })
   window.addEventListener('resize', schedule, { signal })
   window.addEventListener('pagehide', persist, { signal })
+  document.addEventListener(
+    'visibilitychange',
+    () => {
+      if (document.hidden) persist()
+    },
+    { signal },
+  )
   signal.addEventListener('abort', () => {
     clearTimeout(timer)
     cancelAnimationFrame(frame)
     persist()
     outline.innerHTML = `<b>${icon('list', 16)}文档大纲</b><small>暂无大纲</small>`
   })
-  return { draw, show }
+  return { draw, show, locate }
 }

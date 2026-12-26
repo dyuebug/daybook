@@ -5,6 +5,9 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
 const { editorSmoke } = require('./knowledge-editor-smoke.cjs')
+const { viewerSmoke } = require('./knowledge-viewer-smoke.cjs')
+const { uploadSmoke } = require('./knowledge-upload-smoke.cjs')
+const { discoverySmoke } = require('./knowledge-discovery-smoke.cjs')
 
 const root = path.resolve(__dirname, '..')
 const artifacts = path.join(root, 'artifacts')
@@ -278,6 +281,66 @@ async function mobile(page, { url, archive, target, doc, sub, book }) {
   await snapshot(page, 'mobile-shelf')
 }
 
+async function managerSmoke(page, mobile, line) {
+  const [zip] = await Promise.all([page.waitForEvent('download'), page.locator('[data-editor=export]').click()])
+  assert.equal(zip.suggestedFilename(), '附件浏览.zip')
+  await button(page, 'shelf').click()
+  await button(page, 'attachments').click()
+  const panel = page.locator('.kb-manager')
+  const rows = panel.locator('li')
+  await rows.first().waitFor()
+  assert.equal(await panel.locator('.kb-totals strong').count(), 5)
+  await panel.locator('[type=search]').fill('说明')
+  await panel.getByText('搜索', { exact: true }).click()
+  await rows.filter({ hasText: '说明 [一].txt' }).first().waitFor()
+  await panel.locator('[name=sort]').selectOption('largest')
+  await panel.locator('[name=type]').selectOption('txt')
+  await rows.first().waitFor()
+  assert.ok((await rows.allTextContents()).every((s) => s.includes('说明 [一].txt')))
+  assert.equal(await panel.locator('[data-manage=batch]').isDisabled(), true)
+  const label = mobile ? 'mobile' : 'desktop'
+  await snapshot(page, 'manager-' + label)
+  await rows.first().locator('[data-manage=refs]').click()
+  const dialog = page.locator('.kb-file-dialog')
+  await dialog.getByText('当前正文 · 第 ' + line + ' 行').waitFor()
+  await snapshot(page, 'references-' + label)
+  await dialog.locator('[data-kb=cancel]').click()
+  await panel.locator('[name=type]').selectOption('eligible')
+  await panel.getByText('暂无符合条件的附件').waitFor()
+  // 仅调整本脚本刚创建的隔离库，不修改真实服务的保护期。
+  const { DatabaseSync } = require('node:sqlite')
+  const db = new DatabaseSync(path.join(dir, 'daybook.db'))
+  const ids = []
+  try {
+    for (let i = 1; i <= 2; i++) {
+      const response = await page.request.post(new URL('/api/knowledge/attachments/upload', page.url()).href, {
+        headers: { 'X-Daybook': '1' },
+        multipart: { file: { name: '清理' + i + '.txt', mimeType: 'text/plain', buffer: Buffer.from('test') } },
+      })
+      assert.equal(response.status(), 200)
+      const { id } = await response.json()
+      ids.push(id)
+      db.prepare('UPDATE kb_attachments SET updated_at=1 WHERE id=?').run(id)
+    }
+  } finally {
+    db.close()
+  }
+  await panel.locator('[type=search]').fill('清理')
+  await panel.getByText('搜索', { exact: true }).click()
+  await rows.nth(1).waitFor()
+  await rows.first().locator('[data-manage=delete]').click()
+  await dialog.locator('[data-kb=cancel]').click()
+  await dialog.waitFor({ state: 'hidden' })
+  await panel.locator('[data-all]').check()
+  await panel.locator('[data-manage=batch]').click()
+  assert.equal(await dialog.locator('li').count(), 2)
+  await snapshot(page, 'cleanup-' + label)
+  const [removed] = await Promise.all([waitWrite(page, 'attachments/delete'), dialog.locator('[data-confirm]').click()])
+  assert.deepEqual(await removed.json(), { deleted: 2 })
+  await panel.getByText('暂无符合条件的附件').waitFor()
+  for (const id of ids) assert.ok(!fs.existsSync(path.join(dir, 'assets', id + '.txt')))
+}
+
 async function main() {
   console.log('知识库测试目录', dir)
   if (!process.argv[2]) execFileSync('go', ['build', '-o', binary, '.'], { cwd: root, windowsHide: true })
@@ -301,7 +364,11 @@ async function main() {
     try {
       if (options.isMobile) await mobile(page, url)
       else url = await desktop(page, origin)
+      await uploadSmoke(page, { origin, bookId: url.book.id, mobile: options.isMobile })
       await editorSmoke(page, { origin, bookId: url.book.id, mobile: options.isMobile, snapshot, failures, waitWrite })
+      const line = await viewerSmoke(page, origin, snapshot)
+      await managerSmoke(page, options.isMobile, line)
+      await discoverySmoke(page, { origin, bookId: url.book.id, mobile: options.isMobile, snapshot, waitWrite })
       assert.deepEqual(failures, [])
     } catch (error) {
       await page.screenshot({ path: path.join(dir, 'failed.png') }).catch(() => {})
@@ -309,7 +376,7 @@ async function main() {
       throw error
     }
   }
-  console.log('知识库目录与编辑器桌面、360px 触摸浏览器模拟测试通过')
+  console.log('知识库目录、编辑器、附件、搜索、标签与个人首页的桌面与 360px 触摸浏览器模拟测试通过')
 }
 process.once('exit', stopServers)
 main()

@@ -2,13 +2,19 @@ import { esc } from '../../shared/ui.js'
 import { Marked } from './vendor/marked.js'
 import DOMPurify from './vendor/purify.js'
 import hljs from './vendor/highlight.js'
+import { attachmentID } from './viewer.js'
 
 const parser = new Marked({
   gfm: true,
   renderer: {
     html: ({ text }) => esc(text),
     // 清洗前不生成任何 src。图片候选地址仅作为文本属性，挂载前再验证。
-    image: ({ href, text }) => `<img alt="${esc(text)}" data-image="${esc(href)}">`,
+    image: ({ href, text, title, raw }) =>
+      `<img alt="${esc(title || text)}" data-image="${esc(href)}" data-ref="${esc(raw)}">`,
+    link({ href, text, raw }) {
+      if (!attachmentID(href)) return false
+      return `<span data-file="${esc(href)}" data-ref="${esc(raw)}">${esc(text)}</span>`
+    },
     code({ text, lang }) {
       const language = lang?.split(/\s+/)[0]?.toLowerCase() || ''
       let code = esc(text)
@@ -28,7 +34,7 @@ const allow = {
     'h1 h2 h3 h4 h5 h6 p br hr a img ul ol li input blockquote pre code span strong em del table thead tbody tr th td'.split(
       ' ',
     ),
-  ALLOWED_ATTR: 'href alt title data-image type checked disabled start align class'.split(' '),
+  ALLOWED_ATTR: 'href alt title data-image data-file data-ref type checked disabled start align class'.split(' '),
 }
 const slug = (text) =>
   text
@@ -76,6 +82,8 @@ function linkTargets(fragment, headings) {
 
 function loadImage(img) {
   const path = img.dataset.image || ''
+  if (attachmentID(path)) return
+  img.removeAttribute('data-ref')
   img.removeAttribute('data-image')
   let url
   try {

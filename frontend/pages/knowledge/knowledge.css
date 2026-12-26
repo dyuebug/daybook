@@ -1,4 +1,7 @@
 @import './shelf.css';
+@import './home.css';
+@import './discovery.css';
+@import './manager.css';
 @import './gestures.css';
 @import './editor.css';
 @import './markdown.css';
@@ -46,6 +49,17 @@ body.kb-page.kb-dark {
 .kb-page #side button:not(.selected):hover, .kb-page #top [data-kb]:hover,
 .kb button:not(.primary,.kb-curtain):hover { background: var(--kb-soft); color:var(--kb-accent); }
 .kb-page #top h1 { flex: 1; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.kb-page #top [data-kb=search] { display:flex; gap:9px; font-size:14px; }
+@media (min-width:801px) {
+  .kb-page #top [data-kb=search] {
+    width:clamp(220px,25vw,360px); height:38px; padding:0 11px;
+    background:var(--kb-paper); border:1px solid var(--kb-line); border-radius:10px;
+  }
+  .kb-page #top [data-kb=search] kbd { margin-left:auto; font:12px system-ui; }
+}
+@media (max-width:800px) {
+  .kb-page #top [data-kb=search] :is(kbd,span) { display:none; }
+}
 .kb-page #top [data-kb], .kb :is(.kb-bar,.kb-tools,.kb-heading,.kb-title) button {
   min-width:34px;
   height:34px;

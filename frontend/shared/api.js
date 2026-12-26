@@ -1,13 +1,16 @@
 let token = ''
 
 function request(path, body, { pair, signal } = {}) {
-  const headers = { 'X-Daybook': '1', 'Content-Type': 'application/json' }
+  const multipart = body instanceof FormData
+  const headers = { 'X-Daybook': '1' }
+  if (!multipart) headers['Content-Type'] = 'application/json'
   if (pair) headers.Authorization = 'Bearer ' + pair
   return fetch('/api/' + path, {
     method: body ? 'POST' : 'GET',
-    keepalive: path === 'save' && body.kind === 'water' && !body.body,
+    keepalive: (path === 'save' && body.kind === 'water' && !body.body) ||
+      (path === 'knowledge/recent/visit' && body?.position !== undefined),
     headers,
-    body: body ? JSON.stringify(body) : undefined,
+    body: multipart ? body : body ? JSON.stringify(body) : undefined,
     signal,
   })
 }
@@ -29,6 +32,20 @@ export async function download(path, filename) {
   link.download = filename
   link.click()
   setTimeout(() => URL.revokeObjectURL(link.href), 60000)
+}
+
+// 认证附件以 Blob URL 在文档生命周期内使用，避免把配对凭证暴露给图片地址。
+export async function attachmentBlob(path, signal) {
+  const res = await request(path, null, { pair: token, signal })
+  if (res.status === 401) throw new Error('PAIR')
+  if (!res.ok) {
+    let message = '附件读取失败'
+    try {
+      message = (await res.json()).error || message
+    } catch {}
+    throw Object.assign(new Error(message), { status: res.status })
+  }
+  return res.blob()
 }
 
 export async function startSession(code = localStorage.getItem('pair') || '') {

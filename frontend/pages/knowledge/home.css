@@ -1,0 +1,200 @@
+.kb .kb-home {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+  color: var(--kb-text);
+}
+
+.kb :is(.kb-home-actions, .kb-home-tabs, .kb-home-labels, .kb-personal, .kb-home-list li, .kb-home-list > div) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.kb :is(.kb-home-actions, .kb-personal, .kb-home-labels) {
+  flex-wrap: wrap;
+}
+.kb :is(.kb-home-actions, .kb-home-panel, .kb-personal) button {
+  min-height: 38px;
+  padding: 0 10px;
+  font-size: 14px;
+  gap: 6px;
+}
+.kb .kb-home-actions > small {
+  color: var(--kb-sub);
+  margin-right: auto;
+  font-size: 14px;
+}
+.kb .kb-home-actions button:not(.primary) {
+  color: var(--kb-accent);
+}
+.kb .kb-home-panel {
+  border: 1px solid var(--kb-line);
+  border-radius: 16px;
+  padding: 10px clamp(16px, 3vw, 36px);
+  background: var(--kb-paper);
+}
+.kb .kb-home-tabs {
+  border-bottom: 1px solid var(--kb-line);
+  padding-bottom: 8px;
+}
+.kb .kb-home-tabs button {
+  color: var(--kb-sub);
+}
+.kb .kb-home-tabs button[aria-pressed='true'] {
+  background: var(--kb-soft);
+  color: var(--kb-accent);
+  font-weight: 600;
+}
+.kb .kb-home-list ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.kb .kb-home-list li + li {
+  border-top: 1px solid var(--kb-line);
+}
+.kb .kb-home-list [data-home='open'] {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  gap: 12px;
+  padding: 9px 6px;
+  justify-content: flex-start;
+}
+.kb .kb-home-list [data-home='open'] > div {
+  min-width: 0;
+  flex: 1;
+}
+.kb .kb-home-list :is(bdi, small),
+.kb button.kb-home-tag bdi {
+  display: block;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.kb .kb-home-list bdi {
+  font-size: 15px;
+  font-weight: 550;
+}
+.kb .kb-home-list :is(small, time, p, svg),
+.kb .kb-home-labels > small {
+  color: var(--kb-sub);
+}
+.kb .kb-home-list time {
+  font-size: 13px;
+}
+.kb .kb-home-list p {
+  margin: 0;
+  padding: 24px 8px 18px;
+  text-align: center;
+  font-size: 14px;
+}
+.kb .kb-home-list > div {
+  justify-content: flex-end;
+}
+.kb .kb-home-list > div button {
+  color: var(--kb-sub);
+  font-size: 13px;
+}
+.kb .kb-home-list [data-home='more'] {
+  margin-right: auto;
+}
+.kb .kb-home-labels {
+  border-top: 1px solid var(--kb-line);
+  padding-top: 10px;
+}
+.kb button.kb-home-tag {
+  max-width: min(180px, 100%);
+  background: var(--kb-bg);
+  min-height: 30px;
+  color: var(--kb-text);
+  font-size: 13px;
+}
+.kb .kb-home-tag small {
+  color: var(--kb-sub);
+}
+.kb .kb-home-tag i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+}
+.kb .kb-meta:has(.kb-personal) {
+  flex-wrap: wrap;
+}
+.kb .kb-personal {
+  min-width: 0;
+  gap: 4px;
+}
+.kb .kb-personal button {
+  font-size: 13px;
+  min-height: 32px;
+  padding: 0 7px;
+}
+.kb .kb-personal [aria-pressed='true'] {
+  background: var(--kb-soft);
+  color: var(--kb-accent);
+}
+.kb .kb-home [data-home='unfavorite'] svg,
+.kb .kb-home [data-home='book-favorite'][aria-pressed='true'] svg,
+.kb .kb-personal [data-personal='favorite'][aria-pressed='true'] svg {
+  color: #cb8825;
+  fill: currentColor;
+}
+@media (max-width: 800px) {
+  .kb .kb-home {
+    gap: 12px;
+  }
+  .kb .kb-home-actions > small {
+    width: 100%;
+    font-size: 13px;
+  }
+  .kb .kb-home-actions button {
+    flex: 1;
+    padding: 0 4px;
+  }
+  .kb .kb-home-panel {
+    padding: 6px 10px;
+  }
+  .kb .kb-home-tabs {
+    gap: 2px;
+    padding-bottom: 5px;
+  }
+  .kb .kb-home-tabs button {
+    padding: 0;
+    flex: 1;
+    font-size: 13px;
+  }
+  .kb :is(.kb-home-panel, .kb-home-actions, .kb-personal) button {
+    min-height: 42px;
+  }
+  .kb .kb-home-list li {
+    gap: 0;
+  }
+  .kb .kb-home-list li > button:not([data-home='open']) {
+    min-width: 42px;
+  }
+  .kb .kb-home-list [data-home='open'] {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 0 8px;
+  }
+  .kb .kb-home-list [data-home='open'] svg {
+    grid-row: 1 / 3;
+  }
+  .kb .kb-home-list time {
+    grid-column: 2;
+    font-size: 12px;
+  }
+  .kb .kb-home-labels {
+    padding: 6px 0;
+  }
+}
+@media (max-width: 390px) {
+  .kb .kb-home-actions svg {
+    display: none;
+  }
+  .kb .kb-shelf .kb-shelf-actions button[data-home='book-favorite'] {
+    padding: 0 5px;
+  }
+}

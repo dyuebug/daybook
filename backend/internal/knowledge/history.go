@@ -97,6 +97,9 @@ func snapshot(tx *sql.Tx, d Document, reason string) error {
 	if err != nil {
 		return err
 	}
+	if err = linkAttachments(tx, d.ID, d.Revision, d.Body); err != nil {
+		return err
+	}
 	_, err = tx.Exec(`DELETE FROM kb_versions WHERE node_id=?1 AND revision < (
 		SELECT revision FROM kb_versions WHERE node_id=?1 ORDER BY revision DESC LIMIT 1 OFFSET ?2
 	)`, d.ID, maxSnapshots-1)

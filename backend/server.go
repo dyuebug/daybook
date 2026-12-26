@@ -47,7 +47,12 @@ func (c Config) Serve(wrap func(api http.Handler, local bool) http.Handler) erro
 		return err
 	}
 	defer db.Close()
+	assets := filepath.Join(c.Data, "assets")
+	if err := os.MkdirAll(assets, 0700); err != nil {
+		return err
+	}
 	server := func(addr string, app *App) *http.Server {
+		app.assets = assets
 		handler := app.routes()
 		if wrap != nil {
 			handler = wrap(handler, app.local)

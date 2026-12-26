@@ -541,8 +541,10 @@ export function openEditor(root, doc, request, overlay, onSaved, visit, onLinked
       else if (key === 'export' && !pending()) {
         const button = action('export')
         button.disabled = true
-        downloadPortable({ scope: 'single', id: doc.id }, doc.title)
-          .catch((e) => toast(e.message === 'PAIR' ? '请重新配对' : e.message))
+        downloadPortable({ scope: 'single', id: doc.id }, doc.title, signal)
+          .catch((e) => {
+            if (!signal.aborted) toast(e.message === 'PAIR' ? '请重新配对' : e.message)
+          })
           .finally(() => {
             button.disabled = pending()
           })

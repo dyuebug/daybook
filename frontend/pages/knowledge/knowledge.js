@@ -1,6 +1,6 @@
 import { api, knowledgeScope } from '../../shared/api.js'
 import { bindNetwork, offlinePage, cacheDialog, disconnected, rememberPage } from './offline.js'
-import { readCache } from './offline-store.js'
+import { hasCache, readCache } from './offline-store.js'
 import { useOfflineImages } from './viewer.js'
 import { esc, icon, btn } from '../../shared/ui.js'
 import { error, toast } from '../../app/dialog.js'
@@ -8,25 +8,16 @@ import { shelf } from './shelf.js'
 import { home, docTools, quickCreate } from './home.js'
 import { compactScreen, mobileNav, moreMenu, quickMenu, starControl, syncStar } from './mobile.js'
 import { discovery } from './discovery.js'
-import { notes } from './notes.js'
 import { daily } from './daily.js'
 import { attachmentManager } from './manager.js'
 import { Directory, button, preference, remember, ref, query } from './tree.js'
 import { form, bookForm, nodeForm, nodeMenu, movePicker } from './forms.js'
 import { workspace, breadcrumbs, renderIntro } from './workspace.js'
-import { openEditor } from './editor.js'
-import { templatesPage } from './templates.js'
-import { graphPage } from './graph.js'
-import { statsPage } from './knowledge-stats.js'
 import { bindGestures, treeFocus } from './gestures.js'
+import { treeView } from './tree-view.js'
 import { bindPanels, navPicker, markDeleted, showUndo } from './workspace-ux.js'
 import { layers } from './layers.js'
-import { recycle } from './recycle.js'
-import { portable } from './portable.js'
-import { importPage } from './import.js'
-import { backups } from './backups.js'
 import { aiSettings } from './ai.js'
-import { mountQA, resumePanel } from './qa.js'
 import { s } from '../../shared/state.js'
 
 // 跨文档定位只传递一次，不把搜索词写入地址或浏览器历史。
@@ -43,8 +34,11 @@ export function openKnowledge(view, top, [route, docId, source]) {
   }
   const routeHash = location.hash
   let editor, personal, qa
-  function assistant(panel = false) {
+  async function assistant(panel = false) {
     if (!s.local) throw new Error('仅日序本机可使用知识助手')
+    const seq = loading
+    const { mountQA } = await import('./qa.js')
+    if (seq !== loading || signal.aborted) return
     if (panel && (!editor || editor.pending())) return toast('请先保存文档，再打开知识助手')
     qa?.close()
     qa = mountQA({
@@ -61,12 +55,14 @@ export function openKnowledge(view, top, [route, docId, source]) {
   }
   const match = docId && nextMatch?.id === docId ? nextMatch.q : ''
   nextMatch = null
-  async function request(path, body) {
+  async function request(path, body, operation) {
     // 弱网下不能让保存锁无限期阻止切换文档。超时不代表服务端一定未提交。
     const attempt = new AbortController()
     const cancel = () => attempt.abort()
     if (signal.aborted) cancel()
     else signal.addEventListener('abort', cancel, { once: true })
+    if (operation?.aborted) cancel()
+    else operation?.addEventListener('abort', cancel, { once: true })
     const timeout = setTimeout(
       cancel,
       /^(backups|import|portable)/.test(path) ? 1200000 : path === 'search/rebuild' ? 120000 : 30000,
@@ -74,26 +70,32 @@ export function openKnowledge(view, top, [route, docId, source]) {
     try {
       return await api('knowledge/' + path, body, undefined, attempt.signal)
     } catch (e) {
-      if (attempt.signal.aborted && !signal.aborted)
+      if (attempt.signal.aborted && !signal.aborted && !operation?.aborted)
         throw Object.assign(new Error('请求超时，请核对结果后重试。'), { network: true })
       throw e
     } finally {
       clearTimeout(timeout)
       signal.removeEventListener('abort', cancel)
+      operation?.removeEventListener('abort', cancel)
     }
   }
   const deleted = route === 'deleted'
   const managing = route === 'attachments'
   const notebook = route === 'notes'
+  const lazy = (load, name) => async (options) => {
+    const seq = loading
+    const module = await load()
+    if (seq === loading && !options.signal.aborted) return module[name](options)
+  }
   const tools = new Map([
-    ['graph', ['知识图谱', graphPage]],
-    ['stats', ['知识统计', statsPage]],
-    ['templates', ['模板中心', templatesPage]],
+    ['graph', ['知识图谱', lazy(() => import('./graph.js'), 'graphPage')]],
+    ['stats', ['知识统计', lazy(() => import('./knowledge-stats.js'), 'statsPage')]],
+    ['templates', ['模板中心', lazy(() => import('./templates.js'), 'templatesPage')]],
     ['offline', ['离线阅读', offlinePage]],
-    ['recycle', ['回收站', recycle]],
-    ['import', ['导入 Markdown', importPage]],
-    ['export', ['导出 Markdown', portable]],
-    ['backups', ['备份与恢复', backups]],
+    ['recycle', ['回收站', lazy(() => import('./recycle.js'), 'recycle')]],
+    ['import', ['导入 Markdown', lazy(() => import('./import.js'), 'importPage')]],
+    ['export', ['导出 Markdown', lazy(() => import('./portable.js'), 'portable')]],
+    ['backups', ['备份与恢复', lazy(() => import('./backups.js'), 'backups')]],
     ['ai', ['AI 设置', aiSettings()]],
     ['qa', ['AI 知识助手', () => assistant()]],
   ])
@@ -119,6 +121,7 @@ export function openKnowledge(view, top, [route, docId, source]) {
   const { dialog } = overlay
   const work = find('.kb-work')
   const treeBox = find('.kb-tree')
+  const directoryView = treeBox && treeView(treeBox, signal)
   const network = bindNetwork({
     root,
     signal,
@@ -183,17 +186,10 @@ export function openKnowledge(view, top, [route, docId, source]) {
   }
   const sidebar = work && bindPanels(work, mobile, signal, !!docId)
   function locate() {
-    const current = treeBox?.querySelector('[aria-current=page]')
-    if (current) current.scrollIntoView({ block: 'nearest' })
+    if (doc && !root.classList.contains('kb-cached')) directoryView?.reveal(doc.id)
   }
   function drawTree(focusId) {
-    const scroll = treeBox.scrollTop
-    const previous = treeBox.querySelector('.kb-node[aria-selected=true]')?.dataset.id
-    const focused = treeBox.contains(document.activeElement)
-    treeBox.innerHTML =
-      `<div data-kb-root>${icon('library', 15)}根目录</div>` + (tree.rows(doc?.id) || '<small>暂无目录或文档</small>')
-    treeBox.scrollTop = scroll
-    treeFocus(treeBox, focusId || previous, focused || !!focusId)
+    directoryView.draw(tree, doc?.id, focusId)
   }
   function setReady(ready) {
     if (!work) return
@@ -210,7 +206,7 @@ export function openKnowledge(view, top, [route, docId, source]) {
     else toast(message)
   }
 
-  let analysisPage
+  let toolPage
   async function refresh(focusId) {
     if (editor && !editor.canLeave()) return
     qa?.close()
@@ -226,20 +222,28 @@ export function openKnowledge(view, top, [route, docId, source]) {
     try {
       if (!knowledgeScope() && !docId) await request('scope')
       if (seq !== loading) return
-      if (route === 'graph' || route === 'stats') {
-        analysisPage?.abort()
-        analysisPage = new AbortController()
-        const current = analysisPage
+      // 仅有本机副本时预热阅读依赖，以便本页断网后仍能打开缓存。
+      if (seq === 1 && !bookId && knowledgeScope() && navigator.onLine) {
+        hasCache(knowledgeScope())
+          .then((found) => {
+            if (found && !signal.aborted) return import('./editor.js')
+          })
+          .catch(() => {})
+      }
+      if (['graph', 'stats', 'backups', 'import', 'export'].includes(route)) {
+        toolPage?.abort()
+        toolPage = new AbortController()
+        const current = toolPage
         signal.addEventListener('abort', () => current.abort(), { once: true, signal: current.signal })
         return await tool[1]({
           root,
-          request,
+          request: (path, body, operation = current.signal) => request(path, body, operation),
           overlay,
           problem,
           visit,
           signal: current.signal,
           mode: docId,
-          id: source,
+          id: route === 'graph' || route === 'stats' ? source : docId,
         })
       }
       if (tool) return await tool[1]({ root, request, overlay, signal, problem, visit, id: docId })
@@ -249,6 +253,8 @@ export function openKnowledge(view, top, [route, docId, source]) {
         if (seq !== loading) return
         books = result
         if (notebook) {
+          const { notes } = await import('./notes.js')
+          if (seq !== loading) return
           const capture = quick
           quick = false
           return await notes({
@@ -311,6 +317,8 @@ export function openKnowledge(view, top, [route, docId, source]) {
       find('[data-kb=ask]').hidden = !doc || !s.local || !!cached
       find('[data-kb=graph-here]').hidden = !!cached
       if (doc) {
+        const { openEditor } = await import('./editor.js')
+        if (seq !== loading) return
         editor = openEditor(
           root,
           doc,
@@ -344,7 +352,7 @@ export function openKnowledge(view, top, [route, docId, source]) {
           find('.kb-cache-stamp').textContent = '本机缓存 · ' + new Date(cached.cachedAt).toLocaleString('zh-CN')
         }
         if (match && seq === 1) editor.locateText(match)
-        if (!cached && seq === 1 && resumePanel(doc.id)) assistant(true)?.catch(problem)
+        if (!cached && seq === 1 && history.state?.qaPanel === doc.id) assistant(true).catch(problem)
       } else renderIntro(root, book, tree)
       setReady(true)
       if (!focusId) locate()
@@ -609,6 +617,10 @@ export function openKnowledge(view, top, [route, docId, source]) {
     }
     if (!tree) return
     switch (key) {
+      case 'index-page':
+        renderIntro(root, book, tree, Number(id))
+        find('.kb-index [data-kb=visit]')?.focus({ preventScroll: true })
+        return
       case 'locate': {
         const current = tree
         await current.reveal(doc)
@@ -752,7 +764,13 @@ export function openKnowledge(view, top, [route, docId, source]) {
     if (!(data.name ?? data.title ?? 'ok').trim()) return problem(new Error('请输入名称或标题'))
     submit(data)
   })
-  bindGestures(root, { menu, drop, signal, rename: (id) => action('rename', id).catch(problem) })
+  bindGestures(root, {
+    menu,
+    drop,
+    signal,
+    navigate: directoryView?.navigate,
+    rename: (id) => action('rename', id).catch(problem),
+  })
   top.addEventListener('click', click, { signal })
   mobileNav(mobile, route, signal, click)
   root.addEventListener('click', click, { signal })
@@ -801,6 +819,7 @@ export function openKnowledge(view, top, [route, docId, source]) {
       loading++
       editor?.close()
       controller.abort()
+      tree = doc = editor = personal = qa = null
       document.body.classList.remove('kb-page', 'kb-dark', 'kb-compact')
       root.remove()
     },

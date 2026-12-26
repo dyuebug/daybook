@@ -123,6 +123,28 @@ async function seed() {
   return { book, doc, folder }
 }
 
+// 只延迟本轮请求，不让取消测试触及真实的写入/发布边界。
+async function cancelTransfer(url, start, stop, status, message) {
+  let release
+  const blocked = new Promise((resolve) => (release = resolve))
+  await page.route(
+    url,
+    async (route) => {
+      await blocked
+      await route.abort().catch(() => {})
+    },
+    { times: 1 },
+  )
+  try {
+    await Promise.all([page.waitForRequest(url), page.locator(start).click()])
+    await page.locator(stop).click()
+    await page.locator(status).filter({ hasText: message }).first().waitFor()
+    assert.ok(await page.locator(start === '[data-import=apply]' ? '[data-import=preview]' : start).isEnabled())
+  } finally {
+    release()
+  }
+}
+
 async function inspect({ book, doc, folder }, mobile, dark) {
   const prefix = (mobile ? 'phone' : 'pc') + '-' + (dark ? 'dark' : 'light')
   const $ = (s) => page.locator(s).first()
@@ -258,7 +280,67 @@ async function inspect({ book, doc, folder }, mobile, dark) {
     ai: '.kb-ai [data-ai]',
   })) {
     await goto('/' + route, selector)
+    if (route === 'backups' && !baseline) {
+      if (prefix === 'pc-light') {
+        await cancelTransfer(
+          '**/knowledge/backups/create',
+          '[data-backup=create]',
+          '[data-backup=stop]',
+          '.kb-backups output',
+          '已停止请求',
+        )
+        await cancelTransfer(
+          '**/knowledge/integrity*',
+          '[data-backup=integrity]',
+          '[data-backup=stop-check]',
+          '.kb-integrity output',
+          '已取消检查',
+        )
+      }
+      await $('.kb-integrity [name=checksum]').check()
+      await $('[data-backup=integrity]').click()
+      await $('.kb-integrity output').filter({ hasText: '检查结束' }).waitFor()
+      assert.match(await $('.kb-integrity output').innerText(), /0 个错误/)
+      const [download] = await Promise.all([page.waitForEvent('download'), $('[data-backup=report]').click()])
+      const report = JSON.parse(fs.readFileSync(await download.path(), 'utf8'))
+      assert.equal(report.checksum, true)
+      assert.equal(report.errors, 0)
+      assert.ok(report.documents > 0 && report.attachments > 0)
+    }
     await shot(route)
+  }
+  if (!baseline && prefix === 'pc-light') {
+    await goto('/import', '[data-import=files]')
+    await $('[data-import=files]').setInputFiles({
+      name: '示例.md',
+      mimeType: 'text/markdown',
+      buffer: Buffer.from('示例正文'),
+    })
+    await cancelTransfer(
+      '**/knowledge/import/preview',
+      '[data-import=preview]',
+      '[data-import=cancel]',
+      '.kb-import output',
+      '已取消预览',
+    )
+    await $('[data-import=preview]').click()
+    await $('[data-import=apply]').waitFor()
+    page.once('dialog', (dialog) => dialog.accept())
+    await cancelTransfer(
+      '**/knowledge/import/apply',
+      '[data-import=apply]',
+      '[data-import=cancel]',
+      '.kb-import output',
+      '核对导入结果',
+    )
+    await goto('/export', '[data-portable=save]:enabled')
+    await cancelTransfer(
+      '**/knowledge/portable?*',
+      '[data-portable=save]',
+      '[data-portable=cancel]',
+      '.kb-portable output',
+      '已取消导出',
+    )
   }
   console.log(prefix, '16 个页面已检查')
 }
@@ -267,6 +349,10 @@ async function main() {
   const backend = await start('backend', './cmd/backend', ['-data', dir])
   origin = await start('frontend', './cmd/frontend', ['-api-port', new URL(backend).port, '-dir', site])
   browser = await chromium.launch(process.platform === 'win32' ? { channel: 'msedge' } : {})
+  if (process.argv.includes('--scale')) {
+    page = await browser.newPage({ viewport: { width: 1440, height: 930 } })
+    return await require('./knowledge-tree-perf.cjs').measureTree({ page, origin, dir, api })
+  }
   if (process.argv.includes('--workspace')) {
     page = await browser.newPage({ viewport: { width: 1366, height: 900 }, hasTouch: false })
     return await require('./knowledge-workspace-smoke.cjs').workspaceSmoke({ page, origin, dir, api })

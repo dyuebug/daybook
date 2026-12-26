@@ -4,7 +4,9 @@ import (
 	"database/sql"
 	"daybook/backend/internal/testutil"
 	"net/url"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -27,6 +29,27 @@ func TestLinkParser(t *testing.T) {
 			t.Fatal("位置错误", r)
 		}
 	}
+}
+
+func TestLinkParserConcurrent(t *testing.T) {
+	var group sync.WaitGroup
+	for i := range 16 {
+		group.Add(1)
+		go func() {
+			defer group.Done()
+			for j := range 30 {
+				title := "文档" + strconv.Itoa(i) + "-" + strconv.Itoa(j)
+				body := "~~~go\n[[代码]]\n~~~\n[[" + title + "]]"
+				links := parseLinks(body)
+				skip := portableProtected(body)
+				if len(links) != 1 || links[0].Name != title || !skip[6] || skip[links[0].Offset] {
+					t.Errorf("文档解析结果交叉 %s %+v", title, links)
+					return
+				}
+			}
+		}()
+	}
+	group.Wait()
 }
 
 func linkDoc(t *testing.T, db *sql.DB, book, parent, title, body string) Document {

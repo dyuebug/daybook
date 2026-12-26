@@ -2,12 +2,14 @@ package knowledge
 
 import (
 	"archive/zip"
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"io"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"daybook/backend/internal/webapi"
@@ -18,23 +20,44 @@ type bundle struct {
 	files []attachment
 }
 
-func (b bundle) write(w io.Writer, dir string) error {
+type exportWriter struct {
+	ctx  context.Context
+	dest io.Writer
+}
+
+func (w exportWriter) Write(p []byte) (int, error) {
+	if err := w.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return w.dest.Write(p)
+}
+
+func (b bundle) write(ctx context.Context, w io.Writer, dir string) error {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return err
 	}
 	defer root.Close()
 	z := zip.NewWriter(w)
+	buf := make([]byte, 32<<10)
 	for _, doc := range b.docs {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		md, err := z.Create(doc.name)
 		if err != nil {
 			return err
 		}
-		if _, err = io.WriteString(md, doc.body); err != nil {
+		// 避免一次性复制整份清单，分块压缩时可响应取消。
+		src := io.LimitReader(strings.NewReader(doc.body), int64(len(doc.body)))
+		if _, err = io.CopyBuffer(exportWriter{ctx, md}, src, buf); err != nil {
 			return err
 		}
 	}
 	for _, a := range b.files {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if !safeFile(a) {
 			return errInput
 		}
@@ -47,7 +70,7 @@ func (b bundle) write(w io.Writer, dir string) error {
 			return err
 		}
 		h := sha256.New()
-		n, err := io.Copy(io.MultiWriter(entry, h), io.LimitReader(f, a.Size+1))
+		n, err := io.CopyBuffer(exportWriter{ctx, io.MultiWriter(entry, h)}, io.LimitReader(f, a.Size+1), buf)
 		f.Close()
 		if err != nil {
 			return err
@@ -84,7 +107,10 @@ func serveBundle(b bundle, dir string, w http.ResponseWriter, r *http.Request, l
 	}
 	defer os.Remove(f.Name())
 	defer f.Close()
-	if err = b.write(f, dir); err != nil {
+	if err = b.write(r.Context(), f, dir); err != nil {
+		if r.Context().Err() != nil {
+			return
+		}
 		webapi.Fail(w, 500, "无法打包，请检查附件完整性和磁盘空间")
 		return
 	}

@@ -62,7 +62,20 @@ func validAsset(a attachment) bool {
 	return err == nil && name == a.Name && ext == a.Ext && a.Mime == fileTypes[ext] && safeFile(a) && !a.Pending && a.Size > 0 && a.Size <= maxFileSize
 }
 
-func streamAsset(root *os.Root, a attachment, dst io.Writer) error {
+// 检查每次流式读取，避免请求断开后继续复制或解压整个文件。
+type backupReader struct {
+	ctx context.Context
+	src io.Reader
+}
+
+func (r backupReader) Read(buf []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.src.Read(buf)
+}
+
+func streamAsset(ctx context.Context, root *os.Root, a attachment, dst io.Writer) error {
 	if !validAsset(a) {
 		return errBackupFile
 	}
@@ -76,7 +89,10 @@ func streamAsset(root *os.Root, a attachment, dst io.Writer) error {
 		return errBackupFile
 	}
 	h := sha256.New()
-	n, err := io.Copy(io.MultiWriter(dst, h), io.LimitReader(file, a.Size+1))
+	n, err := io.Copy(io.MultiWriter(dst, h), io.LimitReader(backupReader{ctx, file}, a.Size+1))
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
 	if err != nil || n != a.Size || hex.EncodeToString(h.Sum(nil)) != a.SHA256 {
 		return errBackupFile
 	}
@@ -108,13 +124,16 @@ func writeSnapshot(tx *sql.Tx, z *zip.Writer, m *backupInfo) error {
 }
 
 // 附件列表与表快照取自同一事务。磁盘复制期间仅持有知识库锁，释放项目共享连接。
-func writeBackupFiles(assets string, files []attachment, z *zip.Writer, m *backupInfo) error {
+func writeBackupFiles(ctx context.Context, assets string, files []attachment, z *zip.Writer, m *backupInfo) error {
 	root, err := os.OpenRoot(assets)
 	if err != nil {
 		return err
 	}
 	defer root.Close()
 	for _, a := range files {
+		if err = ctx.Err(); err != nil {
+			return err
+		}
 		if !validAsset(a) {
 			return errBackupFile
 		}
@@ -122,7 +141,7 @@ func writeBackupFiles(assets string, files []attachment, z *zip.Writer, m *backu
 		if err != nil {
 			return err
 		}
-		if err = streamAsset(root, a, w); err != nil {
+		if err = streamAsset(ctx, root, a, w); err != nil {
 			return err
 		}
 	}
@@ -147,7 +166,7 @@ func readBackupInfo(z *zip.Reader) (backupInfo, error) {
 	return m, nil
 }
 
-func extractBackupFile(file *zip.File, a attachment, root *os.Root) error {
+func extractBackupFile(ctx context.Context, file *zip.File, a attachment, root *os.Root) error {
 	if !validAsset(a) || file == nil || file.UncompressedSize64 != uint64(a.Size) {
 		return errArchive
 	}
@@ -157,7 +176,7 @@ func extractBackupFile(file *zip.File, a attachment, root *os.Root) error {
 	}
 	defer src.Close()
 	info := storedFile{Name: a.Name, Ext: a.Ext}
-	err = writeFile(root, a.ID+"."+a.Ext, src, maxFileSize, &info)
+	err = writeFile(root, a.ID+"."+a.Ext, backupReader{ctx, src}, maxFileSize, &info)
 	if err != nil || info.SHA256 != a.SHA256 || info.Size != a.Size || info.Width != a.Width || info.Height != a.Height {
 		return errArchive
 	}
@@ -180,8 +199,15 @@ func (s *stagedBackup) close() {
 	}
 }
 
-// 对外部 ZIP 仅按服务端预期条目读取，解压路径只根据校验通过的附件 ID 生成。
 func prepareBackup(filename, base string) (*stagedBackup, error) {
+	return prepareBackupContext(context.Background(), filename, base)
+}
+
+// 对外部 ZIP 仅按服务端预期条目读取，解压路径只根据校验通过的附件 ID 生成。
+func prepareBackupContext(ctx context.Context, filename, base string) (*stagedBackup, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	z, err := zip.OpenReader(filename)
 	if err != nil {
 		return nil, errArchive
@@ -193,6 +219,9 @@ func prepareBackup(filename, base string) (*stagedBackup, error) {
 	entries := map[string]*zip.File{}
 	var total uint64
 	for _, f := range z.File {
+		if err = ctx.Err(); err != nil {
+			return nil, err
+		}
 		if !f.Mode().IsRegular() || entries[f.Name] != nil || f.UncompressedSize64 > uint64(maxBackupBytes)-total {
 			return nil, errArchive
 		}
@@ -219,6 +248,8 @@ func prepareBackup(filename, base string) (*stagedBackup, error) {
 	if err != nil {
 		return nil, errArchive
 	}
+	// 临时库由本函数独占，主动检查取消并同步回滚。BeginTx(ctx) 的后台回滚
+	// 可能在目录清理时仍持有 SQLite 文件句柄，导致 Windows 遗留 .verify-*。
 	tx, err := s.db.Begin()
 	if err != nil {
 		return nil, err
@@ -226,6 +257,9 @@ func prepareBackup(filename, base string) (*stagedBackup, error) {
 	defer tx.Rollback()
 	h := sha256.New()
 	err = loadSnapshot(tx, m.Schema, func(name string, insert backupInsert) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		key := name + ".jsonl"
 		f := entries[key]
 		if f == nil || f.UncompressedSize64 > uint64(maxBackupRows) {
@@ -238,18 +272,27 @@ func prepareBackup(filename, base string) (*stagedBackup, error) {
 		}
 		defer src.Close()
 		fmt.Fprintln(h, name)
-		return readSnapshotRows(io.TeeReader(src, h), insert)
+		return readSnapshotRows(io.TeeReader(backupReader{ctx, src}, h), insert)
 	})
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	if err != nil || hex.EncodeToString(h.Sum(nil)) != m.Digest || tx.Commit() != nil {
 		return nil, errArchive
 	}
 	if err = storage.UpgradeKnowledgeStage(s.db); err != nil {
 		return nil, errArchive
 	}
+	if err = ctx.Err(); err != nil {
+		return nil, err
+	}
 	if err = InitializeLinks(s.db); err != nil {
 		return nil, errArchive
 	}
-	if err = validateSnapshot(s.db); err != nil {
+	if err = validateSnapshotContext(ctx, s.db); err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		return nil, err
 	}
 	counts, err := backupStats(s.db)
@@ -269,13 +312,19 @@ func prepareBackup(filename, base string) (*stagedBackup, error) {
 	}
 	defer root.Close()
 	for _, a := range files {
-		if err = extractBackupFile(entries[a.Path], a, root); err != nil {
+		if err = extractBackupFile(ctx, entries[a.Path], a, root); err != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
 			return nil, err
 		}
 		delete(entries, a.Path)
 	}
 	if len(entries) != 0 {
 		return nil, errArchive
+	}
+	if err = ctx.Err(); err != nil {
+		return nil, err
 	}
 	ready = true
 	return s, nil
@@ -284,6 +333,9 @@ func prepareBackup(filename, base string) (*stagedBackup, error) {
 // 只有通过异地回读校验后才发布。知识库独占锁覆盖事务、附件拷贝和校验。
 func createBackup(ctx context.Context, db *sql.DB, assets, kind, note string) (backupInfo, error) {
 	m := backupInfo{Format: backupFormat, Version: 1, Type: kind, Note: strings.TrimSpace(note), Created: time.Now().UnixMilli()}
+	if err := ctx.Err(); err != nil {
+		return m, err
+	}
 	if len(m.Note) > 1024 {
 		return m, errInput
 	}
@@ -310,7 +362,7 @@ func createBackup(ctx context.Context, db *sql.DB, assets, kind, note string) (b
 	if err != nil {
 		return m, err
 	}
-	if err = writeBackupFiles(assets, files, z, &m); err != nil {
+	if err = writeBackupFiles(ctx, assets, files, z, &m); err != nil {
 		return m, err
 	}
 	if err = z.Close(); err != nil {
@@ -326,11 +378,14 @@ func createBackup(ctx context.Context, db *sql.DB, assets, kind, note string) (b
 	if err != nil || st.Size() > maxBackupBytes {
 		return m, errArchive
 	}
-	stage, err := prepareBackup(f.Name(), base)
+	stage, err := prepareBackupContext(ctx, f.Name(), base)
 	if err != nil {
 		return m, err
 	}
 	stage.close()
+	if err = ctx.Err(); err != nil {
+		return m, err
+	}
 	m.ID = fmt.Sprintf("%d-%s.zip", m.Created, strings.ToLower(rand.Text()))
 	m.Size = st.Size()
 	if !backupName.MatchString(m.ID) {

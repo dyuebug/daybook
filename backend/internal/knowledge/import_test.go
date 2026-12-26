@@ -125,6 +125,19 @@ func TestImportConflicts(t *testing.T) {
 	}
 }
 
+func TestImportAmbiguousOverwrite(t *testing.T) {
+	db, dir := testutil.Open(t), t.TempDir()
+	b := mustRun(t, db, saveBook, bookInput{Name: "目标"})
+	for _, title := range []string{"Go", "GO", "go"} {
+		linkDoc(t, db, b.ID, "", title, "原文")
+	}
+	files := []importFixture{{"Go.md", "新稿"}}
+	p := runImportTest(t, db, dir, files, importOptions{BookID: b.ID, Strategy: "overwrite"}, "", "", 200)
+	if p.Conflicts != 1 || p.Overwrite != 0 || len(p.Items) != 1 || p.Items[0].Target != "" || p.Items[0].Action != "rename" {
+		t.Fatal("同名歧义不应覆盖已有文档", p)
+	}
+}
+
 func TestImportRoundTrip(t *testing.T) {
 	db, dir := testutil.Open(t), t.TempDir()
 	var imageData bytes.Buffer
@@ -157,7 +170,7 @@ func TestImportRoundTrip(t *testing.T) {
 	linkDoc(t, db, d.BookID, d.ParentID, "乙", "同名")
 	bundle := mustRun(t, db, portableBundle, url.Values{"scope": {"all"}, "meta": {"1"}, "personal": {"1"}})
 	var data bytes.Buffer
-	if err := bundle.write(&data, dir); err != nil {
+	if err := bundle.write(t.Context(), &data, dir); err != nil {
 		t.Fatal(err)
 	}
 	target, dst := testutil.Open(t), t.TempDir()
@@ -209,7 +222,7 @@ func TestImportSingleAndManyBooks(t *testing.T) {
 		t.Helper()
 		pkg := mustRun(t, db, portableBundle, q)
 		var out bytes.Buffer
-		if err := pkg.write(&out, dir); err != nil {
+		if err := pkg.write(t.Context(), &out, dir); err != nil {
 			t.Fatal(err)
 		}
 		return []importFixture{{"源文件.zip", out.String()}}
@@ -240,7 +253,7 @@ func TestImportSingleAndManyBooks(t *testing.T) {
 	pkg := mustRun(t, db, portableBundle, url.Values{"scope": {"all"}})
 	pkg.docs[0].body += "内容被修改"
 	var corrupt bytes.Buffer
-	if err := pkg.write(&corrupt, dir); err != nil {
+	if err := pkg.write(t.Context(), &corrupt, dir); err != nil {
 		t.Fatal(err)
 	}
 	runImportTest(t, target, dst, []importFixture{{"损坏.zip", corrupt.String()}}, opt, "", "", 400)

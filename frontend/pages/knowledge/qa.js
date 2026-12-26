@@ -8,7 +8,6 @@ import { chooseScope, editPolicy, saveAnswer, confirmRemote } from './qa-dialogs
 
 // 返回来源时只在浏览器历史中保留随机标识或会话 ID，临时回答仅保留一份、仅限同一登录实例。
 let transient
-export const resumePanel = (id) => history.state?.qaPanel === id
 
 export function mountQA({ root, request, overlay, signal: parent, openResult, problem, doc, insert }) {
   const owner = new AbortController()

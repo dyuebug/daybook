@@ -41,6 +41,8 @@
 .kb .kb-nav .kb-tools { padding:7px 10px 0 16px; }
 .kb .kb-nav .kb-tools b { color:var(--kb-sub); font-size:13px; }
 .kb .kb-nav .kb-tree { min-height:0; padding-inline:6px; scrollbar-gutter:stable; }
+.kb .kb-tree-window { position:relative; overflow-anchor:none; }
+.kb .kb-tree .kb-tree-window > :is(.kb-node,.kb-empty-branch) { position:absolute; inset-inline:0; }
 .kb .kb-nav .kb-tree .kb-node { padding-inline-start:min(var(--indent),30%); }
 .kb .kb-nav .kb-node[aria-selected=true]:not([aria-current]) { background:var(--kb-line); }
 .kb .kb-nav .kb-node[aria-current] { box-shadow:inset 3px 0 var(--kb-accent); }

@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"daybook/backend/internal/webapi"
-	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/text"
 )
@@ -23,7 +22,7 @@ var portableAssetPattern = regexp.MustCompile(`(?m)(?:\]\(\s*<?|^ {0,3}\[[^\]\n]
 
 // 导入、导出共用代码区间，坐标和正则匹配统一为 UTF-8 字节偏移。
 func portableProtected(body string) []bool {
-	doc := goldmark.DefaultParser().Parse(text.NewReader([]byte(body)))
+	doc := markdownParser.Parse(text.NewReader([]byte(body)))
 	skip := make([]bool, len(body))
 	protect := func(start, end int) {
 		for i := max(start, 0); i < min(end, len(body)); i++ {
@@ -77,16 +76,13 @@ func portableAssets(body, src string, paths map[string]bool) (string, error) {
 
 func portableText(s string) string { return mdEscape.Replace(html.EscapeString(s)) }
 
-func portableBody(tx *sql.Tx, n *portableNode, paths map[string]string, m *portableManifest) (string, error) {
-	var body string
-	if err := tx.QueryRow("SELECT body FROM kb_documents WHERE node_id=?", n.ID).Scan(&body); err != nil {
-		return "", err
-	}
+func portableBody(tx *sql.Tx, body string, n *portableNode, paths map[string]string, m *portableManifest) (string, error) {
 	if !strings.Contains(body, "[[") {
 		return body, nil
 	}
 	rows, err := tx.Query(`SELECT l.byte_offset,l.raw,l.label,l.section,coalesce(v.id,''),coalesce(v.title,'')
- FROM kb_document_links l LEFT JOIN kb_visible_edits v ON v.id=l.target_id WHERE l.source_id=? ORDER BY l.byte_offset`, n.ID)
+ FROM kb_document_links l LEFT JOIN kb_nodes v ON v.id=(SELECT id FROM kb_visible_edits WHERE id=l.target_id)
+ WHERE l.source_id=? ORDER BY l.byte_offset`, n.ID)
 	if err != nil {
 		return "", err
 	}
@@ -136,34 +132,30 @@ func portableBody(tx *sql.Tx, n *portableNode, paths map[string]string, m *porta
 	return out.String(), nil
 }
 
-func portableMetadata(tx *sql.Tx, n *portableNode, meta, personal bool) error {
-	if !meta {
-		n.CreatedAt, n.UpdatedAt = 0, 0
+func portableTags(tx *sql.Tx, ids string, nodes []portableNode, positions []int) error {
+	rows, err := tx.Query(`SELECT j.key,t.id,t.name,t.color FROM json_each(?) j
+ CROSS JOIN kb_document_tags d ON d.node_id=j.value JOIN kb_tags t ON t.id=d.tag_id
+ ORDER BY j.key,t.normalized`, ids)
+	if err != nil {
+		return err
 	}
-	if n.Kind != "document" {
-		return nil
-	}
-	if personal {
-		err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM kb_favorites WHERE node_id=?1),coalesce((SELECT sort_order FROM kb_pins WHERE node_id=?1),0)`, n.ID).Scan(&n.Favorite, &n.PinOrder)
-		if err != nil {
+	defer rows.Close()
+	for rows.Next() {
+		var i int
+		var tag portableTag
+		if err := rows.Scan(&i, &tag.ID, &tag.Name, &tag.Color); err != nil {
 			return err
 		}
+		n := &nodes[positions[i]]
+		n.Tags = append(n.Tags, tag)
 	}
+	return rows.Err()
+}
+
+func portablePrefix(n *portableNode, meta bool) {
 	n.Prefix = "# " + portableText(n.Title) + "\n\n"
 	if !meta {
-		return nil
-	}
-	rows, err := tx.Query(`SELECT t.id,t.name,t.color FROM kb_document_tags d JOIN kb_tags t ON t.id=d.tag_id WHERE d.node_id=? ORDER BY t.normalized`, n.ID)
-	if err != nil {
-		return err
-	}
-	n.Tags, err = collect(rows, func(row scanner) (portableTag, error) {
-		var tag portableTag
-		err := row.Scan(&tag.ID, &tag.Name, &tag.Color)
-		return tag, err
-	})
-	if err != nil {
-		return err
+		return
 	}
 	if len(n.Tags) > 0 {
 		labels := []string{}
@@ -174,16 +166,11 @@ func portableMetadata(tx *sql.Tx, n *portableNode, meta, personal bool) error {
 	}
 	date := func(ts int64) string { return time.UnixMilli(ts).UTC().Format(time.RFC3339) }
 	n.Prefix += "> 创建于 " + date(n.CreatedAt) + " · 修改于 " + date(n.UpdatedAt) + "\n\n"
-	return nil
 }
 
-func portableFiles(tx *sql.Tx, ids []string) ([]attachment, error) {
-	data, err := json.Marshal(ids)
-	if err != nil {
-		return nil, err
-	}
+func portableFiles(tx *sql.Tx, ids string) ([]attachment, error) {
 	rows, err := tx.Query("SELECT "+attachmentColumns+` FROM kb_attachments a WHERE a.id IN (
- SELECT l.attachment_id FROM kb_document_attachments l JOIN json_each(?) j ON j.value=l.node_id) ORDER BY a.id`, string(data))
+ SELECT l.attachment_id FROM json_each(?) j CROSS JOIN kb_document_attachments l ON j.value=l.node_id) ORDER BY a.id`, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -203,13 +190,20 @@ func portableBundle(tx *sql.Tx, q url.Values) (bundle, error) {
 	}
 	paths := map[string]string{}
 	ids := []string{}
-	for _, n := range m.Nodes {
+	positions := []int{}
+	for i, n := range m.Nodes {
 		if n.Kind == "document" {
 			paths[n.ID] = n.Path
 			ids = append(ids, n.ID)
+			positions = append(positions, i)
 		}
 	}
-	b.files, err = portableFiles(tx, ids)
+	data, err := json.Marshal(ids)
+	if err != nil {
+		return b, err
+	}
+	selected := string(data)
+	b.files, err = portableFiles(tx, selected)
 	if err != nil {
 		return b, err
 	}
@@ -223,7 +217,7 @@ func portableBundle(tx *sql.Tx, q url.Values) (bundle, error) {
 		assets[a.Path] = true
 		m.Attachments = append(m.Attachments, portableAsset{a.ID, a.Name, a.Path, a.SHA256, a.Size})
 	}
-	if len(b.files)+len(m.Nodes)+len(m.Books)+1 > 5000 {
+	if len(b.files)+len(m.Nodes)+len(m.Books)+1 > portableItemLimit {
 		return b, errPortableSize
 	}
 	indices := map[string]*strings.Builder{}
@@ -236,18 +230,48 @@ func portableBundle(tx *sql.Tx, q url.Values) (bundle, error) {
 		toc.WriteString("# " + portableText(bk.Name) + "\n\n")
 		indices[bk.ID] = toc
 	}
-	textSize := 0
+	if meta {
+		if err = portableTags(tx, selected, m.Nodes, positions); err != nil {
+			return b, err
+		}
+	}
+	b.docs = make([]markdownEntry, len(m.Nodes), len(m.Nodes)+len(m.Books)+1)
 	for i := range m.Nodes {
 		n := &m.Nodes[i]
-		if err = portableMetadata(tx, n, meta, personal); err != nil {
-			return b, err
+		if !meta {
+			n.CreatedAt, n.UpdatedAt = 0, 0
 		}
 		if n.Kind != "document" {
 			// 空目录也写入 ZIP，离线解压时能看到完整结构。
-			b.docs = append(b.docs, markdownEntry{name: n.Path + "/"})
-			continue
+			b.docs[i] = markdownEntry{name: n.Path + "/"}
+		} else if !single {
+			_, href, _ := strings.Cut(n.Path, "/")
+			indices[n.BookID].WriteString("- [" + portableText(n.Title) + "](" + href + ")\n")
 		}
-		body, err := portableBody(tx, n, paths, &m)
+	}
+	// 按 JSON 数组下标写回原目录顺序，正文逐行处理，避免 SQLite 排序整批正文。
+	rows, err := tx.Query(`SELECT j.key,d.body,
+ CASE WHEN ?2 THEN EXISTS(SELECT 1 FROM kb_favorites WHERE node_id=d.node_id) ELSE 0 END,
+ CASE WHEN ?2 THEN coalesce((SELECT sort_order FROM kb_pins WHERE node_id=d.node_id),0) ELSE 0 END
+ FROM json_each(?1) j CROSS JOIN kb_documents d ON d.node_id=j.value`, selected, personal)
+	if err != nil {
+		return b, err
+	}
+	defer rows.Close()
+	textSize, read := 0, 0
+	for rows.Next() {
+		var index int
+		var raw string
+		var favorite bool
+		var order int64
+		if err = rows.Scan(&index, &raw, &favorite, &order); err != nil {
+			return b, err
+		}
+		i := positions[index]
+		n := &m.Nodes[i]
+		n.Favorite, n.PinOrder = favorite, order
+		portablePrefix(n, meta)
+		body, err := portableBody(tx, raw, n, paths, &m)
 		if err != nil {
 			return b, err
 		}
@@ -262,11 +286,14 @@ func portableBundle(tx *sql.Tx, q url.Values) (bundle, error) {
 			return b, errPortableSize
 		}
 		n.SHA256 = portableHash(content)
-		b.docs = append(b.docs, markdownEntry{n.Path, content})
-		if !single {
-			_, href, _ := strings.Cut(n.Path, "/")
-			indices[n.BookID].WriteString("- [" + portableText(n.Title) + "](" + href + ")\n")
-		}
+		b.docs[i] = markdownEntry{n.Path, content}
+		read++
+	}
+	if err := rows.Err(); err != nil {
+		return b, err
+	}
+	if read != len(ids) {
+		return b, sql.ErrNoRows
 	}
 	if q.Get("scope") == "markdown" {
 		return b, nil
@@ -278,7 +305,7 @@ func portableBundle(tx *sql.Tx, q url.Values) (bundle, error) {
 			b.docs = append(b.docs, markdownEntry{bk.Path + "/README.md", toc})
 		}
 	}
-	data, err := json.Marshal(m)
+	data, err = json.Marshal(m)
 	if err != nil {
 		return b, err
 	}

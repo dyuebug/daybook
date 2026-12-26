@@ -3,6 +3,7 @@ package knowledge
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"image"
@@ -10,6 +11,7 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path"
 	"path/filepath"
@@ -205,6 +207,55 @@ func TestPortableImageIntegrity(t *testing.T) {
 		t.Fatal(err)
 	}
 	testutil.Request(t, h, "/api/knowledge/portable?scope=single&id="+d.ID, "", 500)
+}
+
+func TestPortableItemBoundary(t *testing.T) {
+	db, dir := testutil.Open(t), t.TempDir()
+	h := portableHandler(db, dir)
+	b := mustRun(t, db, saveBook, bookInput{Name: "主库"})
+	other := mustRun(t, db, saveBook, bookInput{Name: "其他"})
+	linkDoc(t, db, other.ID, "", "其他文档", "乙")
+	f := mustRun(t, db, createFolder, createInput{BookID: b.ID, Title: "小目录"})
+	d := linkDoc(t, db, b.ID, f.ID, "小文档", "甲")
+	// 4998 个节点，另有 README 和清单。其他知识库只影响 all。
+	_, err := db.Exec(`WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i<?1)
+ INSERT INTO kb_nodes(id,book_id,kind,title,sort_order,revision,created_at,updated_at)
+ SELECT 'dir'||i,?2,'folder','目录'||i,i,1,1,1 FROM seq`, portableItemLimit-4, b.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	whole := "scope=book&bookId=" + b.ID
+	if _, files := portableRead(t, h, whole); len(files) != portableItemLimit {
+		t.Fatal("错误拒绝合法边界", len(files))
+	}
+	testutil.Request(t, h, "/api/knowledge/portable?scope=all", "", 413)
+	extra := mustRun(t, db, createFolder, createInput{BookID: b.ID, Title: "多出一项"})
+	testutil.Request(t, h, "/api/knowledge/portable?"+whole, "", 413)
+	for _, q := range []string{"scope=book&bookId=" + other.ID, "scope=folder&id=" + f.ID, "scope=selected&ids=" + d.ID, "scope=single&id=" + d.ID} {
+		if m, _ := portableRead(t, h, q); len(m.Nodes) > 2 || len(m.Nodes) == 0 {
+			t.Fatal("局部导出范围错误", q)
+		}
+	}
+	mustRun(t, db, deleteNode, change{extra.ID, extra.Revision})
+	mustRun(t, db, bookVisibility(false), change{other.ID, other.Revision})
+	testutil.Request(t, h, "/api/knowledge/portable?scope=all", "", 200)
+}
+
+func TestPortableCanceledTransfer(t *testing.T) {
+	dir := t.TempDir()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/", nil)
+	rec := httptest.NewRecorder()
+	pkg := bundle{docs: []markdownEntry{{"说明.md", "测试"}}}
+	serveBundle(pkg, dir, rec, req, 0)
+	if files, err := os.ReadDir(dir); err != nil || len(files) != 0 || rec.Body.Len() != 0 {
+		t.Fatal("取消后残留文件或返回了残缺内容", files, err)
+	}
+	reader := importReader{ctx, strings.NewReader("文档")}
+	if _, err := reader.ReadAt(make([]byte, 1), 0); err != context.Canceled {
+		t.Fatal("取消后仍读入内容", err)
+	}
 }
 
 func TestPortableLongPathsAndMissing(t *testing.T) {

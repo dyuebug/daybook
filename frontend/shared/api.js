@@ -91,12 +91,14 @@ async function readGeneration(body, onDelta, session) {
   }
 }
 
-export async function download(path, filename) {
-  const res = await request(path, null, { pair: token })
+export async function download(path, filename, signal) {
+  const res = await request(path, null, { pair: token, signal })
   if (res.status === 401) throw new Error('PAIR')
   if (!res.ok) throw new Error((await res.json()).error || '下载失败')
   const link = document.createElement('a')
-  link.href = URL.createObjectURL(await res.blob())
+  const blob = await res.blob()
+  if (signal?.aborted) throw new DOMException('已取消下载', 'AbortError')
+  link.href = URL.createObjectURL(blob)
   link.download = filename
   link.click()
   setTimeout(() => URL.revokeObjectURL(link.href), 60000)

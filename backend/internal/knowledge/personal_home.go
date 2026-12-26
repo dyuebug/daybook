@@ -13,18 +13,30 @@ type homeItem struct {
 	Position  float64 `json:"position"`
 }
 
-const homeDocs = `SELECT d.id,d.book_id,d.book,d.title,d.kind,d.edited_at,
- coalesce(v.visited_at,0),coalesce(v.position,0)
- FROM kb_visible_edits d LEFT JOIN kb_recent_views v ON v.node_id=d.id`
+// 从时间、收藏或置顶记录开始查，避免为了首页的少量结果逐篇探测整库。
+const homeFields = `SELECT n.id,n.book_id,b.name AS book,n.title,n.kind,e.edited_at,
+ coalesce(v.visited_at,0) AS visited_at,coalesce(v.position,0) AS position`
+
+const homeNodes = ` CROSS JOIN kb_nodes n ON n.id=e.node_id AND n.deleted_at IS NULL
+ CROSS JOIN kb_books b ON b.id=n.book_id AND b.deleted_at IS NULL`
+
+const homeVisits = ` LEFT JOIN kb_recent_views v ON v.node_id=e.node_id`
+
+const homeEdited = homeFields + " FROM kb_document_edits e" + homeNodes + homeVisits +
+	" ORDER BY e.edited_at DESC,e.node_id LIMIT 20"
+
+const homePinned = homeFields + " FROM kb_pins p CROSS JOIN kb_document_edits e ON e.node_id=p.node_id" +
+	homeNodes + homeVisits + " ORDER BY p.sort_order,p.node_id"
+
+const homeRecent = homeFields + " FROM kb_recent_views v CROSS JOIN kb_document_edits e ON e.node_id=v.node_id" +
+	homeNodes + " ORDER BY v.visited_at DESC,v.node_id LIMIT 20"
 
 const homeFavorites = `SELECT id,book_id,book,title,kind,edited_at,visited_at,position FROM (
- SELECT d.id,d.book_id,d.book,d.title,d.kind,d.edited_at,
- coalesce(v.visited_at,0) AS visited_at,coalesce(v.position,0) AS position,f.created_at,f.rowid AS seq
- FROM kb_favorites f JOIN kb_visible_edits d ON d.id=f.node_id
- LEFT JOIN kb_recent_views v ON v.node_id=f.node_id
+ ` + homeFields + `,f.created_at,f.rowid AS seq
+ FROM kb_favorites f CROSS JOIN kb_document_edits e ON e.node_id=f.node_id` + homeNodes + homeVisits + `
  UNION ALL
  SELECT b.id,b.id,b.name,b.name,'book',b.updated_at,0,0,f.created_at,f.rowid
- FROM kb_favorites f JOIN kb_books b ON b.id=f.book_id WHERE b.deleted_at IS NULL
+ FROM kb_favorites f CROSS JOIN kb_books b ON b.id=f.book_id WHERE b.deleted_at IS NULL
 ) ORDER BY created_at DESC,seq DESC`
 
 func personalHome(tx *sql.Tx) (any, error) {
@@ -36,10 +48,9 @@ func personalHome(tx *sql.Tx) (any, error) {
 	}
 	result := map[string]any{"count": count, "bytes": size}
 	for key, query := range map[string]string{
-		"edited": homeDocs + " ORDER BY d.edited_at DESC,d.id LIMIT 20",
-		"recent": `SELECT d.id,d.book_id,d.book,d.title,d.kind,d.edited_at,v.visited_at,v.position
- FROM kb_recent_views v JOIN kb_visible_edits d ON d.id=v.node_id ORDER BY v.visited_at DESC,v.node_id LIMIT 20`,
-		"pinned":    homeDocs + " JOIN kb_pins p ON p.node_id=d.id ORDER BY p.sort_order,p.node_id",
+		"edited":    homeEdited,
+		"recent":    homeRecent,
+		"pinned":    homePinned,
 		"favorites": homeFavorites,
 	} {
 		rows, err := tx.Query(query)

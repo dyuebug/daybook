@@ -59,7 +59,7 @@ export function breadcrumbs(root, book, tree, doc) {
   switcher.setAttribute('aria-label', switcher.title)
   const path = []
   let parent = tree.nodes.get(doc?.parentId)
-  while (parent) {
+  while (parent && path.length < 64 && !path.includes(parent)) {
     path.unshift(parent)
     parent = tree.nodes.get(parent.parentId)
   }
@@ -78,9 +78,10 @@ export function breadcrumbs(root, book, tree, doc) {
   root.querySelector('[data-kb=locate]').hidden = !doc
 }
 
-export function renderIntro(root, book, tree) {
+export function renderIntro(root, book, tree, start = 0) {
   const article = root.querySelector('.kb-reader')
   const nodes = tree.levels.get('').nodes
+  const end = Math.min(start + 100, nodes.length)
   article.innerHTML = `<div class="kb-intro">
       <div class="kb-mark" style="--cover:${esc(book.color)}">${icon(esc(book.icon), 30)}</div>
       <h2>${esc(book.name)}</h2>
@@ -91,13 +92,16 @@ export function renderIntro(root, book, tree) {
       </div>
       ${
         nodes.length
-          ? `<div class="kb-index"><b>根目录</b>${nodes
-              .map(
-                (n) =>
-                  `<button type="button" data-kb="visit" data-id="${esc(n.id)}">${icon(n.kind === 'folder' ? 'folder' : 'file-text', 17)}
+          ? `<div class="kb-index"><b>根目录${nodes.length > 100 ? ' · ' + (start + 1) + '–' + end + ' / ' + nodes.length : ''}</b>
+              ${start ? button('index-page', 'chevron-left', '上一页', String(start - 100), true) : ''}${nodes
+                .slice(start, end)
+                .map(
+                  (n) =>
+                    `<button type="button" data-kb="visit" data-id="${esc(n.id)}">${icon(n.kind === 'folder' ? 'folder' : 'file-text', 17)}
         <span>${esc(n.title)}</span>${icon('chevron-right', 15)}</button>`,
-              )
-              .join('')}</div>`
+                )
+                .join('')}
+              ${end < nodes.length ? button('index-page', 'chevron-right', '下一页', String(end), true) : ''}</div>`
           : '<small>还没有内容，创建第一篇文档或用目录整理资料。</small>'
       }
     </div>`

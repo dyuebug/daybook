@@ -39,14 +39,7 @@ func updateRefs(tx *sql.Tx, node string, revision int64, body string, kind strin
 	if !strings.Contains(body, "assets/") {
 		return nil
 	}
-	positions := map[string][]int{}
-	line, offset := 1, 0
-	for _, loc := range assetPattern.FindAllStringIndex(body, -1) {
-		line += strings.Count(body[offset:loc[0]], "\n")
-		offset = loc[1]
-		path := body[loc[0]:offset]
-		positions[path] = append(positions[path], line)
-	}
+	positions := attachmentPositions(body)
 	if len(positions) == 0 {
 		return nil
 	}
@@ -77,6 +70,18 @@ func updateRefs(tx *sql.Tx, node string, revision int64, body string, kind strin
 		_, err = tx.Exec("INSERT INTO kb_version_attachments(node_id,revision,attachment_id,lines) SELECT ?,?,a.id,r.value"+refs, node, revision, string(data))
 	}
 	return err
+}
+
+func attachmentPositions(body string) map[string][]int {
+	positions := map[string][]int{}
+	line, offset := 1, 0
+	for _, loc := range assetPattern.FindAllStringIndex(body, -1) {
+		line += strings.Count(body[offset:loc[0]], "\n")
+		offset = loc[1]
+		path := body[loc[0]:offset]
+		positions[path] = append(positions[path], line)
+	}
+	return positions
 }
 
 type attachmentRef struct {

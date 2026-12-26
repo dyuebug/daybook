@@ -149,7 +149,7 @@ body.kb-page.kb-dark {
 .kb .kb-tools b, .kb .kb-heading h2 { margin-right:auto; }
 .kb .kb-tree, .kb .kb-reader, .kb .kb-dest { overflow:auto; overscroll-behavior:contain; scrollbar-width:thin; }
 .kb .kb-tree { flex:1; padding:0 8px 20px; font-size:14px; }
-.kb [data-kb-root], .kb .kb-tree>small { padding:8px 11px; color:var(--kb-sub); font-size:12px; border-radius:7px; }
+.kb [data-kb-root], .kb .kb-tree small { padding:8px 11px; color:var(--kb-sub); font-size:12px; border-radius:7px; }
 .kb .kb-node { display:flex; align-items:center; padding-left:var(--indent); border-radius:7px; margin-bottom:2px; }
 .kb .kb-node:hover, .kb .kb-node:focus-within { background:var(--kb-line); }
 .kb .kb-node[aria-current] { background:var(--kb-soft); color:var(--kb-accent); font-weight:600; }

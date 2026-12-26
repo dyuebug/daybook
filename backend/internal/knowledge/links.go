@@ -142,17 +142,24 @@ func documentLinks(tx *sql.Tx, id string) (linkPanel, error) {
 	return panel, err
 }
 
-func linkItems(tx *sql.Tx, id string, incoming bool) ([]linkItem, error) {
-	join := "LEFT JOIN kb_visible_edits v ON v.id=l.target_id"
+func linkItemQuery(incoming bool) string {
+	// LEFT JOIN 整个视图会物化全部可见文档。先按目标主键验证可见性，再取元数据。
+	join := "LEFT JOIN kb_nodes v ON v.id=(SELECT id FROM kb_visible_edits WHERE id=l.target_id)"
+	book := "(SELECT name FROM kb_books WHERE id=v.book_id)"
 	where := "l.source_id=?"
 	if incoming {
 		join = "JOIN kb_visible_edits v ON v.id=l.source_id"
+		book = "v.book"
 		where = "l.target_id=?"
 	}
-	rows, err := tx.Query(`SELECT coalesce(v.id,''),coalesce(v.book_id,''),coalesce(v.book,''),coalesce(v.title,''),`+linkPath+`,
+	return `SELECT coalesce(v.id,''),coalesce(v.book_id,''),coalesce(` + book + `,''),coalesce(v.title,''),` + linkPath + `,
  coalesce(substr(d.body,1,160),''),l.line,l.raw,l.label,l.section,l.context,l.target_id IS NULL
- FROM kb_document_links l `+join+` LEFT JOIN kb_documents d ON d.node_id=v.id
- WHERE `+where+` ORDER BY l.source_id,l.byte_offset`, id)
+ FROM kb_document_links l ` + join + ` LEFT JOIN kb_documents d ON d.node_id=v.id
+ WHERE ` + where + ` ORDER BY l.source_id,l.byte_offset`
+}
+
+func linkItems(tx *sql.Tx, id string, incoming bool) ([]linkItem, error) {
+	rows, err := tx.Query(linkItemQuery(incoming), id)
 	if err != nil {
 		return nil, err
 	}
@@ -194,30 +201,38 @@ func titleKeys(title string) []string {
 	return keys
 }
 
-func recommend(tx *sql.Tx, n Node) ([]linkItem, error) {
-	keys, err := json.Marshal(titleKeys(n.Title))
-	if err != nil {
-		return nil, err
-	}
-	rows, err := tx.Query(`WITH scores AS MATERIALIZED (
-  SELECT v.id,v.edited_at,
-    EXISTS(SELECT 1 FROM kb_document_tags a JOIN kb_document_tags b USING(tag_id) WHERE a.node_id=?1 AND b.node_id=v.id) AS tags,
-    EXISTS(SELECT 1 FROM kb_document_links a JOIN kb_document_links b USING(target_id)
-      JOIN kb_visible_edits m ON m.id=a.target_id WHERE a.source_id=?1 AND b.source_id=v.id) AS common,
-    EXISTS(SELECT 1 FROM kb_document_links WHERE source_id=?1 AND target_id=v.id) AS outgoing,
-    EXISTS(SELECT 1 FROM kb_document_links WHERE source_id=v.id AND target_id=?1) AS incoming,
-    (v.book_id=?2 AND n.parent_id IS nullif(?3,'')) AS folder,
-    EXISTS(SELECT 1 FROM json_each(?4) WHERE instr(lower(v.title),value)>0) AS title_match
-   FROM kb_visible_edits v JOIN kb_nodes n ON v.id=n.id WHERE v.id<>?1
+// 来源文档的标签和引用集合只计算一次。排除未解析的 NULL 目标，避免 IN 返回 NULL 干扰加权。
+const recommendSQL = `WITH targets AS MATERIALIZED (
+  SELECT DISTINCT target_id FROM kb_document_links WHERE source_id=?1 AND target_id IS NOT NULL
+ ), keys AS MATERIALIZED (SELECT value FROM json_each(?4)),
+ scores AS MATERIALIZED (
+  SELECT n.id,e.edited_at,
+    n.id IN (SELECT b.node_id FROM kb_document_tags a CROSS JOIN kb_document_tags b USING(tag_id)
+      WHERE a.node_id=?1) AS tags,
+    n.id IN (SELECT l.source_id FROM targets t CROSS JOIN kb_visible_edits m ON m.id=t.target_id
+      CROSS JOIN kb_document_links l ON l.target_id=t.target_id) AS common,
+    n.id IN (SELECT target_id FROM targets) AS outgoing,
+    n.id IN (SELECT source_id FROM kb_document_links WHERE target_id=?1) AS incoming,
+    (n.book_id=?2 AND n.parent_id IS nullif(?3,'')) AS folder,
+    EXISTS(SELECT 1 FROM keys WHERE instr(lower(n.title),value)>0) AS title_match
+   FROM kb_nodes n JOIN kb_document_edits e ON e.node_id=n.id JOIN kb_books b ON b.id=n.book_id
+   WHERE n.id<>?1 AND n.deleted_at IS NULL AND b.deleted_at IS NULL
  ), best AS MATERIALIZED (
   SELECT *,tags*4+common*3+outgoing*2+incoming*2+folder+title_match AS weight
   FROM scores WHERE tags OR common OR outgoing OR incoming OR folder OR title_match
   ORDER BY weight DESC,edited_at DESC,id LIMIT 6
  )
- SELECT v.id,v.book_id,v.book,v.title,`+linkPath+`,substr(d.body,1,160),
+ SELECT v.id,v.book_id,v.book,v.title,` + linkPath + `,substr(d.body,1,160),
   s.tags,s.common,s.outgoing,s.incoming,s.folder,s.title_match
  FROM best s JOIN kb_visible_edits v ON s.id=v.id JOIN kb_documents d ON d.node_id=v.id
- ORDER BY s.weight DESC,s.edited_at DESC,s.id`, n.ID, n.BookID, n.ParentID, string(keys))
+ ORDER BY s.weight DESC,s.edited_at DESC,s.id`
+
+func recommend(tx *sql.Tx, n Node) ([]linkItem, error) {
+	keys, err := json.Marshal(titleKeys(n.Title))
+	if err != nil {
+		return nil, err
+	}
+	rows, err := tx.Query(recommendSQL, n.ID, n.BookID, n.ParentID, string(keys))
 	if err != nil {
 		return nil, err
 	}

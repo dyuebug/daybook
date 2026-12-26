@@ -16,6 +16,9 @@ import (
 var wikiPattern = regexp.MustCompile(`\[\[([^\[\]\r\n]+)\]\]`)
 var htmlCode = regexp.MustCompile(`(?i)^<(/?)(?:code|pre)(?:\s|>)`)
 
+// 固定默认规则，初始化后不再追加选项。每次 Parse 使用独立的 reader、上下文及语法树。
+var markdownParser = goldmark.DefaultParser()
+
 type sourceLink struct {
 	Offset, Line                           int
 	Raw, Label, Section, Context, ID, Name string
@@ -24,7 +27,7 @@ type sourceLink struct {
 // 只纳入 Markdown 普通文本，跳过已有链接、图片、缩进和围栏代码、行内代码及 HTML 示例。
 func linkRanges(body string) []bool {
 	source := []byte(body)
-	doc := goldmark.DefaultParser().Parse(text.NewReader(source))
+	doc := markdownParser.Parse(text.NewReader(source))
 	allowed := make([]bool, len(body))
 	depth := 0
 	_ = ast.Walk(doc, func(node ast.Node, entering bool) (ast.WalkStatus, error) {

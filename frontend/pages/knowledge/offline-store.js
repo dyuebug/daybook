@@ -63,6 +63,13 @@ async function access(scope, mode, run) {
   })
 }
 
+export function hasCache(scope) {
+  return access(scope, 'readonly', (index, _, done) => {
+    const r = index.openKeyCursor(range(scope))
+    r.onsuccess = () => done(!!r.result)
+  })
+}
+
 export function listCache(scope) {
   return access(scope, 'readonly', (index, _, done) => {
     const r = index.getAll(range(scope))

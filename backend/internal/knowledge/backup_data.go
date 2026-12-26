@@ -3,6 +3,7 @@ package knowledge
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -124,14 +125,19 @@ func walkSnapshot(q backupQuery, table string, write backupInsert) error {
 func readSnapshotRows(r io.Reader, insert backupInsert) error {
 	lines := bufio.NewScanner(r)
 	lines.Buffer(make([]byte, 4096), 16<<20)
+	// 同一张表复用解码缓冲区。只暴露当前行，并核对消费字节数，拒绝尾随值和跨行拼接。
+	var input bytes.Reader
+	d := json.NewDecoder(&input)
+	d.UseNumber()
 	for lines.Scan() {
-		if !utf8.Valid(lines.Bytes()) {
+		line := bytes.Trim(lines.Bytes(), " \t\r\n")
+		if len(line) == 0 || line[0] != '[' || !utf8.Valid(line) {
 			return errArchive
 		}
-		d := json.NewDecoder(bytes.NewReader(lines.Bytes()))
-		d.UseNumber()
+		input.Reset(line)
+		end := d.InputOffset() + int64(len(line))
 		var row []any
-		if d.Decode(&row) != nil || d.Decode(new(any)) != io.EOF {
+		if d.Decode(&row) != nil || d.InputOffset() != end {
 			return errArchive
 		}
 		for i, v := range row {
@@ -202,24 +208,28 @@ func loadSnapshot(tx *sql.Tx, version int, read func(string, backupInsert) error
 	return nil
 }
 
-func checkDatabase(q backupQuery) error {
+func checkDatabase(ctx context.Context, q *sql.DB) error {
 	var msg string
-	if err := q.QueryRow("PRAGMA integrity_check(1)").Scan(&msg); err != nil || msg != "ok" {
+	if err := q.QueryRowContext(ctx, "PRAGMA integrity_check(1)").Scan(&msg); err != nil || msg != "ok" {
 		return errArchive
 	}
 	var ok bool
-	if err := q.QueryRow("SELECT NOT EXISTS(SELECT 1 FROM pragma_foreign_key_check)").Scan(&ok); err != nil || !ok {
+	if err := q.QueryRowContext(ctx, "SELECT NOT EXISTS(SELECT 1 FROM pragma_foreign_key_check)").Scan(&ok); err != nil || !ok {
 		return errArchive
 	}
 	return nil
 }
 
 func validateSnapshot(db *sql.DB) error {
-	if err := checkDatabase(db); err != nil {
+	return validateSnapshotContext(context.Background(), db)
+}
+
+func validateSnapshotContext(ctx context.Context, db *sql.DB) error {
+	if err := checkDatabase(ctx, db); err != nil {
 		return err
 	}
 	var valid bool
-	err := db.QueryRow(`WITH RECURSIVE tree(id,h) AS (
+	err := db.QueryRowContext(ctx, `WITH RECURSIVE tree(id,h) AS (
  SELECT id,1 FROM kb_nodes WHERE parent_id IS NULL UNION ALL
  SELECT n.id,t.h+1 FROM kb_nodes n JOIN tree t ON t.id=n.parent_id WHERE t.h<64)
  SELECT (SELECT count(*) FROM tree)=(SELECT count(*) FROM kb_nodes)
@@ -243,12 +253,12 @@ func validateSnapshot(db *sql.DB) error {
 		return errArchive
 	}
 	for _, name := range []string{"kb_documents", "kb_versions", "kb_notes", "kb_templates"} {
-		if db.QueryRow("SELECT NOT EXISTS(SELECT 1 FROM "+name+" WHERE length(cast(body AS blob))>?)", maxBody).Scan(&valid) != nil || !valid {
+		if db.QueryRowContext(ctx, "SELECT NOT EXISTS(SELECT 1 FROM "+name+" WHERE length(cast(body AS blob))>?)", maxBody).Scan(&valid) != nil || !valid {
 			return errArchive
 		}
 	}
 	for _, name := range []string{"kb_books", "kb_nodes", "kb_tags", "kb_notes", "kb_ai_templates", "kb_ai_sessions", "kb_templates"} {
-		if db.QueryRow("SELECT NOT EXISTS(SELECT 1 FROM "+name+" WHERE length(id) NOT BETWEEN 1 AND 128 OR id GLOB '*[^a-zA-Z0-9_-]*')").Scan(&valid) != nil || !valid {
+		if db.QueryRowContext(ctx, "SELECT NOT EXISTS(SELECT 1 FROM "+name+" WHERE length(id) NOT BETWEEN 1 AND 128 OR id GLOB '*[^a-zA-Z0-9_-]*')").Scan(&valid) != nil || !valid {
 			return errArchive
 		}
 	}
@@ -258,17 +268,18 @@ func validateSnapshot(db *sql.DB) error {
 	if err := validateTemplates(db); err != nil {
 		return err
 	}
-	return validateRelations(db)
+	return validateRelations(ctx, db)
 }
 
 // 在临时库复用保存时的解析器。只比较引用语义，回滚触发器对保护期和创建时间的改动。
-func validateRelations(db *sql.DB) error {
+func validateRelations(ctx context.Context, db *sql.DB) error {
+	// 临时库同步回滚后才能安全移除文件，耗时查询单独传入 ctx。
 	tx, err := db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	_, err = tx.Exec(`CREATE TEMP VIEW refs AS
+	_, err = tx.ExecContext(ctx, `CREATE TEMP VIEW refs AS
  SELECT 'd' AS kind,node_id AS owner,0 AS rev,attachment_id,lines FROM kb_document_attachments
  UNION ALL SELECT 'v',node_id,revision,attachment_id,lines FROM kb_version_attachments
  UNION ALL SELECT 'n',note_id,0,attachment_id,lines FROM kb_note_attachments
@@ -285,7 +296,7 @@ func validateRelations(db *sql.DB) error {
 	if err != nil {
 		return errArchive
 	}
-	rows, err := tx.Query(`SELECT 'd',node_id,0,body FROM kb_documents WHERE instr(body,'[[')>0 OR instr(body,'assets/')>0
+	rows, err := tx.QueryContext(ctx, `SELECT 'd',node_id,0,body FROM kb_documents WHERE instr(body,'[[')>0 OR instr(body,'assets/')>0
  UNION ALL SELECT 'v',node_id,revision,body FROM kb_versions WHERE instr(body,'assets/')>0
  UNION ALL SELECT 'n',id,0,body FROM kb_notes WHERE instr(body,'assets/')>0
  UNION ALL SELECT 't',id,0,body FROM kb_templates WHERE instr(body,'assets/')>0`)
@@ -307,7 +318,7 @@ func validateRelations(db *sql.DB) error {
 		return errArchive
 	}
 	var same bool
-	err = tx.QueryRow(`SELECT (SELECT n FROM aliases)=(SELECT count(*) FROM kb_link_aliases)
+	err = tx.QueryRowContext(ctx, `SELECT (SELECT n FROM aliases)=(SELECT count(*) FROM kb_link_aliases)
  AND NOT EXISTS(SELECT * FROM refs EXCEPT SELECT * FROM old_refs)
  AND NOT EXISTS(SELECT * FROM old_refs EXCEPT SELECT * FROM refs)
  AND NOT EXISTS(SELECT * FROM links EXCEPT SELECT * FROM old_links)

@@ -27,7 +27,7 @@ const layout = `<section class="kb-portable">
 </div>
 <small></small>
 <footer><output role="status"></output><button class="primary" type="submit" data-portable="save">${icon('download', 17)}开始导出</button></footer>
-</form></section>`
+</form><button type="button" class="line" data-portable="cancel" hidden>取消导出</button></section>`
 
 function options(nodes) {
   const byID = new Map(nodes.map((n) => [n.id, n]))
@@ -55,9 +55,9 @@ function safeName(title) {
   return /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i.test(filename) ? '_' + filename : filename
 }
 
-export function downloadPortable(params, title) {
+export function downloadPortable(params, title, signal) {
   const extension = params.scope === 'markdown' ? '.md' : '.zip'
-  return download(query('knowledge/portable', params), safeName(title) + extension)
+  return download(query('knowledge/portable', params), safeName(title) + extension, signal)
 }
 
 export async function portable({ root, request, signal, problem, id }) {
@@ -174,15 +174,28 @@ export async function portable({ root, request, signal, problem, id }) {
       params.id = target.value
       title = nodes.find((n) => n.id === params.id).title
     }
+    const controller = new AbortController()
+    const cancel = content.querySelector('[data-portable=cancel]')
+    const abort = () => controller.abort()
+    signal.addEventListener('abort', abort, { once: true })
+    cancel.hidden = false
+    cancel.onclick = abort
     try {
-      await downloadPortable(params, title)
+      await downloadPortable(params, title, controller.signal)
       if (valid()) status.textContent = '已生成文件，请查看浏览器下载'
     } catch (e) {
       if (valid()) {
+        if (controller.signal.aborted) {
+          status.textContent = '已取消导出'
+          return
+        }
         status.textContent = '导出失败，可重试'
         problem(e)
       }
     } finally {
+      cancel.hidden = true
+      cancel.onclick = null
+      signal.removeEventListener('abort', abort)
       busy = form.inert = false
       ready()
     }

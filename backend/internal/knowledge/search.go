@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"daybook/backend/internal/storage"
@@ -95,14 +96,13 @@ func search(tx *sql.Tx, q url.Values) (searchPage, error) {
 }
 
 const titleHit = `instr(lower(n.title),lower(?1))>0`
-const bodyHit = `instr(lower(d.body),lower(?1))>0`
 
 // 所有用户输入都作为参数。FTS 的查询语法独立于 SQL，双引号按短语规则再转义一次。
 func (f filters) candidates(engine string) (string, []any) {
 	tags, _ := json.Marshal(f.tags)
 	args := []any{f.text, f.book, string(tags), f.from, f.to, f.offset}
 	if f.text == "" {
-		return "SELECT node_id,0 AS score FROM kb_documents", args
+		return "", args
 	}
 	if engine == "trigram" {
 		literal := "\"" + strings.ReplaceAll(f.text, "\"", "\"\"") + "\""
@@ -112,19 +112,24 @@ func (f filters) candidates(engine string) (string, []any) {
 		return `SELECT r.node_id,-bm25(kb_document_fts,8.0,1.0) AS score
     FROM kb_document_fts JOIN kb_search_rows r ON r.seq=kb_document_fts.rowid WHERE kb_document_fts MATCH ?7`, append(args, literal)
 	}
+	// 中文短词没有大小写，避免为每篇文档转换整段正文。
+	bodyHit := `instr(lower(d.body),lower(?1))>0`
+	if strings.IndexFunc(f.text, func(r rune) bool { return !unicode.Is(unicode.Han, r) }) == -1 {
+		bodyHit = `instr(d.body,?1)>0`
+	}
 	condition := map[string]string{"all": titleHit + " OR " + bodyHit, "title": titleHit, "body": bodyHit}[f.scope]
 	return `SELECT d.node_id,0 AS score FROM kb_documents d JOIN kb_nodes n ON n.id=d.node_id WHERE ` + condition, args
 }
 
-func (f filters) run(tx *sql.Tx, engine string) (searchPage, error) {
+func (f filters) query(engine string) (string, []any) {
 	base, args := f.candidates(engine)
 	// 同一份文档可同时命中标题、正文、书名和标签。先合并候选，再做多标签交集及分页。
 	extras, entities := "", ""
 	if f.scope == "all" && f.text != "" {
 		extras = ` UNION ALL
-   SELECT n.id,1 FROM kb_books b JOIN kb_nodes n ON n.book_id=b.id WHERE instr(lower(b.name),lower(?1))>0
+   SELECT n.id,1 FROM kb_books b CROSS JOIN kb_nodes n ON n.book_id=b.id WHERE instr(lower(b.name),lower(?1))>0
    UNION ALL
-   SELECT dt.node_id,3 FROM kb_tags t JOIN kb_document_tags dt ON dt.tag_id=t.id WHERE instr(lower(t.name),lower(?1))>0`
+   SELECT dt.node_id,3 FROM kb_tags t CROSS JOIN kb_document_tags dt ON dt.tag_id=t.id WHERE instr(lower(t.name),lower(?1))>0`
 		extras += ` UNION ALL SELECT node_id,4 FROM kb_daily_notes WHERE instr(day,?1)>0`
 		if !f.daily && len(f.tags) == 0 && f.book == "" && f.from == 0 && f.to == 0 {
 			entities = ` UNION ALL
@@ -157,18 +162,30 @@ func (f filters) run(tx *sql.Tx, engine string) (searchPage, error) {
 	if f.text != "" && f.scope != "body" {
 		bonus = `CASE WHEN lower(n.title)=lower(?1) THEN 100 WHEN ` + titleHit + ` THEN 30 ELSE 0 END`
 	}
-	// 内容摘要只读取当前页，位置按 SQLite 字符偏移计算，避免切断 UTF-8。
-	query := `WITH RECURSIVE hits(node_id,score) AS MATERIALIZED (` + base + extras + `),
- matches AS (SELECT node_id,max(score) score FROM hits GROUP BY node_id),
- results(id,kind,title,book,book_id,updated,score) AS (
-   SELECT n.id,'document',n.title,b.name,b.id,e.edited_at,m.score+` + bonus + `
+	condition := ` WHERE n.deleted_at IS NULL AND b.deleted_at IS NULL ` + dailyFilter + `
+   AND (?2='' OR b.id=?2) AND e.edited_at>=?4 AND (?5=0 OR e.edited_at<?5)`
+	if len(f.tags) > 0 {
+		condition += ` AND NOT EXISTS (SELECT 1 FROM json_each(?3) wanted WHERE NOT EXISTS (
+    SELECT 1 FROM kb_document_tags dt WHERE dt.node_id=n.id AND dt.tag_id=wanted.value))`
+	}
+	var hits, docs string
+	if f.text == "" {
+		// 无关键词时所有分数相同。按时间索引取前 offset+21 篇，再与笔记合并分页。
+		docs = `SELECT * FROM (SELECT n.id,'document',n.title,b.name,b.id,e.edited_at,0
+   FROM kb_document_edits e CROSS JOIN kb_nodes n ON n.id=e.node_id
+   CROSS JOIN kb_books b ON b.id=n.book_id` + condition + `
+   ORDER BY e.edited_at DESC,e.node_id LIMIT CAST(?6+21 AS INTEGER))`
+	} else {
+		hits = `hits(node_id,score) AS MATERIALIZED (` + base + extras + `),
+ matches AS (SELECT node_id,max(score) score FROM hits GROUP BY node_id),`
+		docs = `SELECT n.id,'document',n.title,b.name,b.id,e.edited_at,m.score+` + bonus + `
    FROM matches m JOIN kb_nodes n ON n.id=m.node_id
-   JOIN kb_books b ON b.id=n.book_id JOIN kb_document_edits e ON e.node_id=n.id
-   WHERE n.deleted_at IS NULL AND b.deleted_at IS NULL ` + dailyFilter + `
-   AND (?2='' OR b.id=?2) AND e.edited_at>=?4 AND (?5=0 OR e.edited_at<?5)
-   AND NOT EXISTS (SELECT 1 FROM json_each(?3) wanted WHERE NOT EXISTS (
-    SELECT 1 FROM kb_document_tags dt WHERE dt.node_id=n.id AND dt.tag_id=wanted.value))
-   ` + entities + `
+   JOIN kb_books b ON b.id=n.book_id JOIN kb_document_edits e ON e.node_id=n.id` + condition
+	}
+	// 内容摘要只读取当前页，位置按 SQLite 字符偏移计算，避免切断 UTF-8。
+	query := `WITH RECURSIVE ` + hits + `
+ results(id,kind,title,book,book_id,updated,score) AS (
+   ` + docs + entities + `
  ), page AS MATERIALIZED (SELECT * FROM results p ORDER BY ` + order + ` LIMIT 21 OFFSET ?6),
  parents(doc,parent,path,depth) AS (
   SELECT p.id,n.parent_id,'',0 FROM page p JOIN kb_nodes n ON n.id=p.id WHERE p.kind='document'
@@ -185,6 +202,11 @@ func (f filters) run(tx *sql.Tx, engine string) (searchPage, error) {
  LEFT JOIN kb_daily_notes dn ON dn.node_id=d.node_id
  LEFT JOIN kb_notes x ON p.kind='note' AND x.id=p.id
  ORDER BY ` + order
+	return query, args
+}
+
+func (f filters) run(tx *sql.Tx, engine string) (searchPage, error) {
+	query, args := f.query(engine)
 	rows, err := tx.Query(query, args...)
 	if err != nil {
 		return searchPage{}, err

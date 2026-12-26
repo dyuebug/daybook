@@ -160,9 +160,38 @@ function codeBlock(pre) {
   pre.before(line)
 }
 
-export function renderMarkdown(body, markdown, wiki = false) {
+// 先解析全文，再比较生成结果。只更新一处顶层纯文本，避免重建不相关的表格、大纲和图表。
+// 附件的移除操作持有 Markdown 快照，含附件时仍走完整渲染。
+function patchText(body, previous, html) {
+  if (!previous || previous === html) return false
+  let offset = 0
+  while (offset < previous.length && previous[offset] === html[offset]) offset++
+  const start = previous.lastIndexOf('<p>', offset)
+  if (start < 0 || start + 3 > offset) return false
+  const end = previous.indexOf('</p>', start)
+  const next = end + html.length - previous.length
+  if (end < offset || next < offset || previous.slice(end) !== html.slice(next)) return false
+  const oldText = previous.slice(start + 3, end)
+  const text = html.slice(start + 3, next)
+  if (/[<&\0\r]/.test(oldText) || /[<&\0\r]/.test(text)) return false
+  const paragraphs = body.getElementsByTagName('p')
+  if (paragraphs.length !== previous.match(/<p>/g)?.length) return false
+  const index = previous.slice(0, start).match(/<p>/g)?.length || 0
+  const node = paragraphs[index]
+  if (node?.parentNode !== body || node.childElementCount || node.textContent !== oldText) return false
+  node.textContent = text
+  return true
+}
+
+export function renderMarkdown(body, markdown, wiki = false, preview) {
   if (!DOMPurify.isSupported) throw new Error('浏览器不支持安全预览')
-  const fragment = DOMPurify.sanitize((wiki ? wikiParser : parser).parse(markdown), allow)
+  const html = (wiki ? wikiParser : parser).parse(markdown)
+  if (preview) {
+    const previous = preview.html
+    preview.html = html.length <= 1024 * 1024 && !html.includes('data-ref=') ? html : null
+    if (preview.html && patchText(body, previous, html)) return null
+  }
+  const fragment = DOMPurify.sanitize(html, allow)
   const headings = Array.from(fragment.querySelectorAll('h1,h2,h3,h4,h5,h6'))
   linkTargets(fragment, headings)
   for (const img of fragment.querySelectorAll('img')) loadImage(img)

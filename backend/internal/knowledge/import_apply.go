@@ -1,6 +1,7 @@
 package knowledge
 
 import (
+	"context"
 	"database/sql"
 	"html"
 	"net/url"
@@ -112,9 +113,12 @@ func (p *importPlan) targets(preview bool) map[string]string {
 	return result
 }
 
-func (s *importSource) preview(p *importPlan) error {
+func (s *importSource) preview(ctx context.Context, p *importPlan) error {
 	targets := p.targets(true)
 	for _, step := range p.Items {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if step.Kind == "document" && step.Action != "skip" {
 			if _, err := s.rewrite(step.source, targets, p); err != nil {
 				return err

@@ -34,6 +34,9 @@ func currentNode(tx *sql.Tx, p change, deleted bool) (Node, error) {
 	return n, p.check(n.Revision)
 }
 
+const treeSQL = "SELECT " + nodeColumns + ` FROM kb_nodes n WHERE n.book_id=? AND n.parent_id IS NULLIF(?,'')
+   AND n.deleted_at IS NULL ORDER BY n.sort_order,n.id`
+
 func tree(tx *sql.Tx, bookID, parentID string) (Tree, error) {
 	b, err := book(tx, bookID, false)
 	if err != nil {
@@ -42,8 +45,7 @@ func tree(tx *sql.Tx, bookID, parentID string) (Tree, error) {
 	if _, err = parentDepth(tx, bookID, parentID, ""); err != nil {
 		return Tree{}, err
 	}
-	rows, err := tx.Query("SELECT "+nodeColumns+` FROM kb_nodes n WHERE n.book_id=? AND n.parent_id IS NULLIF(?,'')
-   AND n.deleted_at IS NULL ORDER BY n.sort_order,n.id`, bookID, parentID)
+	rows, err := tx.Query(treeSQL, bookID, parentID)
 	if err != nil {
 		return Tree{}, err
 	}

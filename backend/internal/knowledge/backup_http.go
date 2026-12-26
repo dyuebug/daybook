@@ -35,6 +35,10 @@ func ServeKnowledge(db *sql.DB, dir string, local bool, w http.ResponseWriter, r
 		replyError(w, err)
 		return
 	}
+	if r.Method == http.MethodGet && r.URL.Path == "/api/knowledge/integrity" {
+		integrityHTTP(db, dir, local, w, r)
+		return
+	}
 	if strings.HasPrefix(r.URL.Path, "/api/knowledge/portable") {
 		portableHTTP(db, dir, w, r)
 		return
@@ -128,7 +132,7 @@ func backupHTTP(db *sql.DB, assets string, local bool, w http.ResponseWriter, r 
 				return
 			}
 			defer os.Remove(tmp.Name())
-			n, err := io.Copy(tmp, io.LimitReader(upload, maxBackupBytes+1))
+			n, err := io.Copy(tmp, io.LimitReader(backupReader{r.Context(), upload}, maxBackupBytes+1))
 			if closeErr := tmp.Close(); closeErr != nil || err != nil || n > maxBackupBytes {
 				replyError(w, errRequestSize)
 				return
@@ -165,7 +169,7 @@ func backupHTTP(db *sql.DB, assets string, local bool, w http.ResponseWriter, r 
 			}
 			source = path
 		}
-		s, err := prepareBackup(source, base)
+		s, err := prepareBackupContext(r.Context(), source, base)
 		if err != nil {
 			backupError(w, err)
 			return

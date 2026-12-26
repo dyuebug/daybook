@@ -2,6 +2,7 @@ package knowledge
 
 import (
 	"archive/zip"
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -286,7 +287,7 @@ func (s *importSource) addPlain(src io.Reader, name string, dirs map[string]bool
 	return s.readDocument(src, n)
 }
 
-func (s *importSource) readZIP(root *os.Root, src multipart.File, size int64) error {
+func (s *importSource) readZIP(root *os.Root, src io.ReaderAt, size int64) error {
 	z, err := zip.NewReader(src, size)
 	if err != nil {
 		return badImport("无法识别 ZIP 文件")
@@ -316,7 +317,20 @@ func (s *importSource) readZIP(root *os.Root, src multipart.File, size int64) er
 	return nil
 }
 
-func (s *importSource) parse(root *os.Root, files []*multipart.FileHeader) error {
+// 摘要、ZIP 随机读取及普通文本共享取消检查，不修改上传文件的偏移。
+type importReader struct {
+	ctx context.Context
+	src io.ReaderAt
+}
+
+func (r importReader) ReadAt(p []byte, offset int64) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.src.ReadAt(p, offset)
+}
+
+func (s *importSource) parse(ctx context.Context, root *os.Root, files []*multipart.FileHeader) error {
 	s.assets = map[string]*importAsset{}
 	s.bodies = map[string]string{}
 	s.links = map[string]map[string]portableLink{}
@@ -335,18 +349,22 @@ func (s *importSource) parse(root *os.Root, files []*multipart.FileHeader) error
 			return err
 		}
 		fmt.Fprintf(h, "%q:%d:", f.Filename, f.Size)
-		_, err = io.Copy(h, io.NewSectionReader(src, 0, f.Size))
+		reader := importReader{ctx, src}
+		_, err = io.Copy(h, io.NewSectionReader(reader, 0, f.Size))
 		if err == nil {
 			switch {
 			case len(files) == 1 && strings.EqualFold(path.Ext(f.Filename), ".zip"):
-				err = s.readZIP(root, src, f.Size)
+				err = s.readZIP(root, reader, f.Size)
 			case importText(f.Filename):
-				err = s.addPlain(src, f.Filename, dirs)
+				err = s.addPlain(io.NewSectionReader(reader, 0, f.Size), f.Filename, dirs)
 			default:
 				err = badImport("请选择一个 ZIP 或多个 Markdown、TXT 文件")
 			}
 		}
 		src.Close()
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		if err != nil {
 			return err
 		}

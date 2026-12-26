@@ -171,16 +171,25 @@ export function reading(root, { id, instanceId, userId }, overlay, signal) {
     timer = setTimeout(persist, 350)
     schedule()
   }
+  const rendered = {}
   function draw(markdown, read) {
     const changed = last !== markdown
     if (changed) {
       const previous = preview.scrollTop
       try {
-        headings = renderMarkdown(body, markdown, true)
+        const next = renderMarkdown(body, markdown, true, rendered)
+        if (!next) {
+          last = markdown
+          if (read) preview.scrollTop = distance() * fraction
+          schedule()
+          return false
+        }
+        headings = next
         for (const heading of headings) labels.set(heading, heading.textContent.trim())
         attachments(body, markdown)
       } catch {
         // 解析异常也要允许阅读和编辑原文。
+        rendered.html = null
         headings = []
         const fallback = document.createElement('pre')
         fallback.textContent = markdown

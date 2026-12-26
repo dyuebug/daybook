@@ -140,7 +140,7 @@ export function bindLinks(options) {
     const doc = current()
     control.disabled = true
     try {
-      await download(query('knowledge/documents/export', { id: doc.id, linked: '1' }), doc.title + '（含引用）.zip')
+      await download(query('knowledge/documents/export', { id: doc.id, linked: '1' }), doc.title + '（含引用）.zip', signal)
     } catch (e) {
       if (!signal.aborted) toast(e.message === 'PAIR' ? '请重新配对' : e.message)
     } finally {

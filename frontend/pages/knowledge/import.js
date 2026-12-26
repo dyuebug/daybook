@@ -20,6 +20,7 @@ const view = `<section class="kb-import">
 </div>
 <small>默认合并唯一同名目录。覆盖只适用于唯一同名文档，将保留原文历史。副本单独命名，不覆盖已有内容。</small>
 <output role="status"></output><progress hidden aria-label="导入进度"></progress>
+<button type="button" class="line" data-import="cancel" hidden>取消请求</button>
 <div data-import="result"></div>
 </section>`
 const actions = { create: '新建', merge: '合并目录', rename: '自动改名', copy: '副本', skip: '跳过', overwrite: '覆盖' }
@@ -122,14 +123,14 @@ export async function importPage({ root, request, signal, problem, visit }) {
       result.append(retry)
     }
   }
-  function watch(id) {
+  function watch(id, operation) {
     let reading = false
     const timer = setInterval(async () => {
       if (reading || !active()) return
       reading = true
       try {
-        const { done, total } = await request(query('import/progress', { id }))
-        if (active() && busy && total > 0) {
+        const { done, total } = await request(query('import/progress', { id }), null, operation)
+        if (!operation.aborted && active() && busy && total > 0) {
           progress.max = total
           progress.value = done
           output.textContent = done === total ? '正在提交并更新索引…' : '正在写入文档 ' + done + ' / ' + total
@@ -157,13 +158,19 @@ export async function importPage({ root, request, signal, problem, visit }) {
     data.append('bookId', book.value)
     data.append('parentId', folder.value)
     data.append('strategy', strategy.value)
+    const controller = new AbortController()
+    const cancel = el('[data-import=cancel]')
+    const abort = () => controller.abort()
+    signal.addEventListener('abort', abort, { once: true })
+    cancel.hidden = false
+    cancel.onclick = abort
     let stop
     if (apply) {
       const id = Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-')
       data.append('token', plan.token)
       data.append('confirm', warn ? 'OVERWRITE' : 'IMPORT')
       data.append('jobId', id)
-      stop = watch(id)
+      stop = watch(id, controller.signal)
     }
     busy = options.inert = true
     reset()
@@ -172,7 +179,10 @@ export async function importPage({ root, request, signal, problem, visit }) {
     output.classList.remove('notice')
     output.textContent = apply ? '正在上传并复核文件，请勿关闭页面…' : '正在上传并解析，尚未导入…'
     try {
-      const res = await request('import/' + (apply ? 'apply' : 'preview'), data)
+      const res = await request('import/' + (apply ? 'apply' : 'preview'), data, controller.signal)
+      stop?.()
+      abort()
+      cancel.hidden = true
       if (!active()) return
       result.innerHTML = report(res, apply)
       if (apply) {
@@ -195,9 +205,15 @@ export async function importPage({ root, request, signal, problem, visit }) {
       }
       output.scrollIntoView({ block: 'start' })
     } catch (e) {
-      fail(e)
+      if (e.name === 'AbortError' && active())
+        output.textContent = apply ? '已停止请求，请先核对导入结果再重试。' : '已取消预览，尚未导入。'
+      else fail(e)
     } finally {
       stop?.()
+      abort()
+      cancel.hidden = true
+      cancel.onclick = null
+      signal.removeEventListener('abort', abort)
       progress.hidden = true
       busy = options.inert = false
       controls()

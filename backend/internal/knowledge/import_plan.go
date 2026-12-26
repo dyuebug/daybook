@@ -37,7 +37,13 @@ type importPlan struct {
 	Warning     []string     `json:"warnings,omitempty"`
 }
 
-type importNames map[string][]Node
+type importSibling struct {
+	ID, Kind string
+	Revision int64
+}
+
+// 同名多项或已经占用的名称使用零值，不能作为合并或覆盖目标。
+type importNames map[string]importSibling
 
 func (names importNames) unique(title, suffix string) string {
 	runes := []rune(title)
@@ -54,16 +60,27 @@ func (names importNames) unique(title, suffix string) string {
 }
 
 func importSiblings(tx *sql.Tx, bookID, parentID string) (importNames, error) {
-	items, err := tree(tx, bookID, parentID)
+	// plan 已验证目标库和父目录。下级仅来自该事务中明确匹配的可见目录。
+	rows, err := tx.Query(`SELECT id,kind,title,revision FROM kb_nodes
+ WHERE book_id=? AND parent_id IS NULLIF(?,'') AND deleted_at IS NULL`, bookID, parentID)
 	if err != nil {
 		return nil, err
 	}
+	defer rows.Close()
 	result := importNames{}
-	for _, n := range items.Nodes {
-		k := strings.ToLower(n.Title)
-		result[k] = append(result[k], n)
+	for rows.Next() {
+		var n importSibling
+		var title string
+		if err := rows.Scan(&n.ID, &n.Kind, &title, &n.Revision); err != nil {
+			return nil, err
+		}
+		k := strings.ToLower(title)
+		if _, used := result[k]; used {
+			n = importSibling{}
+		}
+		result[k] = n
 	}
-	return result, nil
+	return result, rows.Err()
 }
 
 func (p *importPlan) appendStep(step importStep) {
@@ -91,7 +108,7 @@ func importDecision(n portableNode, siblings importNames, strategy string, claim
 	title := strings.TrimSpace(n.Title)
 	old, found := siblings[strings.ToLower(title)]
 	step := importStep{source: n, Title: title, Path: n.Path, Kind: n.Kind, Action: "create", Conflict: found}
-	same := len(old) == 1 && old[0].Kind == n.Kind && !claimed[old[0].ID]
+	same := old.ID != "" && old.Kind == n.Kind && !claimed[old.ID]
 	switch {
 	case strategy == "copy" && n.Kind == "document":
 		step.Action = "copy"
@@ -109,12 +126,12 @@ func importDecision(n portableNode, siblings importNames, strategy string, claim
 	}
 	if step.Action == "overwrite" || step.Action == "merge" || step.Action == "skip" {
 		if same {
-			step.Target = old[0].ID
-			step.Revision = old[0].Revision
+			step.Target = old.ID
+			step.Revision = old.Revision
 			claimed[step.Target] = true
 		}
 	} else {
-		siblings[strings.ToLower(step.Title)] = nil
+		siblings[strings.ToLower(step.Title)] = importSibling{}
 	}
 	return step
 }
@@ -147,11 +164,11 @@ func (s *importSource) plan(tx *sql.Tx, opt importOptions) (importPlan, error) {
 		}
 		used := importNames{}
 		for _, b := range list {
-			used[strings.ToLower(b.Name)] = nil
+			used[strings.ToLower(b.Name)] = importSibling{}
 		}
 		for _, b := range s.books {
 			name := used.unique(strings.TrimSpace(b.Name), "")
-			used[strings.ToLower(name)] = nil
+			used[strings.ToLower(name)] = importSibling{}
 			p.appendStep(importStep{source: portableNode{Node: Node{ID: b.ID}}, Path: b.Path, Kind: "book", Title: name, Action: "create", Conflict: name != b.Name})
 		}
 	} else {

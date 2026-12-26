@@ -192,7 +192,7 @@ export function attachmentManager(root, request, overlay, signal, problem, filte
       case 'copy':
         return copy(markdownFile(a))
       case 'download':
-        return download(contentPath(a.id), a.name).catch(problem)
+        return download(contentPath(a.id), a.name, signal).catch(problem)
     }
     refresh()
   }

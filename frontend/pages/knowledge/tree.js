@@ -31,6 +31,7 @@ export class Directory {
     this.expanded = new Set(Array.isArray(saved) ? saved : [])
     this.levels = new Map()
     this.nodes = new Map()
+    this.pending = new Map()
   }
 
   persist() {
@@ -38,19 +39,29 @@ export class Directory {
   }
 
   contains(id, node) {
-    while (node) {
+    const seen = new Set()
+    while (node && !seen.has(node.id)) {
+      seen.add(node.id)
       if (node.id === id) return true
       node = this.nodes.get(node.parentId)
     }
     return false
   }
 
-  async branch(parentId) {
-    const level = await this.request(query('tree', { bookId: this.bookId, parentId }))
+  async branch(parentId, path = []) {
+    if (path.includes(parentId) || path.length > 64) throw new Error('目录层级异常，请检查知识库')
+    if (!this.pending.has(parentId)) {
+      this.pending.set(
+        parentId,
+        this.request(query('tree', { bookId: this.bookId, parentId })).finally(() => this.pending.delete(parentId)),
+      )
+    }
+    const level = await this.pending.get(parentId)
     this.levels.set(parentId, level)
     for (const node of level.nodes) this.nodes.set(node.id, node)
     for (const node of level.nodes) {
-      if (node.kind === 'folder' && node.hasChildren && this.expanded.has(node.id)) await this.branch(node.id)
+      if (node.kind === 'folder' && node.hasChildren && this.expanded.has(node.id))
+        await this.branch(node.id, [...path, parentId])
     }
   }
 
@@ -81,21 +92,35 @@ export class Directory {
     this.persist()
   }
 
-  rows(active, parentId = '', depth = 0, draggable = !matchMedia('(pointer: coarse)').matches) {
-    const nodes = this.levels.get(parentId)?.nodes || []
-    if (parentId && !nodes.length)
+  visibleRows() {
+    const rows = []
+    const seen = new Set()
+    const walk = (parentId, depth) => {
+      const nodes = this.levels.get(parentId)?.nodes || []
+      if (parentId && !nodes.length) rows.push({ parentId, depth })
+      nodes.forEach((n, index) => {
+        if (seen.has(n.id) || depth > 64) throw new Error('目录层级异常，请检查知识库')
+        seen.add(n.id)
+        const open = n.kind === 'folder' && this.expanded.has(n.id)
+        rows.push({ n, index, depth, open, count: nodes.length })
+        if (open) walk(n.id, depth + 1)
+      })
+    }
+    walk('', 0)
+    return rows
+  }
+
+  rowHTML({ n, parentId, index, depth, open, count }, active, draggable) {
+    if (!n)
       return `<div class="kb-empty-branch" role="presentation" style="--indent:${Math.min(7, depth) * 13}px">
         <span>空目录</span>${button('new-doc', 'file-plus', '在此新建文档', parentId)}
       </div>`
-    return nodes
-      .map((n, index) => {
-        const folder = n.kind === 'folder'
-        const open = folder && this.expanded.has(n.id)
-        const title = esc(n.title)
-        const id = esc(n.id)
-        return `<div class="kb-node" data-id="${id}" data-kind="${n.kind}" draggable="${draggable}"
+    const folder = n.kind === 'folder'
+    const title = esc(n.title)
+    const id = esc(n.id)
+    return `<div class="kb-node" data-id="${id}" data-kind="${n.kind}" draggable="${draggable}"
         style="--indent:${Math.min(7, depth) * 13}px" aria-level="${depth + 1}" role="treeitem"
-        aria-label="${title}" aria-posinset="${index + 1}" aria-setsize="${nodes.length}"
+        aria-label="${title}" aria-posinset="${index + 1}" aria-setsize="${count}"
         ${folder ? 'aria-expanded="' + open + '"' : ''} ${n.id === active ? 'aria-current="page"' : ''}>
         <button type="button" data-kb="select" data-id="${id}" title="${title}" aria-label="${title}" tabindex="-1"
           ${folder ? 'aria-expanded="' + open + '"' : ''}>
@@ -104,9 +129,7 @@ export class Directory {
           <span>${title}</span>
         </button>
         <button type="button" data-kb="more" data-id="${id}" title="更多操作" aria-label="更多操作 · ${title}" tabindex="-1" aria-haspopup="dialog">${icon('ellipsis', 17)}</button>
-      </div>${open ? this.rows(active, n.id, depth + 1, draggable) : ''}`
-      })
-      .join('')
+      </div>`
   }
 
   destination(source, target, position) {

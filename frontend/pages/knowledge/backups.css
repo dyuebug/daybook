@@ -84,6 +84,18 @@
 .kb .kb-backups .kb-bk-danger {
   color: var(--kb-danger);
 }
+.kb .kb-integrity-results:not([hidden]) {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+}
+.kb .kb-integrity-results ul {
+  width: 100%;
+}
+.kb .kb-integrity-results li > div {
+  min-width: 0;
+}
 .kb .kb-backups input:not([type='checkbox']),
 .kb .kb-bk-preview input {
   min-width: 0;

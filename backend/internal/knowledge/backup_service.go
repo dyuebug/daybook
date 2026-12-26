@@ -82,6 +82,9 @@ func autoBackup(ctx context.Context, db *sql.DB, assets string, now time.Time) e
 		return err
 	}
 	_, err = createBackup(ctx, db, assets, "auto", "自动备份")
+	if ctx.Err() != nil && err != nil {
+		return ctx.Err()
+	}
 	if err != nil {
 		p.Failure = "自动备份失败，请检查磁盘空间、附件和服务权限"
 		if e := writePolicy(base, p); e != nil {
@@ -144,7 +147,7 @@ func projectSnapshot(ctx context.Context, db *sql.DB, assets string) (string, er
 		return "", err
 	}
 	defer snap.Close()
-	if err = checkDatabase(snap); err != nil {
+	if err = checkDatabase(ctx, snap); err != nil {
 		return "", err
 	}
 	files, err := backupFiles(snap)
@@ -170,7 +173,7 @@ func projectSnapshot(ctx context.Context, db *sql.DB, assets string) (string, er
 		if e != nil {
 			return "", e
 		}
-		e = streamAsset(root, a, f)
+		e = streamAsset(ctx, root, a, f)
 		if e == nil {
 			e = f.Sync()
 		}
@@ -188,6 +191,9 @@ func projectSnapshot(ctx context.Context, db *sql.DB, assets string) (string, er
 		return "", err
 	}
 	if err = os.WriteFile(filepath.Join(dir, "project.json"), meta, 0600); err != nil {
+		return "", err
+	}
+	if err = ctx.Err(); err != nil {
 		return "", err
 	}
 	return name, os.Rename(dir, filepath.Join(base, name))
@@ -213,7 +219,7 @@ func previewKey(scopeID, current string, m backupInfo) string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%s:%s:%d:%s", scopeID, current, m.Schema, m.Digest))))
 }
 
-func installAssets(stage *stagedBackup, assets string) (func(), error) {
+func installAssets(ctx context.Context, stage *stagedBackup, assets string) (func(), error) {
 	files, err := backupFiles(stage.db)
 	if err != nil {
 		return nil, err
@@ -230,10 +236,14 @@ func installAssets(stage *stagedBackup, assets string) (func(), error) {
 		root.Close()
 	}
 	for _, a := range files {
+		if err = ctx.Err(); err != nil {
+			rollback()
+			return nil, err
+		}
 		name := a.ID + "." + a.Ext
 		_, err = root.Stat(name)
 		if err == nil {
-			if err = streamAsset(root, a, io.Discard); err != nil {
+			if err = streamAsset(ctx, root, a, io.Discard); err != nil {
 				rollback()
 				return nil, err
 			}
@@ -251,7 +261,7 @@ func installAssets(stage *stagedBackup, assets string) (func(), error) {
 				return nil, e
 			}
 			info := storedFile{Ext: a.Ext}
-			e = writeFile(root, name, src, maxFileSize, &info)
+			e = writeFile(root, name, backupReader{ctx, src}, maxFileSize, &info)
 			src.Close()
 			if e != nil {
 				rollback()
@@ -281,7 +291,7 @@ func restoreSnapshot(ctx context.Context, db *sql.DB, assets string, s *stagedBa
 	if key != previewKey(instance, safety.Digest, s.meta) {
 		return safety, errBackupChanged
 	}
-	cleanup, err := installAssets(s, assets)
+	cleanup, err := installAssets(ctx, s, assets)
 	if err != nil {
 		return safety, err
 	}

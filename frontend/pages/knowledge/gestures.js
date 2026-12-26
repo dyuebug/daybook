@@ -18,39 +18,25 @@ export function treeFocus(box, id, focus = false) {
   }
 }
 
-function treeKeys(e, node, menu, rename) {
+function treeKeys(e, node, menu, rename, navigate) {
   if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing || (e.shiftKey && e.key !== 'F10')) return
-  const box = node.closest('.kb-tree')
   const key = e.key
   const expanded = node.getAttribute('aria-expanded')
-  const level = Number(node.getAttribute('aria-level'))
   const activate = () => node.querySelector('[data-kb=select]').click()
-  let target
   if (key === 'ContextMenu' || (key === 'F10' && e.shiftKey)) {
     const rect = node.getBoundingClientRect()
     menu(node.dataset.id, rect.left, rect.bottom)
   } else if (key === 'F2') rename(node.dataset.id)
   else if (key === 'ArrowRight' && expanded === 'false') activate()
   else if (key === 'ArrowLeft' && expanded === 'true') activate()
-  else if (key === 'ArrowRight' && expanded === 'true') {
-    const next = node.nextElementSibling
-    if (Number(next?.getAttribute('aria-level')) === level + 1) target = next
-  } else if (key === 'ArrowLeft') {
-    let parent = node.previousElementSibling
-    while (parent && Number(parent.getAttribute('aria-level')) !== level - 1) parent = parent.previousElementSibling
-    if (parent?.matches('.kb-node')) target = parent
-  } else if (['Home', 'End', 'ArrowDown', 'ArrowUp'].includes(key)) {
-    const nodes = Array.from(box.querySelectorAll('.kb-node'))
-    if (key === 'Home') target = nodes[0]
-    else if (key === 'End') target = nodes.at(-1)
-    else target = nodes[nodes.indexOf(node) + (key === 'ArrowDown' ? 1 : -1)]
-  } else return
+  else if (['Home', 'End', 'ArrowDown', 'ArrowUp', 'ArrowRight', 'ArrowLeft'].includes(key))
+    navigate(node.dataset.id, key)
+  else return
   e.preventDefault()
-  if (target) treeFocus(box, target.dataset.id, true)
 }
 
 // 委托到页面根节点，目录更新后仍按稳定 ID 识别操作对象。
-export function bindGestures(root, { menu, drop, rename, signal }) {
+export function bindGestures(root, { menu, drop, rename, signal, navigate }) {
   const listen = (name, fn, capture = false) => root.addEventListener(name, fn, { signal, capture })
   const row = '.kb-tree .kb-node[data-id]'
   let press, held, source, marked, frame
@@ -61,7 +47,7 @@ export function bindGestures(root, { menu, drop, rename, signal }) {
   })
   listen('keydown', (event) => {
     const node = event.target.closest(row)
-    if (node) return treeKeys(event, node, menu, rename)
+    if (node) return treeKeys(event, node, menu, rename, navigate)
     const context = event.target.closest('.kb-context')
     if (!context || !['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
     const items = Array.from(context.querySelectorAll('button:enabled:not([hidden])'))

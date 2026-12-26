@@ -111,7 +111,7 @@ func runImport(db *sql.DB, dir string, w http.ResponseWriter, r *http.Request, c
 		}
 		defer importJobs.Delete(id)
 	}
-	if err := s.parse(root, form.File["file"]); err != nil {
+	if err := s.parse(r.Context(), root, form.File["file"]); err != nil {
 		return nil, err
 	}
 	result, err := execute(r.Context(), db, func(tx *sql.Tx) (any, error) {
@@ -131,7 +131,7 @@ func runImport(db *sql.DB, dir string, w http.ResponseWriter, r *http.Request, c
 				return nil, badImport("请先确认导入及覆盖范围")
 			}
 		}
-		if err := s.preview(&p); err != nil {
+		if err := s.preview(r.Context(), &p); err != nil {
 			return nil, err
 		}
 		if commit {

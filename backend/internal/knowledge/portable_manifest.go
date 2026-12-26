@@ -14,6 +14,7 @@ import (
 
 const portableFormat = "daybook-knowledge"
 const portableVersion = 1
+const portableItemLimit = 5000
 
 type portableManifest struct {
 	Format      string          `json:"format"`
@@ -168,7 +169,7 @@ func portableSelection(tx *sql.Tx, q url.Values) (portableManifest, error) {
 		ids = []string{id}
 	case "selected":
 		ids = strings.Split(q.Get("ids"), ",")
-		if len(ids) > 5000 || ids[0] == "" {
+		if len(ids) > portableItemLimit || ids[0] == "" {
 			return m, errInput
 		}
 	case "all":
@@ -178,6 +179,24 @@ func portableSelection(tx *sql.Tx, q url.Values) (portableManifest, error) {
 	list, err := books(tx, false)
 	if err != nil {
 		return m, err
+	}
+	if scope == "book" || scope == "all" {
+		// 仅整库范围能在构建目录树前计算下界。每库一个 README，另留一项给清单。
+		count := len(list)
+		if scope == "book" {
+			count = 1
+		}
+		var exceeds bool
+		err = tx.QueryRow(`SELECT EXISTS(
+ SELECT 1 FROM kb_books b JOIN kb_nodes n ON n.book_id=b.id
+ WHERE b.deleted_at IS NULL AND n.deleted_at IS NULL AND (?1='' OR b.id=?1)
+ LIMIT 1 OFFSET ?2)`, bookID, max(0, portableItemLimit-count-1)).Scan(&exceeds)
+		if err != nil {
+			return m, err
+		}
+		if exceeds || count >= portableItemLimit {
+			return m, errPortableSize
+		}
 	}
 	items, err := portableTree(tx, bookID)
 	if err != nil {
@@ -246,7 +265,7 @@ func portableSelection(tx *sql.Tx, q url.Values) (portableManifest, error) {
 		}
 		walk(roots[b.ID], root, len(ids) == 0)
 	}
-	if len(m.Nodes)+len(m.Books) > 5000 {
+	if len(m.Nodes)+len(m.Books) > portableItemLimit {
 		return m, errPortableSize
 	}
 	if len(m.Books) == 0 {

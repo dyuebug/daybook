@@ -4,119 +4,35 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"image"
-	_ "image/jpeg"
-	_ "image/png"
-	"io"
-	"net/http"
-	"regexp"
 	"strings"
 	"time"
+
+	"daybook/backend/internal/modelapi"
 )
 
-var modelName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_./:-]{0,119}$`)
-
 func validModel(name string) bool {
-	return name == "" || (modelName.MatchString(name) && !strings.Contains(name, "..") && !strings.Contains(strings.ToLower(name), "cloud"))
+	return name == "" || (modelapi.ValidModelID(name) && !strings.Contains(strings.ToLower(name), "cloud"))
 }
 
-type modelLine struct {
-	Role    string   `json:"role"`
-	Content string   `json:"content"`
-	Images  []string `json:"images,omitempty"`
-}
+type modelLine = modelapi.Message
 
 func (a *Service) askModel(ctx context.Context, model string, lines []modelLine) (string, error) {
-	if model == "" || !modelName.MatchString(model) || strings.Contains(model, "..") {
+	if !modelapi.ValidModelID(model) {
 		return "", errors.New("请先在设置中配置 Agent 助手模型服务")
 	}
 	service, err := a.readModelService(model)
 	if err != nil {
 		return "", err
 	}
-	var endpoint string
-	var payload any
+	c := modelapi.Config{Provider: service.Provider, BaseURL: service.BaseURL, Model: service.Model, MaxTokens: 1200, Timeout: 85 * time.Second}
 	if service.Provider == "openai" {
-		endpoint = strings.TrimRight(service.BaseURL, "/") + "/chat/completions"
-		messages, convertErr := openAIMessages(lines)
-		if convertErr != nil {
-			return "", convertErr
-		}
-		payload = map[string]any{"model": service.Model, "messages": messages, "stream": false, "max_tokens": 1200}
-	} else {
-		endpoint = strings.TrimRight(service.BaseURL, "/") + "/api/chat"
-		payload = map[string]any{"model": service.Model, "messages": lines, "stream": false, "options": map[string]int{"num_predict": 1200}}
+		c.APIKey = service.APIKey
 	}
-	b, _ := json.Marshal(payload)
-	req, err := http.NewRequestWithContext(ctx, "POST", endpoint, bytes.NewReader(b))
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	if service.APIKey != "" && service.Provider == "openai" {
-		req.Header.Set("Authorization", "Bearer "+service.APIKey)
-	}
-	client := http.Client{
-		Transport:     a.modelTransport,
-		Timeout:       85 * time.Second,
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return "", errors.New("模型服务未响应，请检查地址、凭据和网络后重试")
-	}
-	defer resp.Body.Close()
-	var answer string
-	if service.Provider == "openai" {
-		var body struct {
-			Choices []struct {
-				Message modelLine `json:"message"`
-			} `json:"choices"`
-		}
-		if resp.StatusCode == http.StatusOK && json.NewDecoder(io.LimitReader(resp.Body, 256<<10)).Decode(&body) == nil && len(body.Choices) > 0 {
-			answer = body.Choices[0].Message.Content
-		}
-	} else {
-		var body struct{ Message modelLine }
-		if resp.StatusCode == http.StatusOK && json.NewDecoder(io.LimitReader(resp.Body, 256<<10)).Decode(&body) == nil {
-			answer = body.Message.Content
-		}
-	}
-	if strings.TrimSpace(answer) == "" {
-		return "", errors.New("模型未返回结果，请检查模型名称及所需的视觉能力")
-	}
-	return strings.TrimSpace(answer), nil
-}
-
-func openAIMessages(lines []modelLine) ([]map[string]any, error) {
-	out := make([]map[string]any, 0, len(lines))
-	for _, line := range lines {
-		var content any = line.Content
-		if len(line.Images) > 0 {
-			parts := []map[string]any{{"type": "text", "text": line.Content}}
-			for _, encoded := range line.Images {
-				data, err := base64.StdEncoding.DecodeString(encoded)
-				if err != nil {
-					return nil, errors.New("图片数据无效")
-				}
-				_, format, err := image.DecodeConfig(bytes.NewReader(data))
-				if err != nil || (format != "png" && format != "jpeg") {
-					return nil, errors.New("图片格式无效")
-				}
-				mime := "image/png"
-				if format == "jpeg" {
-					mime = "image/jpeg"
-				}
-				parts = append(parts, map[string]any{"type": "image_url", "image_url": map[string]string{"url": "data:" + mime + ";base64," + encoded}})
-			}
-			content = parts
-		}
-		out = append(out, map[string]any{"role": line.Role, "content": content})
-	}
-	return out, nil
+	result, err := modelapi.Generate(ctx, a.modelTransport, c, lines, nil)
+	return strings.TrimSpace(result.Text), err
 }
 
 func (a *Service) modelReply(ctx context.Context, s state, text string) (string, error) {

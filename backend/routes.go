@@ -26,11 +26,12 @@ type Metric = records.Metric
 
 // App 为每个监听入口固定权限。只有本机实例启动后台任务。
 type App struct {
-	assets    string
-	db        *sql.DB
-	local     bool
-	assistant *assistant.Service
-	reminders *reminders.Service
+	assets      string
+	db          *sql.DB
+	local       bool
+	assistant   *assistant.Service
+	knowledgeAI knowledge.AIService
+	reminders   *reminders.Service
 }
 
 func newApp(db *sql.DB, local bool) *App {
@@ -54,6 +55,14 @@ func (a *App) routes() http.Handler {
 }
 
 func (a *App) api(w http.ResponseWriter, r *http.Request) {
+	if strings.HasPrefix(r.URL.Path, "/api/knowledge/ai/") {
+		if !a.local {
+			webapi.Fail(w, 403, "请在本机使用知识库 AI")
+			return
+		}
+		a.knowledgeAI.Serve(a.db, w, r)
+		return
+	}
 	if strings.HasPrefix(r.URL.Path, "/api/knowledge/") {
 		knowledge.ServeKnowledge(a.db, a.assets, a.local, w, r)
 		return

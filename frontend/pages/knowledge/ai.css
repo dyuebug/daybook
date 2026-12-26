@@ -1,0 +1,110 @@
+.kb .kb-ai {
+  max-width: 820px;
+  margin: 0 auto;
+  padding: clamp(12px, 3vw, 32px) 0 90px;
+  display: grid;
+  gap: 16px;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+.kb .kb-ai section {
+  background: var(--kb-paper);
+  border: 1px solid var(--kb-line);
+  border-radius: 16px;
+  padding: clamp(14px, 3vw, 24px);
+}
+.kb .kb-ai p {
+  margin: 10px 0 0;
+}
+.kb .kb-ai-line {
+  display: flex;
+  gap: 6px 10px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.kb .kb-ai h2,
+.kb .kb-ai-import div {
+  margin-right: auto;
+}
+.kb .kb-ai ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.kb .kb-ai li,
+.kb .kb-ai-import {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--kb-line);
+}
+.kb .kb-ai li > small {
+  margin: 4px 0 10px;
+}
+.kb .kb-ai button {
+  min-height: 40px;
+  padding: 0 12px;
+  font-size: 14px;
+}
+.kb .kb-ai [aria-checked=true],
+.kb .kb-ai-line span {
+  background: var(--kb-soft);
+  color: var(--kb-accent);
+}
+.kb .kb-ai-line span {
+  border-radius: 6px;
+  padding: 2px 7px;
+  font-size: 12px;
+}
+.kb .kb-ai [data-ai=delete] {
+  color: var(--kb-danger);
+  margin-left: auto;
+}
+.kb .kb-ai output {
+  display: block;
+  color: var(--kb-accent);
+  font-size: 14px;
+  max-height: 12em;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+.kb .kb-ai li output {
+  margin-top: 10px;
+}
+.kb .kb-ai output:empty {
+  display: none;
+}
+.kb dialog:has(.kb-ai-form) {
+  width: min(560px, 94vw);
+}
+.kb .kb-ai-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin: 14px 0;
+}
+.kb .kb-ai-grid label {
+  margin: 0;
+}
+.kb .kb-ai-form .toggle {
+  min-height: 34px;
+  margin: 6px 0;
+}
+@media (max-width: 600px) {
+  .kb .kb-ai button {
+    min-height: 44px;
+    padding-inline: 8px;
+    font-size: 13px;
+  }
+  .kb .kb-ai-line {
+    gap: 4px;
+  }
+  .kb .kb-ai-form :is(input, select) {
+    font-size: 16px;
+  }
+  .kb .kb-ai-form .toggle {
+    min-height: 44px;
+  }
+  .kb .kb-ai-form .kb-heading + .kb-ai-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

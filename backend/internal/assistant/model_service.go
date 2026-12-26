@@ -5,22 +5,16 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"net"
 	"net/http"
-	"net/url"
 	"strings"
 	"time"
 
 	"daybook/backend/internal/credentials"
+	"daybook/backend/internal/modelapi"
 	"daybook/backend/internal/storage"
 )
 
-type modelServiceConfig struct {
-	Provider string `json:"provider"`
-	BaseURL  string `json:"baseUrl"`
-	Model    string `json:"model"`
-	APIKey   string `json:"apiKey,omitempty"`
-}
+type modelServiceConfig = modelapi.Connection
 
 type modelServiceView struct {
 	Provider  string `json:"provider"`
@@ -35,33 +29,7 @@ func validModelService(c modelServiceConfig) bool {
 	if c.Provider != "ollama" && c.Provider != "openai" {
 		return false
 	}
-	if c.Model == "" || !validModelID(c.Model) || len(c.APIKey) > 2048 || !validModelEndpoint(c.BaseURL) {
-		return false
-	}
-	return true
-}
-
-func validModelID(model string) bool {
-	return modelName.MatchString(model) && !strings.Contains(model, "..")
-}
-
-func validModelEndpoint(raw string) bool {
-	if len(raw) == 0 || len(raw) > 500 {
-		return false
-	}
-	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-		return false
-	}
-	if u.Scheme == "https" {
-		return true
-	}
-	if u.Scheme != "http" {
-		return false
-	}
-	host := strings.ToLower(u.Hostname())
-	ip := net.ParseIP(host)
-	return host == "localhost" || (ip != nil && ip.IsLoopback())
+	return modelapi.ValidModelID(c.Model) && len(c.APIKey) <= 2048 && modelapi.ValidEndpoint(c.BaseURL)
 }
 
 func (a *Service) fetchModels(ctx context.Context, c modelServiceConfig) ([]string, error) {
@@ -70,7 +38,7 @@ func (a *Service) fetchModels(ctx context.Context, c modelServiceConfig) ([]stri
 	if c.Provider == "ollama" && c.BaseURL == "" {
 		c.BaseURL = defaultOllamaURL
 	}
-	if c.Provider != "ollama" && c.Provider != "openai" || !validModelEndpoint(c.BaseURL) || len(c.APIKey) > 2048 {
+	if c.Provider != "ollama" && c.Provider != "openai" || !modelapi.ValidEndpoint(c.BaseURL) || len(c.APIKey) > 2048 {
 		return nil, errors.New("请检查服务类型、地址和 API Key")
 	}
 	endpoint := c.BaseURL + "/api/tags"
@@ -100,25 +68,29 @@ func (a *Service) fetchModels(ctx context.Context, c modelServiceConfig) ([]stri
 	var names []string
 	if c.Provider == "openai" {
 		var body struct {
-			Data []struct{ ID string `json:"id"` } `json:"data"`
+			Data []struct {
+				ID string `json:"id"`
+			} `json:"data"`
 		}
 		if json.Unmarshal(data, &body) != nil {
 			return nil, errors.New("模型列表格式无效")
 		}
 		for _, item := range body.Data {
-			if validModelID(item.ID) {
+			if modelapi.ValidModelID(item.ID) {
 				names = append(names, item.ID)
 			}
 		}
 	} else {
 		var body struct {
-			Models []struct{ Name string `json:"name"` } `json:"models"`
+			Models []struct {
+				Name string `json:"name"`
+			} `json:"models"`
 		}
 		if json.Unmarshal(data, &body) != nil {
 			return nil, errors.New("模型列表格式无效")
 		}
 		for _, item := range body.Models {
-			if validModelID(item.Name) {
+			if modelapi.ValidModelID(item.Name) {
 				names = append(names, item.Name)
 			}
 		}
@@ -154,7 +126,10 @@ func (a *Service) saveModelService(c modelServiceConfig) error {
 		if err != nil {
 			return err
 		}
-		c.APIKey = previous.APIKey
+		c.APIKey = previous.KeyFor(c.Provider, c.BaseURL)
+		if previous.APIKey != "" && c.APIKey == "" {
+			return errors.New("更换服务地址或类型时，请重新输入 API Key 或勾选清除已保存的 API Key")
+		}
 	}
 	raw, err := credentials.Encode(c)
 	if err != nil {

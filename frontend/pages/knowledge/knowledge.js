@@ -21,6 +21,7 @@ import { recycle } from './recycle.js'
 import { portable } from './portable.js'
 import { importPage } from './import.js'
 import { backups } from './backups.js'
+import { aiSettings } from './ai.js'
 
 // 跨文档定位只传递一次，不把搜索词写入地址或浏览器历史。
 let nextMatch
@@ -68,6 +69,7 @@ export function openKnowledge(view, top, [route, docId, source]) {
     ['import', ['导入 Markdown', importPage]],
     ['export', ['导出 Markdown', portable]],
     ['backups', ['备份与恢复', backups]],
+    ['ai', ['AI 设置', aiSettings()]],
   ])
   const tool = tools.get(route)
   const bookId = deleted || managing || notebook || tool ? '' : route

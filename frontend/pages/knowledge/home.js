@@ -1,4 +1,5 @@
 import { esc, icon } from '../../shared/ui.js'
+import { s } from '../../shared/state.js'
 import { form } from './forms.js'
 import { shelf, star } from './shelf.js'
 import { fileSize } from './viewer.js'
@@ -168,6 +169,7 @@ export function home(options) {
         <button data-kb="export">${icon('download',16)}导出</button>
         <button data-kb="recycle">${icon('trash-2',16)}回收站</button>
         <button data-kb="backups">${icon('clock-3',16)}备份与恢复</button>
+        ${s.local ? `<button data-kb="ai">${icon('settings',16)}AI 设置</button>` : ''}
       </nav>
       ${shelf(books, false, favorites)}`
     showList()

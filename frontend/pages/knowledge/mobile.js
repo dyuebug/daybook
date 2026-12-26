@@ -21,7 +21,13 @@ export function mobileNav(mobile, route, signal, click) {
   }
   bar.addEventListener('click', click, { signal })
   mobile.addEventListener('change', draw, { signal })
-  signal.addEventListener('abort', () => { bar.innerHTML = before }, { once: true })
+  signal.addEventListener(
+    'abort',
+    () => {
+      bar.innerHTML = before
+    },
+    { once: true },
+  )
   draw()
 }
 
@@ -45,7 +51,9 @@ const item = (key, glyph, title, id = '') => button(key, glyph, title, id, true)
 export function quickMenu(inBook, hasBooks) {
   const options = inBook
     ? item('new-doc', 'file-plus', '在根目录新建文档') + item('new-folder', 'folder-plus', '在根目录新建目录')
-    : hasBooks ? item('mobile-document', 'file-plus', '新建文档') : ''
+    : hasBooks
+      ? item('mobile-document', 'file-plus', '新建文档')
+      : ''
   return `<div class="kb-context"><small>快速新增</small>
     ${item('capture', 'square-pen', '快速笔记')}${item('today', 'calendar-days', '今日笔记')}
     ${options}${item('new-book', 'library', '新建知识库')}
@@ -61,7 +69,11 @@ export function moreMenu(doc, cached) {
   actions.push(item('mobile-refresh', 'refresh-cw', '刷新当前页面'))
   if (!cached) {
     if (!doc) actions.push(item('import', 'upload', '导入 Markdown'), item('export', 'download', '导出 Markdown'))
-    actions.push(item('attachments', 'file-text', '附件管理'), item('recycle', 'trash-2', '回收站'), item('backups', 'clock-3', '备份与恢复'))
+    actions.push(
+      item('attachments', 'file-text', '附件管理'),
+      item('recycle', 'trash-2', '回收站'),
+      item('backups', 'clock-3', '备份与恢复'),
+    )
   }
   return `<div class="kb-context"><small>${esc(doc?.title || '更多操作')}</small>${actions.join('')}<output role="alert"></output></div>`
 }

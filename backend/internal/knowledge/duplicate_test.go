@@ -1,7 +1,6 @@
 package knowledge
 
 import (
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -13,7 +12,8 @@ import (
 
 func TestDuplicateSubtree(t *testing.T) {
 	db := testutil.Open(t)
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { ServeHTTP(db, t.TempDir(), w, r) })
+	dir := t.TempDir()
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { ServeHTTP(db, dir, w, r) })
 	b := mustRun(t, db, saveBook, bookInput{Name: "资料"})
 	src := mustRun(t, db, createFolder, createInput{b.ID, "", "源目录"})
 	folder := mustRun(t, db, createFolder, createInput{b.ID, src.ID, "子目录"})
@@ -30,11 +30,11 @@ func TestDuplicateSubtree(t *testing.T) {
 	on := true
 	mustRun(t, db, setTag, tagLink{doc.ID, tag.ID, &on})
 	payload := func(n Node) string {
-		x, err := treeVersionForCopy(db, b.ID)
-		if err != nil {
+		var revision int64
+		if err := db.QueryRow("SELECT tree_revision FROM kb_books WHERE id=?", b.ID).Scan(&revision); err != nil {
 			t.Fatal(err)
 		}
-		return fmt.Sprintf(`{"id":"%s","title":"副本","revision":%d,"treeRevision":%d}`, n.ID, n.Revision, x)
+		return fmt.Sprintf(`{"id":"%s","title":"副本","revision":%d,"treeRevision":%d}`, n.ID, n.Revision, revision)
 	}
 	req := payload(src)
 	const route = "/api/knowledge/nodes/copy"
@@ -73,10 +73,4 @@ func TestDuplicateSubtree(t *testing.T) {
 		t.Fatal("中断后树版本未回滚")
 	}
 	testutil.Request(t, handler, route, payload(hidden.Node), 404)
-}
-
-func treeVersionForCopy(db *sql.DB, id string) (int64, error) {
-	var version int64
-	err := db.QueryRow("SELECT tree_revision FROM kb_books WHERE id=?", id).Scan(&version)
-	return version, err
 }

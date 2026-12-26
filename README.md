@@ -130,6 +130,9 @@ Windows 版通过当前用户的 DPAPI 加密新保存的渠道配置。换机�
 可保留调试信息。双击或无参数运行 `scripts\build.cmd` 时，窗口显示结果并等待按键。
 命令行不需要等待时，运行 `scripts\build.cmd -Target all` 或直接调用 PowerShell 脚本。
 
+脚本和下方的手动构建命令使用 `-buildvcs=false`，避免 Git 状态读取失败导致编译中断。
+生成的程序不包含 Git 提交号、提交时间和工作区修改状态。
+
 脚本先将所选目标编译到临时目录。全部编译成功后，**自动结束当前项目中对应的进程**，再替换程序。
 正在处理的请求可能中断，编译前请保存编辑。编译失败时原服务继续运行。只编译后端时，前端不会关闭。
 如需保留运行中的进程，使用 `scripts\build.cmd -NoStop`。所选程序仍在运行时会显示 `[BLOCKED]` 并跳过替换。
@@ -144,9 +147,9 @@ go mod download
 go test -count=1 -cover ./...
 go vet ./...
 go test -run '^$' -bench BenchmarkMetrics -benchmem ./backend
-go build -trimpath -ldflags="-s -w" -o daybook-backend.exe ./cmd/backend
-go build -trimpath -ldflags="-s -w" -o daybook-frontend.exe ./cmd/frontend
-go build -trimpath -ldflags="-s -w" -o daybook.exe .
+go build -buildvcs=false -trimpath -ldflags="-s -w" -o daybook-backend.exe ./cmd/backend
+go build -buildvcs=false -trimpath -ldflags="-s -w" -o daybook-frontend.exe ./cmd/frontend
+go build -buildvcs=false -trimpath -ldflags="-s -w" -o daybook.exe .
 ```
 
 开发时可在两个终端分别运行 `go run ./cmd/backend -port 9001 -data artifacts/dev` 和 `go run ./cmd/frontend -port 9000 -api-port 9001`，访问 9000 端口。前端无需打包，修改后刷新即可。单程序版内嵌资源，也可加 `-dev` 从磁盘读取。更新程序前请停止对应进程。

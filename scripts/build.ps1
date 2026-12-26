@@ -77,7 +77,7 @@ function Invoke-GoBuild {
     )
 
     $outputPath = Join-Path $stage.FullName $BuildTarget.Output
-    $arguments = @('build')
+    $arguments = @('build', '-buildvcs=false')
 
     if (-not $DebugBuild) {
         $arguments += '-trimpath'

@@ -3,6 +3,16 @@ import { cn } from '../../shared/dates.js'
 import { almanac } from '../calendar/almanac.js'
 import { describe } from './dates.js'
 import { specialDates } from './milestones.js'
+import { defaultCalendar } from './workdays.js'
+import { gridSummary } from './time-grid-view.js'
+
+export const countingModes = { natural: '自然日', workday: '工作日', custom: '自定义星期规则' }
+export function weekdayText(days) {
+  if (days.length === 7) return '每天'
+  const labels = days.map((day) => '周' + '一二三四五六日'[day - 1])
+  if (days.length >= 3 && days.at(-1) - days[0] === days.length - 1) return labels[0] + '至' + labels.at(-1)
+  return labels.join('、')
+}
 
 export const types = {
   normal: '普通事件',
@@ -65,7 +75,7 @@ function milestoneName(e) {
 }
 
 // 不重复的历史事件已经用主数字显示累计天数。
-const showsElapsed = (e) => e.milestone && e.delta < 0 && e.days === e.milestone.elapsedDays
+const showsElapsed = (e) => !e.byWorkday && e.milestone && e.delta < 0 && e.days === e.milestone.elapsedDays
 
 function milestoneInfo(e) {
   const m = e.milestone
@@ -80,7 +90,7 @@ function milestoneInfo(e) {
     const name = milestoneName(e)
     const when = m.remainingDays ? `距${name}还有 ${m.remainingDays} 天` : `${name}就是今天`
     extra = `<span>${when}</span><time>${m.nextDate}</time>`
-  } else if (m.remainingDays !== e.days) {
+  } else if (m.remainingDays !== e.naturalDays || (e.byWorkday && e.delta)) {
     extra = `实际相隔 ${m.remainingDays} 天`
   }
   return `<span class="cd-milestone">${history}${extra ? '<span class="cd-next">' + extra + '</span>' : ''}</span>`
@@ -94,9 +104,17 @@ function number(e) {
     const name = milestoneName(e)
     label = e.delta === 0 ? `${name}就是今天` : `距${name}还有`
   }
-  return `<span class="cd-number ${state}" style="--digits:${String(e.days).length}">
+  if (e.byWorkday && !e.days && Math.abs(e.delta) > 1 && !e.milestone)
+    label = `${Math.abs(e.delta)} 天${e.delta > 0 ? '后' : '前'}`
+  return `<span class="cd-number ${state}${e.byWorkday ? ' cd-working' : ''}" style="--digits:${String(e.days).length}">
     <span class="cd-state">${label}${e.includeStartDay && e.delta ? '<small>含起始日</small>' : ''}</span>
-    <span class="cd-value"><strong>${e.days}</strong><span class="cd-unit">天</span></span></span>`
+    <span class="cd-value"><strong>${e.days}</strong><span class="cd-unit">${e.byWorkday ? '工作日' : '天'}</span></span></span>`
+}
+
+export function comparison(e) {
+  if (!e.next) return ''
+  const when = e.delta < 0 ? '已过' : e.delta > 0 ? '还有' : '今天'
+  return `${when} ${e.naturalDays} 个自然日 · ${e.workDays} 个工作日`
 }
 function progress(p, detail) {
   if (!p) return ''
@@ -113,6 +131,7 @@ export function feature(e, categories, detail = false) {
     <span class="cd-info"><span>${symbol(e)}</span><b>${esc(e.title)}</b></span>
     ${number(e)}
     <span class="cd-meta">${cn(e.next || e.date).replace(/\s+/, ' · ')}<span> · ${esc(categoryName(categories, e.categoryId))}</span></span>
+    ${detail && e.next ? `<span class="cd-comparison">${comparison(e)}</span>` : ''}
     ${milestoneInfo(e)}
     ${progress(e.progress, detail)}
   </${tag}>`
@@ -155,8 +174,10 @@ function specialHTML(e, today) {
     ${row(reached, true)}${row(upcoming, false)}${reminder}</section>`
 }
 
-export function detailHTML(event, categories, today, milestonesEnabled) {
-  const e = { ...event, ...describe(event, today) }
+export function detailHTML(event, categories, today, milestonesEnabled, calendar = defaultCalendar) {
+  const e = { ...event, ...describe(event, today, calendar) }
+  const custom = e.counting?.mode === 'custom'
+  const weekdays = custom ? e.counting.weekdays : calendar.weekdays
   const lunar = e.repeatType === 'lunar' ? ' · 农历' + (almanac(e.date).moon?.date || '资料不足') : ''
   const fields = [
     [e.eventType === 'birthday' ? '出生日期' : '原始日期', cn(e.date) + lunar],
@@ -166,13 +187,21 @@ export function detailHTML(event, categories, today, milestonesEnabled) {
     [
       '相隔',
       e.delta !== null &&
-        e.days +
+        e.naturalDays +
           ' 天 · ' +
-          Math.floor(e.days / 7) +
+          Math.floor(e.naturalDays / 7) +
           ' 周 ' +
-          (e.days % 7) +
+          (e.naturalDays % 7) +
           ' 天' +
           (e.includeStartDay ? '（含起始日）' : ''),
+    ],
+    [
+      '工作日规则',
+      (custom ? '自定义 · ' : '') +
+        weekdayText(weekdays) +
+        (calendar.restDays.length || calendar.workDays.length
+          ? '，手动休息与补班优先'
+          : '，未自动计入法定节假日'),
     ],
     [e.milestone && e.next !== e.date ? '距下次发生' : '自然间隔', e.span],
     ['时间跨度', e.progress && e.startDate + ' 起，共 ' + e.progress.total + ' 天（仅表示时间消耗）'],
@@ -183,6 +212,7 @@ export function detailHTML(event, categories, today, milestonesEnabled) {
   ]
   return (
     feature(e, categories, true) +
+    gridSummary(e, today) +
     (milestonesEnabled ? specialHTML(e, today) : '') +
     '<dl class="cd-facts">' +
     fields

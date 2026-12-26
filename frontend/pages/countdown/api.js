@@ -14,9 +14,13 @@ export async function loadCounts(signal) {
 // 分离部署期间旧服务可能尚未更新。只对旧版缺少接口的情况使用原始记录。
 export async function countEvents() {
   try {
-    const { events, milestonesEnabled } = await loadCounts()
-    // 概览和提醒中心只消费可用的规则，关闭时保留服务端选项。
-    return milestonesEnabled ? events : events.map(({ milestones, ...event }) => event)
+    const { events, milestonesEnabled, workCalendar } = await loadCounts()
+    // 概览、搜索和日历中的行独立渲染，共享本次读取的规则。
+    return events.map(({ milestones, ...event }) => ({
+      ...event,
+      workCalendar,
+      milestones: milestonesEnabled ? milestones : undefined,
+    }))
   } catch (e) {
     if (e.status !== 404) throw e
     const events = []

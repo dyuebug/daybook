@@ -1,5 +1,6 @@
 import { add, date, diff } from '../../shared/dates.js'
 import { lunarStarts, solarDays } from '../calendar/calendar-data.js'
+import { countWorkdays, defaultCalendar } from './workdays.js'
 
 const pad = (n) => String(n).padStart(2, '0')
 const inRange = (day) => day >= '1900-01-01' && day <= '9998-12-31'
@@ -128,8 +129,9 @@ function spanText({ years, months, days }) {
   return `${years} 年 ${months} 个月 ${days} 天`
 }
 
-function timeProgress({ startDate, date, showProgress }, today) {
-  if (!showProgress || !validDay(startDate) || !validDay(date) || startDate >= date) return null
+// 计时区间包含起始日，目标日到达时耗时 100%。详情格子和首页进度条共用。
+export function periodProgress(startDate, date, today) {
+  if (!validDay(startDate) || !validDay(date) || !validDay(today) || startDate >= date) return null
   const total = diff(date, startDate)
   const elapsed = Math.max(0, Math.min(total, diff(today, startDate)))
   return {
@@ -173,19 +175,26 @@ function dayLabel(delta) {
   return delta > 0 ? '还有' : '已经'
 }
 
-export function describe(event, today = localDay()) {
+export function describe(event, today = localDay(), calendar = event.workCalendar || defaultCalendar) {
   const next = occurrence(event, today)
   const delta = next ? diff(next, today) : null
-  // 包含起始日仅影响非零展示天数，排序、进度、周年与提醒均采用自然日差。
-  const days = next ? Math.abs(delta) + (event.includeStartDay && delta !== 0 ? 1 : 0) : null
+  // 到期状态与排序始终看自然日期。剩余 0 个工作日不代表已到期。
+  const naturalDays = next ? Math.abs(delta) + (event.includeStartDay && delta !== 0 ? 1 : 0) : null
+  const mode = event.counting?.mode
+  const byWorkday = mode === 'workday' || mode === 'custom'
+  const weekdays = mode === 'custom' ? event.counting.weekdays : calendar.weekdays
+  const workDays = next ? countWorkdays(today, next, event.includeStartDay, weekdays, calendar) : null
   const missing = event.repeatType === 'lunar' ? '暂无农历资料' : '超出日期范围'
   return {
     next,
     delta,
-    days,
+    days: byWorkday ? workDays : naturalDays,
+    naturalDays,
+    workDays,
+    byWorkday,
     label: next ? dayLabel(delta) : missing,
     span: next ? spanText(calendarInterval(next, today)) : '—',
-    progress: timeProgress(event, today),
+    progress: event.showProgress ? periodProgress(event.startDate, event.date, today) : null,
     reminderDate: next && reminderEnabled(event) ? shiftDay(next, -(event.reminderDays ?? 0)) : '',
     milestone: milestone(event, today),
   }
@@ -204,7 +213,7 @@ const orders = {
   manual,
 }
 
-export function selectEvents(events, filters = {}, today = localDay()) {
+export function selectEvents(events, filters = {}, today = localDay(), calendar) {
   const { q = '', categoryId = '', eventType, status, sort } = filters
   const query = q.trim().toLowerCase()
   const order = Object.hasOwn(orders, sort) ? orders[sort] : orders.smart
@@ -215,7 +224,7 @@ export function selectEvents(events, filters = {}, today = localDay()) {
       if (eventType && eventType !== event.eventType) return false
       return !query || [event.title, event.body].some((text) => text?.toLowerCase().includes(query))
     })
-    .map((event) => ({ ...event, ...describe(event, today) }))
+    .map((event) => ({ ...event, ...describe(event, today, calendar) }))
     .filter(({ delta }) => {
       if (status === 'future') return delta > 0
       if (status === 'past') return delta < 0

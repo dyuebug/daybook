@@ -17,6 +17,42 @@
 - 时间进度仅表示起始日期到原始目标日期间消耗的时间。起始日须早于目标日，重复不会重置进度。开始前为 0%，到期为 100%。日期计算器的「第 N 天」含起始日，第 100 天即向后推 99 天。
 - 归档暂停提醒并从概览、普通列表、日历、统计和订阅隐藏，可从「已归档」恢复。全局日历按可见六周展开重复日，统计和 ICS 订阅沿用原始目标日，订阅不展开重复规则及提前提醒。
 
+## 时间格子
+
+在「新建或编辑 → 高级设置 → 起始日期 · 时间格子」填写早于目标日的起始日期，保存后打开「事件详情 → 时间格子」。默认收起，展开时才生成格子，收起或关闭详情后释放。只想在详情查看时，保持「同时显示时间进度条」关闭。清空起始日期并关闭进度条即可移除入口。没有起始日的事件沿用原来的显示。
+
+从左到右、逐行阅读。实心方格代表过去，圆环标出今天，浅色方格代表未来。时间按设备当地日期流逝，格子只读，与打卡、任务完成状态、工作日规则及倒计时的「包含起始日」选项无关。跨本地午夜时，已展开的格子会随详情更新。
+
+周期从起始日开始，原始目标日是结束边界，不额外占一格。总天数等于两日期的自然日差，已过天数只计完整过去的日期，剩余天数在进行期间包含今天。时间消耗按已过天数除以总天数计算，开始前为 0%，到期为 100%。例如 2024 全年可将起始日填为 2024-01-01，目标日填为 2025-01-01，共有 366 格，2 月 29 日为第 60 格。
+
+| 总周期 | 格子刻度 |
+| --- | --- |
+| 1 至 366 天 | 每格 1 个自然日 |
+| 367 至 2562 天 | 从起始日开始，每格 7 天，末格按实际天数显示 |
+| 超过 2562 天 | 按公历月分组，超过 366 个月时按连续多个月合并，首尾只计算周期内日期 |
+
+格子最多 366 个，按容器宽度自动换行。分组时圆环表示包含今天的日期范围，统计仍精确到自然日。此视图复用事件已有的 `startDate` 和 `date`，`showProgress` 单独控制进度条，无需新增接口、数据库迁移或逐日记录。
+
+## 工作日倒计时
+
+在「新建或编辑 → 高级设置 → 计算模式」中选择主数字的计算方式。详情会同时列出自然日和工作日，编辑工作日或自定义规则时可预览结果。
+
+| 计算模式 | 卡片主数字 | 星期规则 |
+| --- | --- | --- |
+| 自然日（默认） | 全部日历天数 | 详情中的工作日对照采用共享规则 |
+| 工作日 | 符合共享规则的天数 | 默认周一到周五 |
+| 自定义星期规则 | 符合此事件规则的天数 | 单独勾选每周的工作日，例如周二、周四和周六 |
+
+在倒数日右上角「⋯ → 工作日设置」中维护共享星期和特殊日期。手动标为休息的日期不计入工作日，标为调休工作日的日期计入一次，即使是周末。两类例外也适用于自定义星期和详情对照。每类最多 1000 个日期，同一天只能设置一次。修改类型时先移除原记录，再添加并保存。取消会舍弃本次修改。
+
+**倒数日没有自动套用中国法定节假日或调休安排。** 未手动指定的日期只按所选星期计算。日历模块显示的部分年份放假资料不参与此计算。
+
+默认排除较早一天、包含较晚一天。对于未来事件，从明天数到目标日。勾选「包含起始日」后也统计今天，只有今天符合工作日规则才增加工作日数。同日始终为 0。过去事件按原始日到今天的区间计算，重复事件使用下一次实际发生日。日期按设备本地日历确定。
+
+例如从 2026-01-02（周五）到 2026-01-04（周日），默认还剩 2 个自然日和 0 个工作日。如果将 1 月 4 日手动设为补班，则剩 1 个工作日。即使工作日为 0，事件仍在未来。目标日、排序、重复、提前提醒、时间进度、生日周岁和里程碑均沿用原日期规则。
+
+无需新增表或迁移旧事件。共享规则和单个事件的选择分别保存在现有 `prefs` 的 `countdown.workCalendar`、`countdown.counting.<id>` 中。未设置时为自然日。回退到上一版时备份完整数据目录并同步换回前后端，上一版会忽略工作日偏好。
+
 ## 特殊里程碑
 
 打开事件详情，在主卡下方查看「最近达成」与「下一次」，点「设置」修改此事件。当天计入最近达成，下一次只取未来日期。同一天达到多个目标时保留全部名称，只列一次日期。尚未达到任何目标或已完成所有目标时会显示相应提示。
@@ -57,7 +93,8 @@ go run -buildvcs=false ./cmd/frontend -port 9000 -api-port 9001
 
 | 方法和路径 | 内容 |
 | --- | --- |
-| GET 根路径 | 返回 events、categories 和 milestonesEnabled，含归档，无图片内容。事件可含 milestones |
+| GET 根路径 | 返回 events、categories、workCalendar 和 milestonesEnabled，含归档，无图片内容。事件可含 counting 和 milestones |
+| POST /work-calendar | 整体保存共享规则。weekdays 为星期一到星期日对应的 1–7，restDays 与 workDays 为休息日和调休工作日的 YYYY-MM-DD 字符串数组 |
 | POST /milestones | 传 enabled 布尔值，设置全局开关 |
 | POST /milestones/save | 传 id 和完整的 milestones，仅更新此事件的里程碑规则 |
 | POST /save | 传完整事件，创建至少提供 title、date，更新带 id。置顶和归档字段为 pinned、archived。复制时 id 为 0，复制图片带 imageFrom |
@@ -67,6 +104,8 @@ go run -buildvcs=false ./cmd/frontend -port 9000 -api-port 9001
 | POST /categories/save | 传 name、color，修改时带 id |
 | POST /reorder、/categories/reorder | ids 为完整有序 ID 数组，事件含归档。集合已变化时刷新后再排 |
 
+`/save` 的可选字段 `counting` 包含 mode（natural、workday 或 custom），custom 时还需传非空的 weekdays 数组。省略 counting 时保留原设置，显式传 `{"mode":"natural"}` 可恢复默认。
+
 `milestones` 包含 enabled、days（不重复的整数数组）、annual（每个整周年）、mode（elapsed 已满或 ordinal 第 N 天）、remind 和 time（HH:mm）。启用时至少选择一个天数或整周年。`/save` 可一并提交规则，省略则保留原配置。永久删除事件会同时清理其规则。
 
 旧 `/api/list`、`/api/save`、`/api/delete` 继续可用。新前端遇到旧后端缺少专用接口时，概览等入口回退到旧记录读取，倒数日专页提示升级。多端同时修改同一事件按最后一次保存生效。
@@ -75,7 +114,11 @@ go run -buildvcs=false ./cmd/frontend -port 9000 -api-port 9001
 
 ```powershell
 go test -buildvcs=false ./...
-node --test tools/countdown-dates.test.mjs tools/countdown-milestones.test.mjs
+node --test tools/countdown-dates.test.mjs tools/countdown-milestones.test.mjs tools/countdown-workdays.test.mjs tools/countdown-time-grid.test.mjs
+node tools/countdown-time-grid-smoke.cjs .\daybook-backend.exe .\daybook-frontend.exe
+node tools/countdown-time-grid-smoke.cjs .\daybook.exe
+node tools/countdown-workdays-smoke.cjs .\daybook-backend.exe .\daybook-frontend.exe
+node tools/countdown-workdays-smoke.cjs .\daybook.exe
 node tools/countdown-milestones-smoke.cjs .\daybook-backend.exe .\daybook-frontend.exe
 node tools/countdown-milestones-smoke.cjs .\daybook.exe
 node tools/countdown-smoke.cjs .\daybook-backend.exe .\daybook-frontend.exe

@@ -16,6 +16,12 @@ func serveCountdowns(db *sql.DB, w http.ResponseWriter, r *http.Request) {
 	switch r.Method + " " + r.URL.Path {
 	case "GET /api/countdowns":
 		result, err = countdowns(db)
+	case "POST /api/countdowns/work-calendar":
+		var calendar workCalendar
+		if err = webapi.Decode(w, r, &calendar); err == nil {
+			err = saveWorkCalendar(db, &calendar)
+			result = calendar
+		}
 	case "POST /api/countdowns/milestones":
 		var req struct{ Enabled *bool }
 		if err = webapi.Decode(w, r, &req); err == nil {

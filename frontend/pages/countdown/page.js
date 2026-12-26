@@ -7,6 +7,7 @@ import { card, control, feature, options, types } from './cards.js'
 import { localDay, selectEvents } from './dates.js'
 import { calculate, manage, milestoneSettings, openDetail, openForm } from './dialogs.js'
 import { todayReminders } from './milestones.js'
+import { workCalendarSettings } from './work-calendar.js'
 export { todayReminders }
 
 const statuses = {
@@ -51,6 +52,7 @@ export async function editCount(id, render) {
   if (id && !event) throw new Error('找不到该倒数日，请刷新后重试')
   const ctx = {
     categories: data.categories,
+    workCalendar: data.workCalendar,
     milestonesEnabled: data.milestonesEnabled,
     day: page === 'calendar' ? s.day : localDay(),
     async saved(message, date, keepOpen, detailId) {
@@ -74,6 +76,7 @@ function header() {
       <div id="cd-menu" hidden>
         ${control('manage', '分类管理', 'tag')}
         ${control('calc', '日期计算', 'calendar-clock')}
+        ${control('work-calendar', '工作日设置', 'calendar-days')}
         ${control('milestone-settings', '特殊里程碑', 'flag')}
         ${control('theme', '切换明暗', 'moon')}
         ${btn('alerts', icon('bell', 18) + '提醒中心', 'plain')}
@@ -187,7 +190,7 @@ export function mountCounts(root) {
       .replace(/^\d+年/, '')
       .replace(/\s+/, ' · ')
     const selected = Object.keys(defaults).some((k) => filters[k] !== defaults[k])
-    rows = selectEvents(events, filters, today)
+    rows = selectEvents(events, filters, today, ctx.workCalendar)
     const featured =
       rows.find((e) => e.pinned) ||
       rows.reduce((best, e) => {
@@ -257,13 +260,15 @@ export function mountCounts(root) {
       const same =
         loaded &&
         ctx.milestonesEnabled === data.milestonesEnabled &&
-        JSON.stringify([events, ctx.categories]) === JSON.stringify([data.events, data.categories])
+        JSON.stringify([events, ctx.categories, ctx.workCalendar]) ===
+          JSON.stringify([data.events, data.categories, data.workCalendar])
       if (same) {
         clock()
         return true
       }
       events = data.events
       ctx.categories = data.categories
+      ctx.workCalendar = data.workCalendar
       ctx.milestonesEnabled = data.milestonesEnabled
       if (+filters.categoryId && !ctx.categories.some((c) => c.id === +filters.categoryId))
         filters.categoryId = ''
@@ -344,6 +349,9 @@ export function mountCounts(root) {
         return manage(ctx)
       case 'calc':
         return calculate(ctx)
+      case 'work-calendar':
+        if (!ctx.workCalendar) return toast('请先更新并重启日序后端')
+        return workCalendarSettings(ctx)
       case 'milestone-settings':
         if (ctx.milestonesEnabled === undefined) return toast('请先更新并重启日序后端')
         return milestoneSettings(ctx)

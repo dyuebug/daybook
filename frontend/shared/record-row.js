@@ -3,7 +3,8 @@ import { badge, btn, esc, icon } from './ui.js'
 import { projectedMoney } from '../pages/ledger/api.js'
 
 const remain = (event) => {
-  const { label, days } = describe(event.occurrenceDate ? { ...event, date: event.occurrenceDate, repeatType: 'none' } : event)
+  const { label, days, delta, byWorkday } = describe(event.occurrenceDate ? { ...event, date: event.occurrenceDate, repeatType: 'none' } : event)
+  if (byWorkday && delta) return `${label} ${days} 个工作日`
   return days ? `${label} ${days} 天` : label
 }
 export const habitIcon = (t) =>

@@ -1,11 +1,25 @@
 import { dialog, field, check } from '../../shared/forms.js'
 import { esc } from '../../shared/ui.js'
+import { s } from '../../shared/state.js'
 import { cn, diff } from '../../shared/dates.js'
 import { show, modal, error } from '../../app/dialog.js'
 import { pictures, change, saveCount } from './api.js'
-import { actions, backgrounds, color, control, detailHTML, options, repeats, types } from './cards.js'
-import { localDay, shiftDay, validDay } from './dates.js'
+import {
+  actions,
+  backgrounds,
+  color,
+  comparison,
+  control,
+  countingModes,
+  detailHTML,
+  options,
+  repeats,
+  types,
+  weekdayText,
+} from './cards.js'
+import { describe, localDay, shiftDay, validDay } from './dates.js'
 import { customDays, dayOffset, defaultMilestones, presetDays } from './milestones.js'
+import { bindTimeGrid } from './time-grid-view.js'
 
 const dateField = (key, label, value) =>
   field(key, label, value, 'date', 'min="1900-01-01" max="9998-12-31" required')
@@ -14,7 +28,7 @@ const select = (key, label, items, value) =>
 const pair = (a, b) => `<div class="cd-pair">${a}${b}</div>`
 
 // 与全局弹窗共享关闭、配对处理和错误提示。局部表单在冒泡到通用保存逻辑前消费事件。
-function popup(html, handlers = {}) {
+export function popup(html, handlers = {}) {
   show('<div class="cd-dialog">' + html + '</div>', () => {
     modal.scrollTop = 0
     const root = modal.firstElementChild
@@ -66,14 +80,23 @@ function popup(html, handlers = {}) {
       )
       handlers.input?.(form, '')
     }
-    return dispose
+    const cleanup = handlers.mount?.(root)
+    return () => {
+      cleanup?.()
+      dispose()
+    }
   })
 }
 
 export function openDetail(ctx, event, more = false) {
+  const expanded =
+    modal.open &&
+    modal.querySelector('[data-event]')?.dataset.event === String(event.id) &&
+    modal.querySelector('.cd-time-grid')?.open
+  const scrollTop = expanded ? modal.scrollTop : 0
   const html = more
     ? `<h2>${esc(event.title)}</h2>`
-    : detailHTML(event, ctx.categories, localDay(), ctx.milestonesEnabled)
+    : detailHTML(event, ctx.categories, localDay(), ctx.milestonesEnabled, ctx.workCalendar)
   popup(
     dialog(
       more ? '更多操作' : '事件详情',
@@ -81,12 +104,23 @@ export function openDetail(ctx, event, more = false) {
         control(more ? 'detail' : 'back', more ? '查看详情' : '返回', 'arrow-left', 'cd-back'),
     ),
     {
+      mount(root) {
+        if (more) return
+        const refresh =
+          s.page === 'count'
+            ? null
+            : () => {
+                if (modal.open) openDetail(ctx, event)
+              }
+        return bindTimeGrid(root, event, expanded, refresh)
+      },
       async click(action) {
         if (action === 'back') return modal.close()
         if (action === 'detail') return openDetail(ctx, event)
         if (action === 'milestones') return editMilestones(ctx, event)
         if (action === 'edit' || action === 'copy') return openForm(ctx, event, action === 'copy')
         if (action === 'delete') return remove(ctx, event)
+        if (action !== 'pin' && action !== 'archive') return
         const key = action === 'pin' ? 'pinned' : 'archived'
         await saveCount({ ...event, [key]: !event[key] })
         await ctx.saved(
@@ -101,6 +135,7 @@ export function openDetail(ctx, event, more = false) {
       },
     },
   )
+  if (expanded) modal.scrollTop = scrollTop
 }
 
 async function remove(ctx, event) {
@@ -112,9 +147,37 @@ async function remove(ctx, event) {
 const leadTimes = { 0: '当天', 1: '提前 1 天', 3: '提前 3 天', 7: '提前 7 天', custom: '自定义' }
 const typeIcons = { birthday: '🎂', anniversary: '💐', exam: '✍️', travel: '✈️', goal: '🎯', holiday: '🏮' }
 
-function settings(e) {
+export function weekPicker(days) {
+  return `<fieldset class="cd-week"><legend>每周工作日</legend>
+    <div>${[...'一二三四五六日']
+      .map(
+        (name, i) => `<label><input type="checkbox" name="weekdays" value="${i + 1}"
+       aria-label="周${name}" ${days.includes(i + 1) ? 'checked' : ''}><span>${name}</span></label>`,
+      )
+      .join('')}</div></fieldset>`
+}
+export function weekSelection(form) {
+  return [...form.elements.weekdays].filter((box) => box.checked).map((box) => +box.value)
+}
+function countingFields(e, calendar) {
+  if (!calendar) return ''
+  return (
+    select('countMode', '计算模式', countingModes, e.counting?.mode || 'natural') +
+    `<div data-option="week">${weekPicker(e.counting?.weekdays?.length ? e.counting.weekdays : calendar.weekdays)}</div>
+    <div data-option="working" class="cd-work-preview">
+      <b aria-live="polite"></b>
+      <small data-option="shared">每周工作日为${weekdayText(calendar.weekdays)}。</small>
+      <small>手动休息和补班优先，未自动计入法定节假日。可在倒数日「⋯ → 工作日设置」维护。</small>
+    </div>`
+  )
+}
+
+function settings(e, calendar) {
   const days = e.reminderDays || 0
   return `<details><summary>高级设置</summary>
+    ${countingFields(e, calendar)}
+    ${check('includeStartDay', '包含起始日', e.includeStartDay)}
+    <small>默认不含较早一天，包含较晚一天。同日为 0 天。工作日只统计符合规则的日期，提醒仍按自然日提前。</small>
     ${pair(field('icon', '图标或 Emoji', e.icon, 'text', 'maxlength="24" placeholder="日历"'), field('color', '主题色', color(e.color), 'color'))}
     ${select('background', '卡片背景', backgrounds, e.background || 'landscape')}
     <div data-option="file">${field('file', e.hasImage ? '更换图片（留空保留）' : '选择图片', '', 'file', 'accept="image/png,image/jpeg"')}
@@ -128,11 +191,9 @@ function settings(e) {
       <div data-option="custom">${field('reminderDays', '提前天数', days, 'number', 'required min="0" max="3650"')}</div>
       <small>页面按设备本地时间提醒。已连接的通知渠道按服务器当地时间发送，接收者可见标题。归档后暂停。</small>
     </div>
-    ${check('includeStartDay', '包含起始日', e.includeStartDay)}
-    <small>相隔一天显示 2 天，同日仍为 0 天。计入起始日不改变提醒日期。</small>
-    ${check('showProgress', '显示时间进度', e.showProgress)}
-    <div data-option="start">${dateField('startDate', '起始日期', e.startDate || '')}
-      <small>按起始日到原始目标日计算，仅表示时间消耗。</small></div>
+    ${field('startDate', '起始日期 · 时间格子', e.startDate, 'date', 'min="1900-01-01" max="9998-12-31"')}
+    <small>选填起始日期后，可在详情展开时间格子。起始日计入，目标日到达时为 100%。</small>
+    ${check('showProgress', '同时显示时间进度条', e.showProgress)}
     <label>备注<textarea rows="3" name="body">${esc(e.body)}</textarea></label>
   </details>`
 }
@@ -157,7 +218,7 @@ export function openForm(ctx, e = {}, copy = false) {
   popup(
     dialog(
       edit ? '编辑倒数日' : copy ? '复制倒数日' : '新建倒数日',
-      basic + settings(e),
+      basic + settings(e, ctx.workCalendar),
       'cd-editor',
       '保存',
       del,
@@ -166,6 +227,7 @@ export function openForm(ctx, e = {}, copy = false) {
       click: () => remove(ctx, e),
       input(form, name) {
         const f = form.elements
+        if (name === 'weekdays' || name === 'countMode') form.querySelector('output')?.remove()
         if (name === 'icon') touchedIcon = true
         if (name === 'repeatType') touchedRepeat = true
         if (name === 'eventType') {
@@ -182,17 +244,39 @@ export function openForm(ctx, e = {}, copy = false) {
             ? ''
             : (f.repeatType.value === 'interval' ? '按自定义间隔' : repeats[f.repeatType.value]) +
               '重复，可在高级设置中更改。'
+        const mode = f.countMode?.value || 'natural'
+        f.startDate.required = f.showProgress.checked
         const enabled = {
+          week: mode === 'custom',
+          working: mode !== 'natural',
+          shared: mode === 'workday',
           file: f.background.value === 'image',
           lunar: f.repeatType.value === 'lunar',
           interval: f.repeatType.value === 'interval',
           remind: f.remind.checked,
           custom: f.remind.checked && f.lead.value === 'custom',
-          start: f.showProgress.checked,
         }
         for (const row of form.querySelectorAll('[data-option]')) {
           row.hidden = !enabled[row.dataset.option]
           for (const input of row.querySelectorAll('input,select')) input.disabled = row.hidden
+        }
+        if (enabled.working) {
+          const weekdays = weekSelection(form)
+          const preview = describe(
+            {
+              date: f.date.value,
+              repeatType: f.repeatType.value,
+              repeatInterval: +f.repeatInterval.value,
+              includeStartDay: f.includeStartDay.checked,
+              counting: { mode, weekdays },
+            },
+            localDay(),
+            ctx.workCalendar,
+          )
+          form.querySelector('.cd-work-preview b').textContent =
+            enabled.week && !weekdays.length
+              ? '请至少选择一个工作日'
+              : comparison(preview) || '请检查日期和重复规则'
         }
       },
       async submit(form) {
@@ -202,7 +286,7 @@ export function openForm(ctx, e = {}, copy = false) {
         if (!title || [...title].length > 120) throw new Error('请填写 1 至 120 字的名称')
         if (!validDay(date)) throw new Error('请检查目标日期')
         const startDate = f.startDate.value
-        if (f.showProgress.checked && (!validDay(startDate) || startDate >= date))
+        if ((startDate || f.showProgress.checked) && (!validDay(startDate) || startDate >= date))
           throw new Error('起始日期须早于目标日期')
         if (f.repeatType.value === 'lunar' && (date < '2024-01-01' || date > '2035-12-31'))
           throw new Error('农历重复仅支持 2024 至 2035 年的日期')
@@ -230,7 +314,16 @@ export function openForm(ctx, e = {}, copy = false) {
           reminderDays: f.lead.value === 'custom' ? +f.reminderDays.value : +f.lead.value,
           includeStartDay: f.includeStartDay.checked,
           showProgress: f.showProgress.checked,
-          startDate: f.showProgress.checked ? startDate : startDate < date ? startDate : '',
+          startDate,
+        }
+        if (f.countMode) {
+          const mode = f.countMode.value
+          const weekdays = mode === 'custom' ? weekSelection(form) : e.counting?.weekdays
+          if (mode === 'custom' && !weekdays.length) {
+            form.querySelector('details').open = true
+            throw new Error('请至少选择一个工作日')
+          }
+          if (mode !== 'natural' || e.counting) record.counting = { mode, weekdays }
         }
         if (copy) {
           record.created = record.updated = record.sortOrder = 0

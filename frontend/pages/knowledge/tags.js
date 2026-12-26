@@ -14,9 +14,9 @@ function tagRow(t, documentMode, canMerge) {
     ${
       documentMode
         ? ''
-        : `<button data-tag="edit">编辑</button>
-      <button data-tag="merge" ${canMerge ? '' : 'disabled'}>合并</button>
-      <button data-tag="delete">删除</button>`
+        : `<button data-tag="edit" aria-label="编辑标签「${name}」">编辑</button>
+      <button data-tag="merge" aria-label="合并标签「${name}」" ${canMerge ? '' : 'disabled'}>合并</button>
+      <button data-tag="delete" aria-label="删除标签「${name}」">删除</button>`
     }
   </div>`
 }
@@ -73,13 +73,21 @@ export function tagPanel({ overlay, request, search, refresh, docId, problem }) 
     }
     render()
   }
-  function cancel() {
+  function cancel(restoreFocus = false) {
+    const tag = current,
+      kind = action
     action = current = null
     change.replaceChildren()
     change.hidden = true
     body.hidden = false
     find('.kb-tag-query').hidden = false
     status.textContent = ''
+    if (restoreFocus && tag) focusRow(tag.id, kind)
+  }
+  function focusRow(id, kind) {
+    const row = [...body.children].find((node) => node.dataset.id === id)
+    const control = row?.querySelector('[data-tag="' + kind + '"]:enabled')
+    ;(control || input).focus()
   }
   function begin(kind, tag) {
     action = kind
@@ -145,6 +153,15 @@ export function tagPanel({ overlay, request, search, refresh, docId, problem }) 
       cancel()
       if (kind !== 'set') input.value = ''
       await load()
+      if (ready && panel.isConnected) {
+        status.textContent = {
+          edit: '标签已保存',
+          create: docId ? '已创建并添加标签' : '标签已创建',
+          set: tag?.assigned ? '已移除标签' : '已添加标签',
+          merge: '标签已合并',
+          delete: '标签已删除，文档仍保留',
+        }[kind]
+      }
     } catch (e) {
       if (e.message === 'PAIR') return problem(e)
       if (created) {
@@ -156,6 +173,12 @@ export function tagPanel({ overlay, request, search, refresh, docId, problem }) 
     } finally {
       busy = false
       panel.inert = false
+      if (panel.isConnected) {
+        if (!change.hidden) change.querySelector('input,select,button').focus()
+        else if (kind === 'set' || kind === 'edit') focusRow(id, kind)
+        else if (kind === 'create' || !ready) input.focus()
+        else find('footer [data-kb=cancel]').focus()
+      }
     }
   }
   input.oncompositionstart = () => {
@@ -191,7 +214,7 @@ export function tagPanel({ overlay, request, search, refresh, docId, problem }) 
       case 'retry':
         return load()
       case 'cancel':
-        return cancel()
+        return cancel(true)
       case 'view':
         return search(tag.id)
       case 'confirm':

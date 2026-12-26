@@ -73,7 +73,12 @@
 .kb dialog:has(.kb-gallery)::backdrop {
   background: #071310ba;
 }
-.kb .kb-gallery {
+.kb dialog .kb-gallery {
+  margin: 0;
+  border: 0;
+  box-shadow: none;
+  padding: 0;
+  height: 92vh;
   height: 92dvh;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto auto;
@@ -93,6 +98,8 @@
   font-variant-numeric: tabular-nums;
 }
 .kb .kb-gallery bdi {
+  min-width: 0;
+  overflow-wrap: anywhere;
   padding: 6px 10px 0;
   text-align: center;
   max-height: 10dvh;
@@ -129,14 +136,15 @@
   object-fit: contain;
 }
 @media (max-width: 800px) {
-  .kb dialog:has(.kb-gallery) {
+  .kb-page .kb dialog:has(.kb-gallery) {
     width: 100vw;
     border-radius: 0;
     border: 0;
   }
-  .kb .kb-gallery {
+  .kb dialog .kb-gallery {
+    height: 100vh;
     height: 100dvh;
-    padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
   }
   .kb .kb-body .kb-asset {
     flex-wrap: wrap;
@@ -149,4 +157,8 @@
     min-width: 44px;
     min-height: 44px;
   }
+}
+@media (max-width: 360px) {
+  .kb .kb-gallery-tools { gap: 0; padding-inline: 1px; }
+  .kb .kb-gallery-tools :is(button, a) { min-width: 40px; padding: 0 4px; white-space: nowrap; }
 }

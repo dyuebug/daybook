@@ -18,7 +18,8 @@ import { openEditor } from './editor.js'
 import { templatesPage } from './templates.js'
 import { graphPage } from './graph.js'
 import { statsPage } from './knowledge-stats.js'
-import { bindGestures } from './gestures.js'
+import { bindGestures, treeFocus } from './gestures.js'
+import { bindPanels, navPicker, markDeleted, showUndo } from './workspace-ux.js'
 import { layers } from './layers.js'
 import { recycle } from './recycle.js'
 import { portable } from './portable.js'
@@ -46,8 +47,16 @@ export function openKnowledge(view, top, [route, docId, source]) {
     if (!s.local) throw new Error('仅日序本机可使用知识助手')
     if (panel && (!editor || editor.pending())) return toast('请先保存文档，再打开知识助手')
     qa?.close()
-    qa = mountQA({ root, request, overlay, signal, problem, openResult,
-      doc: panel ? doc : null, insert: panel ? editor.answerTarget() : null })
+    qa = mountQA({
+      root,
+      request,
+      overlay,
+      signal,
+      problem,
+      openResult,
+      doc: panel ? doc : null,
+      insert: panel ? editor.answerTarget() : null,
+    })
     return qa.ready
   }
   const match = docId && nextMatch?.id === docId ? nextMatch.q : ''
@@ -101,6 +110,7 @@ export function openKnowledge(view, top, [route, docId, source]) {
     submit,
     loading = 0
   document.body.classList.add('kb-page')
+  document.body.classList.toggle('kb-compact', preference('density', 'comfortable') === 'compact')
   view.innerHTML = `<div class="kb"><div class="kb-content">${bookId ? workspace() : ''}</div><dialog aria-label="知识库操作"></dialog></div>`
   const root = view.firstElementChild
   const find = (selector) => root.querySelector(selector)
@@ -121,6 +131,8 @@ export function openKnowledge(view, top, [route, docId, source]) {
   const visit = (path = '', movedCurrent = false) =>
     overlay.close(true, () => {
       const hash = '#knowledge' + (path ? '/' + path : '')
+      // 删除当前文档时目标就是本库，直接替换位置以触发路由更新。
+      if (movedCurrent && path === bookId) return location.replace(hash)
       // 当前文档已离开原库，浏览器返回时应打开原库首页。
       if (movedCurrent) history.replaceState(null, '', '#knowledge/' + bookId)
       if (hash === location.hash) locate()
@@ -169,25 +181,19 @@ export function openKnowledge(view, top, [route, docId, source]) {
       ${compact ? button('mobile-more', 'ellipsis', '更多操作') : ''}`
     document.title = (tool ? tool[0] : notebook ? '快速笔记' : doc?.title || book?.name || '知识库') + ' · 日序'
   }
-  function sidebar(side, closed) {
-    work.classList.toggle('kb-no-' + side, closed)
-    find('[data-kb=' + side + ']').setAttribute('aria-expanded', String(!closed))
-    remember(side, closed)
-  }
-  if (work) {
-    sidebar('left', preference('left', false))
-    sidebar('right', preference('right', false))
-  }
+  const sidebar = work && bindPanels(work, mobile, signal, !!docId)
   function locate() {
-    const current = find('[aria-current=page]')
+    const current = treeBox?.querySelector('[aria-current=page]')
     if (current) current.scrollIntoView({ block: 'nearest' })
   }
   function drawTree(focusId) {
     const scroll = treeBox.scrollTop
+    const previous = treeBox.querySelector('.kb-node[aria-selected=true]')?.dataset.id
+    const focused = treeBox.contains(document.activeElement)
     treeBox.innerHTML =
       `<div data-kb-root>${icon('library', 15)}根目录</div>` + (tree.rows(doc?.id) || '<small>暂无目录或文档</small>')
     treeBox.scrollTop = scroll
-    if (focusId) find(`[data-kb=select][data-id="${CSS.escape(focusId)}"]`)?.focus({ preventScroll: true })
+    treeFocus(treeBox, focusId || previous, focused || !!focusId)
   }
   function setReady(ready) {
     if (!work) return
@@ -215,7 +221,8 @@ export function openKnowledge(view, top, [route, docId, source]) {
     const content = bookId ? find('.kb-reader') : find('.kb-content')
     root.setAttribute('aria-busy', 'true')
     setReady(false)
-    if (!content.firstElementChild) content.innerHTML = '<div class="kb-status" role="status">正在读取知识库…</div>'
+    if (!content.firstElementChild)
+      content.innerHTML = '<div class="kb-status kb-loading" role="status">正在读取知识库…</div>'
     try {
       if (!knowledgeScope() && !docId) await request('scope')
       if (seq !== loading) return
@@ -224,7 +231,16 @@ export function openKnowledge(view, top, [route, docId, source]) {
         analysisPage = new AbortController()
         const current = analysisPage
         signal.addEventListener('abort', () => current.abort(), { once: true, signal: current.signal })
-        return await tool[1]({ root, request, overlay, problem, visit, signal: current.signal, mode: docId, id: source })
+        return await tool[1]({
+          root,
+          request,
+          overlay,
+          problem,
+          visit,
+          signal: current.signal,
+          mode: docId,
+          id: source,
+        })
       }
       if (tool) return await tool[1]({ root, request, overlay, signal, problem, visit, id: docId })
       if (managing) return await manager.refresh()
@@ -290,7 +306,7 @@ export function openKnowledge(view, top, [route, docId, source]) {
       doc = current
       heading()
       if (cached) treeBox.replaceChildren()
-      else drawTree()
+      else drawTree(focusId)
       breadcrumbs(root, book, tree, doc)
       find('[data-kb=ask]').hidden = !doc || !s.local || !!cached
       find('[data-kb=graph-here]').hidden = !!cached
@@ -301,13 +317,16 @@ export function openKnowledge(view, top, [route, docId, source]) {
           request,
           overlay,
           (saved) => {
+            const renamed = doc.title !== saved.title
             doc = saved
             rememberPage(root, saved, book, signal)
             const node = tree.nodes.get(saved.id)
             if (node) Object.assign(node, { title: saved.title, updatedAt: saved.updatedAt, revision: saved.revision })
-            heading()
-            if (!cached) drawTree()
-            breadcrumbs(root, book, tree, doc)
+            if (renamed) {
+              heading()
+              if (!cached) drawTree()
+              breadcrumbs(root, book, tree, doc)
+            }
           },
           visit,
           async (saved) => {
@@ -328,8 +347,18 @@ export function openKnowledge(view, top, [route, docId, source]) {
         if (!cached && seq === 1 && resumePanel(doc.id)) assistant(true)?.catch(problem)
       } else renderIntro(root, book, tree)
       setReady(true)
-      locate()
-      if (focusId) find(`.kb-node[data-id="${CSS.escape(focusId)}"]`)?.scrollIntoView({ block: 'nearest' })
+      if (!focusId) locate()
+      if (!cached)
+        showUndo(root, bookId, signal, (change, dismiss) =>
+          write(
+            () => request('nodes/restore', change),
+            () => {
+              dismiss()
+              toast('已撤销移到回收站')
+              refresh(change.id)
+            },
+          ),
+        )
     } catch (e) {
       if (signal.aborted || seq !== loading) return
       if (e.message === 'PAIR') return problem(e)
@@ -391,6 +420,7 @@ export function openKnowledge(view, top, [route, docId, source]) {
   function menu(id, x, y) {
     const node = tree?.nodes.get(id)
     if (!node || busy || dialog.open || root.ariaBusy === 'true') return
+    treeFocus(treeBox, id)
     overlay.show(nodeMenu(node), true)
     const star = dialog.querySelector('[data-kb=favorite-node]')
     if (star) {
@@ -420,11 +450,19 @@ export function openKnowledge(view, top, [route, docId, source]) {
         if (target.parentId) expanded.expanded.add(target.parentId)
         expanded.persist()
         if (destination !== bookId) {
-          toast('已移动到目标知识库')
+          toast('「' + node.title + '」已移动到目标知识库')
           const movedCurrent = tree.contains(node.id, doc)
           const selected = movedCurrent ? doc.id : node.kind === 'document' ? node.id : ''
           visit(destination + (selected ? '/' + selected : ''), movedCurrent)
-        } else refresh(node.id)
+        } else {
+          const parent = tree.nodes.get(target.parentId)
+          toast(
+            node.parentId === target.parentId
+              ? '已调整顺序'
+              : '「' + node.title + '」已移至' + (parent?.title || '根目录'),
+          )
+          refresh(node.id)
+        }
       },
     )
   }
@@ -449,6 +487,12 @@ export function openKnowledge(view, top, [route, docId, source]) {
     const selected = books.find((b) => b.id === id)
     const node = tree?.nodes.get(id)
     switch (key) {
+      case 'book-switch':
+      case 'nav-favorites':
+      case 'nav-recent':
+        return navPicker(key, { overlay, request, visit, bookId, problem })
+      case 'nav-tags':
+        return tags()
       case 'graph-here':
         return visit('graph/' + (doc ? 'document/' + doc.id : 'book/' + bookId))
       case 'graph-node':
@@ -457,10 +501,20 @@ export function openKnowledge(view, top, [route, docId, source]) {
       case 'archive-book':
         if (!selected) return
         return edit(
-          form(selected.archived ? '取消归档' : '归档知识库',
-            '<p>「' + esc(selected.name) + '」将移到' + (selected.archived ? '常用列表' : '首页的已归档分组') +
-            '，仍可打开、搜索和编辑。</p>', selected.archived ? '取消归档' : '归档'),
-          () => write(() => request('books/archive', { ...ref(selected), archived: !selected.archived }), () => refresh()),
+          form(
+            selected.archived ? '取消归档' : '归档知识库',
+            '<p>「' +
+              esc(selected.name) +
+              '」将移到' +
+              (selected.archived ? '常用列表' : '首页的已归档分组') +
+              '，仍可打开、搜索和编辑。</p>',
+            selected.archived ? '取消归档' : '归档',
+          ),
+          () =>
+            write(
+              () => request('books/archive', { ...ref(selected), archived: !selected.archived }),
+              () => refresh(),
+            ),
         )
       case 'ask':
         if (!find('.kb-qa')) return assistant(true)
@@ -507,7 +561,9 @@ export function openKnowledge(view, top, [route, docId, source]) {
       case 'theme':
         dark = !dark
         remember('dark', dark)
-        return heading()
+        heading()
+        top.querySelector('[data-kb=theme]')?.focus({ preventScroll: true })
+        return
       case 'cancel':
       case 'dismiss':
         return overlay.close()
@@ -523,14 +579,17 @@ export function openKnowledge(view, top, [route, docId, source]) {
         return edit(
           form(
             '删除知识库',
-            `<p>将「${esc(selected.name)}」移到已删除？库内目录和文档将一并隐藏，可随时恢复。</p>`,
-            '删除',
+            `<p>将「${esc(selected.name)}」移到回收站？库内目录和文档将一并隐藏，可从回收站恢复。</p>`,
+            '移到回收站',
             true,
           ),
           () =>
             write(
               () => request('books/delete', ref(selected)),
-              () => refresh(),
+              () => {
+                toast('知识库已移到回收站')
+                refresh()
+              },
             ),
         )
       case 'restore-book':
@@ -550,12 +609,15 @@ export function openKnowledge(view, top, [route, docId, source]) {
     }
     if (!tree) return
     switch (key) {
-      case 'locate':
-        await tree.reveal(doc)
-        drawTree()
+      case 'locate': {
+        const current = tree
+        await current.reveal(doc)
+        if (current !== tree || signal.aborted) return
         if (mobile.matches) overlay.showDrawer()
         else sidebar('left', false)
-        return locate()
+        drawTree(doc.id)
+        return
+      }
       case 'select':
       case 'visit':
         if (node.kind === 'document') return visit(bookId + '/' + id)
@@ -565,16 +627,16 @@ export function openKnowledge(view, top, [route, docId, source]) {
         }
         if (key !== 'visit' || !tree.expanded.has(id)) {
           const current = tree
-          control.disabled = true
+          if (control.getAttribute('aria-busy') === 'true') return
+          control.setAttribute('aria-busy', 'true')
           try {
             await current.toggle(id)
           } finally {
-            control.disabled = false
+            control.removeAttribute('aria-busy')
           }
-          if (current !== tree) return
+          if (current !== tree || signal.aborted) return
         }
         drawTree(id)
-        if (key === 'visit') find(`.kb-node[data-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'nearest' })
         return
       case 'new-doc':
       case 'new-folder': {
@@ -635,10 +697,22 @@ export function openKnowledge(view, top, [route, docId, source]) {
         )
       case 'delete-node':
         if (editor?.pending()) return problem(new Error('请先保存当前文档'))
-        if (!confirm('将「' + node.title + '」及其子内容移到回收站？')) return
-        return write(
-          () => request('nodes/delete', ref(node)),
-          () => (tree.contains(node.id, doc) ? visit(bookId, true) : refresh()),
+        return edit(
+          form(
+            '移到回收站',
+            `<p>${node.kind === 'folder' ? '目录' : '文档'}「${esc(node.title)}」${node.kind === 'folder' ? '及全部未删除的子目录和文档' : ''}将移到回收站，可从回收站恢复。</p>`,
+            '移到回收站',
+            true,
+          ),
+          () =>
+            write(
+              () => request('nodes/delete', ref(node)),
+              (removed) => {
+                markDeleted(removed)
+                if (tree.contains(node.id, doc)) visit(bookId, true)
+                else overlay.close(true, () => refresh())
+              },
+            ),
         )
       case 'up':
       case 'down': {
@@ -678,7 +752,7 @@ export function openKnowledge(view, top, [route, docId, source]) {
     if (!(data.name ?? data.title ?? 'ok').trim()) return problem(new Error('请输入名称或标题'))
     submit(data)
   })
-  bindGestures(root, { menu, drop, signal })
+  bindGestures(root, { menu, drop, signal, rename: (id) => action('rename', id).catch(problem) })
   top.addEventListener('click', click, { signal })
   mobileNav(mobile, route, signal, click)
   root.addEventListener('click', click, { signal })
@@ -706,7 +780,7 @@ export function openKnowledge(view, top, [route, docId, source]) {
         e.stopPropagation()
         if (!document.querySelector('dialog[open]') && !e.repeat && !e.isComposing && e.keyCode !== 229) search()
       }
-      if (e.key === 'Escape' && overlay.drawer && !dialog.open) overlay.close()
+      if (e.key === 'Escape' && !e.isComposing && e.keyCode !== 229 && overlay.drawer && !dialog.open) overlay.close()
     },
     { signal, capture: true },
   )
@@ -727,7 +801,7 @@ export function openKnowledge(view, top, [route, docId, source]) {
       loading++
       editor?.close()
       controller.abort()
-      document.body.classList.remove('kb-page', 'kb-dark')
+      document.body.classList.remove('kb-page', 'kb-dark', 'kb-compact')
       root.remove()
     },
   }

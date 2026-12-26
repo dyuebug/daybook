@@ -27,12 +27,15 @@
 @import './graph-canvas.css';
 @import './graph.css';
 @import './knowledge-stats.css';
+@import './system.css';
+@import './workspace-ux.css';
+@import './tool-pages.css';
 
 body.kb-page {
   --kb-bg: #f5f7f3;
   --kb-paper: #fffffd;
   --kb-text: #203a31;
-  --kb-sub: #61756c;
+  --kb-sub: #50665d;
   --kb-line: #dfe7e1;
   --kb-accent: #12654e;
   --kb-soft: #e4f3eb;
@@ -46,7 +49,7 @@ body.kb-page.kb-dark {
   --kb-bg: #141c1b;
   --kb-paper: #1d2826;
   --kb-text: #e3eee9;
-  --kb-sub: #a1b6ae;
+  --kb-sub: #abc1b8;
   --kb-line: #33443e;
   --kb-accent: #86d9b6;
   --kb-soft: #25463b;
@@ -66,8 +69,10 @@ body.kb-page.kb-dark {
 .kb-page #side button.selected { background: #146e53; color:#f6fffa; }
 /* 主题切换时文字和背景同步换色，避免浅色文字在浅色背景上短暂消失。 */
 .kb-page :is(#side,#bottom,#top,.kb) button { transition-property:transform; }
-.kb-page #side button:not(.selected):hover, .kb-page #top [data-kb]:hover,
-.kb button:not(.primary,.kb-curtain):hover { background: var(--kb-soft); color:var(--kb-accent); }
+@media (hover:hover) {
+  .kb-page #side button:not(.selected):hover, .kb-page #top [data-kb]:hover,
+  .kb button:not(.primary,.kb-curtain,[aria-pressed=true],:disabled):hover { background: var(--kb-hover); color:var(--kb-accent); }
+}
 .kb-page #top h1 { flex: 1; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
 .kb-page #top [data-kb=search] { display:flex; gap:9px; font-size:14px; }
 @media (min-width:801px) {
@@ -87,7 +92,8 @@ body.kb-page.kb-dark {
   color:var(--kb-sub);
   border-radius:7px;
 }
-.kb [hidden], .kb .kb-handheld, .kb .kb-curtain { display:none; }
+.kb [hidden] { display:none !important; }
+.kb .kb-handheld, .kb .kb-curtain { display:none; }
 .kb button:disabled { opacity:.42; cursor:default; }
 .kb button:focus-visible, .kb-page #top button:focus-visible { outline-color:var(--kb-accent); }
 .kb .kb-work {
@@ -97,10 +103,10 @@ body.kb-page.kb-dark {
   height:calc(100dvh - 111px);
   min-height:390px;
   border:1px solid var(--kb-line);
-  border-radius:15px;
+  border-radius:var(--kb-panel-radius);
   background:var(--kb-paper);
   overflow:hidden;
-  box-shadow:var(--shadow);
+  box-shadow:none;
 }
 .kb .kb-work.kb-no-left { --kb-left:0px; }
 .kb .kb-work.kb-no-right { --kb-right:0px; }

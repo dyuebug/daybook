@@ -14,7 +14,7 @@ export function noteEditor({ overlay, request, signal, problem, scope, labels, s
     <textarea autofocus name="body" rows="7" aria-label="笔记内容" placeholder="记下一个想法… 支持 Markdown、粘贴图片和拖入附件"></textarea>
     <div class="kb-note-toolbar"><small>Markdown</small></div>
     <div class="kb-notices"></div>
-    <div class="kb-note-labels" aria-label="选择标签"></div>
+    <div class="kb-note-labels" role="group" aria-label="选择标签"></div>
     <div class="kb-note-add-label">
       <input type="text" maxlength="64" placeholder="添加标签" aria-label="标签名称">
       <button type="button" data-note="add-tag">添加</button>
@@ -23,7 +23,7 @@ export function noteEditor({ overlay, request, signal, problem, scope, labels, s
     <output role="alert"></output>
     <div class="actions">
       <button type="button" class="line" data-kb="cancel" data-note="close">关闭</button>
-      <button type="button" class="primary" data-note="save" title="Ctrl+Enter">保存笔记</button>
+      <button type="button" class="primary" data-note="save" title="Ctrl+Enter" aria-keyshortcuts="Control+Enter">保存笔记</button>
     </div>
   </div>`)
   const panel = overlay.dialog.firstElementChild
@@ -101,11 +101,12 @@ export function noteEditor({ overlay, request, signal, problem, scope, labels, s
     backup()
   }
   labelBox.onclick = (e) => {
-    const id = e.target.closest('[data-label]')?.dataset.label
+    const chip = e.target.closest('[data-label]')
+    const id = chip?.dataset.label
     if (!id) return
     if (selected.has(id)) selected.delete(id)
     else selected.add(id)
-    renderTags()
+    chip.setAttribute('aria-pressed', String(selected.has(id)))
     backup()
   }
   function showDrafts(rows) {

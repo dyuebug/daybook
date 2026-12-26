@@ -18,6 +18,7 @@ export function mobileNav(mobile, route, signal, click) {
         item('mobile-offline', 'smartphone', '离线', route === 'offline') +
         btn('menu', icon('menu', 19) + '导航', '', '打开日序导航')
       : before
+    if (mobile.matches) bar.querySelector('button.active')?.setAttribute('aria-current', 'page')
   }
   bar.addEventListener('click', click, { signal })
   mobile.addEventListener('change', draw, { signal })
@@ -70,7 +71,7 @@ export function moreMenu(doc, cached) {
   if (!cached) {
     if (!doc) actions.push(item('import', 'upload', '导入 Markdown'), item('export', 'download', '导出 Markdown'))
     actions.push(
-      item('graph', 'link-2', '知识图谱'),
+      item(doc ? 'graph-here' : 'graph', 'link-2', doc ? '当前文档图谱' : '知识图谱'),
       item('stats', 'chart-no-axes-combined', '知识统计'),
       item('templates', 'copy', '模板中心'),
       item('attachments', 'file-text', '附件管理'),

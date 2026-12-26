@@ -55,10 +55,10 @@ export function uploadQueue(source, send, notify, signal, composing) {
     track(items, previous, source.value, source.selectionStart)
     previous = source.value
   }
-  function remove(item) {
+  function remove(item, inserted = false) {
     items.delete(item)
     if (!items.size) previous = undefined
-    notify(item, '')
+    notify(item, '', inserted)
   }
   function flush() {
     if (signal.aborted || composing()) return
@@ -81,7 +81,7 @@ export function uploadQueue(source, send, notify, signal, composing) {
         else if (other.at === at) other.at += later ? text.length : prefix.length
       }
       previous = source.value
-      remove(item)
+      remove(item, true)
     }
   }
   async function run() {
@@ -154,9 +154,10 @@ const pickers = [
   ['camera', '拍照上传', 'image/*', '<path d="M3 6h4l2-3h6l2 3h4v14H3Z"/><circle cx="12" cy="13" r="4"/>'],
 ]
 
-export function bindUploads({ reader, source, bar, signal, composing, send, onChange }) {
+export function bindUploads({ reader, source, bar, signal, composing, send, onChange, onInserted }) {
   const notices = reader.querySelector('.kb-notices')
-  function notify(item, message) {
+  let uploadId = 0
+  function notify(item, message, inserted) {
     if (!message) item.row.remove()
     else {
       if (!item.row) {
@@ -165,6 +166,9 @@ export function bindUploads({ reader, source, bar, signal, composing, send, onCh
         row.innerHTML =
           '<span role="status"></span><button type="button">重试</button><button type="button">取消</button>'
         const [retry, cancel] = row.querySelectorAll('button')
+        row.firstElementChild.id = 'kb-upload-' + ++uploadId
+        retry.setAttribute('aria-describedby', row.firstElementChild.id)
+        cancel.setAttribute('aria-describedby', row.firstElementChild.id)
         retry.onclick = () => queue.retry(item)
         cancel.onclick = () => queue.cancel(item)
         item.row = row
@@ -176,6 +180,7 @@ export function bindUploads({ reader, source, bar, signal, composing, send, onCh
       item.row.querySelector('button').hidden = !item.failed || item.invalid
     }
     if (!signal.aborted) onChange?.()
+    if (inserted && !signal.aborted && !queue.pending()) onInserted?.()
   }
   const queue = uploadQueue(source, send, notify, signal, composing)
   const divider = document.createElement('i')

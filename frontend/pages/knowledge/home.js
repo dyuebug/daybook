@@ -137,17 +137,14 @@ export function home(options) {
     list ??= data.recent.length || !data.edited.length ? 'recent' : 'edited'
     const favorites = new Set(data.favorites.filter((x) => x.kind === 'book').map((x) => x.id))
     const common = labels.filter((t) => t.count).slice(0, 8)
+    const focus = panel.contains(document.activeElement) ? document.activeElement.dataset : null
+    const archivedOpen = panel.querySelector('.kb-archived')?.open
     const tabs = Object.entries(sections)
       .map(([key, [title]]) => `<button type="button" data-home="list" data-list="${key}">${title}</button>`)
       .join('')
-    panel.innerHTML = `<nav class="kb-journal" aria-label="笔记">
-      <div><button data-kb="notes">${icon('sticky-note', 18)}快速笔记</button>
-        <button data-kb="capture" title="新建快速笔记 (Alt+N)">${icon('plus', 16)}写一条</button></div>
-      <div><button data-kb="daily">${icon('calendar-days', 18)}每日笔记</button>
-        <button data-kb="today">打开今天${icon('chevron-right', 16)}</button></div>
-    </nav><div class="kb-home-actions">
-      <small>${data.count} 篇文档 · 附件 ${fileSize(data.bytes)}</small>
-      <button type="button" data-home="tags">${icon('tag', 16)}标签管理</button>
+    panel.innerHTML = `<div class="kb-library">
+      <div class="kb-home-actions">
+      <small>${books.length} 个知识库 · ${data.count} 篇文档 · 附件 ${fileSize(data.bytes)}</small>
       ${
         books.length
           ? `<button type="button" data-home="record">${icon('square-pen', 16)}写入文档</button>
@@ -155,29 +152,58 @@ export function home(options) {
           : ''
       }
       </div>
+      <nav class="kb-journal" aria-label="笔记">
+      <div><button data-kb="notes">${icon('sticky-note', 18)}快速笔记</button>
+        <button data-kb="capture" title="新建快速笔记 (Alt+N)">${icon('plus', 16)}写一条</button></div>
+      <div><button data-kb="daily">${icon('calendar-days', 18)}每日笔记</button>
+        <button data-kb="today">打开今天${icon('chevron-right', 16)}</button></div>
+    </nav>
       ${
         books.length
           ? `<div class="kb-home-panel">
         <div class="kb-home-tabs" role="group" aria-label="常用列表">${tabs}</div>
-        <div class="kb-home-list"></div>
-        ${common.length ? `<div class="kb-home-labels"><small>常用标签</small>${common.map((t) => tagChip(t)).join('')}</div>` : ''}
+        <div class="kb-home-list" aria-live="polite"></div>
       </div>`
           : ''
       }
-      <nav class="kb-data-nav" aria-label="数据管理">
-        <button data-kb="graph">${icon('link-2',16)}知识图谱</button>
-        <button data-kb="stats">${icon('chart-no-axes-combined',16)}知识统计</button>
-        <button data-kb="templates">${icon('copy',16)}模板中心</button>
-        <button data-kb="offline">${icon('smartphone',16)}离线阅读</button>
-        <button data-kb="import">${icon('upload',16)}导入</button>
-        <button data-kb="export">${icon('download',16)}导出</button>
-        <button data-kb="recycle">${icon('trash-2',16)}回收站</button>
-        <button data-kb="backups">${icon('clock-3',16)}备份与恢复</button>
-        ${s.local ? `<button data-kb="qa">${icon('brain',16)}AI 知识助手</button>
-        <button data-kb="ai">${icon('settings',16)}AI 设置</button>` : ''}
+      ${shelf(books, false, favorites)}
+      </div>
+      <aside class="kb-library-aside" aria-label="知识库工具">
+      <div class="kb-home-labels"><h2>标签</h2>
+        <button type="button" data-home="tags">${icon('tag', 16)}标签管理</button>
+        ${common.length ? `<div>${common.map((t) => tagChip(t)).join('')}</div>` : ''}
+      </div>
+      <nav class="kb-data-nav" aria-label="探索与创作">
+        <h2>探索与创作</h2>
+        <button data-kb="graph">${icon('link-2', 16)}知识图谱</button>
+        <button data-kb="stats">${icon('chart-no-axes-combined', 16)}知识统计</button>
+        <button data-kb="templates">${icon('copy', 16)}模板中心</button>
+        ${
+          s.local
+            ? `<button data-kb="qa">${icon('brain', 16)}AI 知识助手</button>
+        <button data-kb="ai">${icon('settings', 16)}AI 设置</button>`
+            : ''
+        }
       </nav>
-      ${shelf(books, false, favorites)}`
+      <nav class="kb-data-nav" aria-label="数据管理">
+        <h2>数据管理</h2>
+        <button data-kb="attachments">${icon('file-text', 16)}附件管理</button>
+        <button data-kb="offline">${icon('smartphone', 16)}<span>离线阅读<span class="kb-local-state"></span></span></button>
+        <button data-kb="import">${icon('upload', 16)}导入</button>
+        <button data-kb="export">${icon('download', 16)}导出</button>
+        <button data-kb="recycle">${icon('trash-2', 16)}回收站</button>
+        <button data-kb="backups">${icon('clock-3', 16)}备份与恢复</button>
+        <button data-kb="deleted">${icon('trash-2', 16)}已删除的知识库</button>
+      </nav></aside>`
     showList()
+    if (archivedOpen) panel.querySelector('.kb-archived')?.setAttribute('open', '')
+    if (focus?.home) {
+      const match = [...panel.querySelectorAll('[data-home]')].find(
+        (b) =>
+          b.dataset.home === focus.home && b.dataset.id === focus.id && b.dataset.list === focus.list && !b.disabled,
+      )
+      ;(match || panel.querySelector('[data-list][aria-pressed=true]'))?.focus({ preventScroll: true })
+    }
   }
 
   async function act(button) {
@@ -241,6 +267,18 @@ export function home(options) {
     const button = event.target.closest('[data-home]')
     if (button) act(button).catch(problem)
   }
+  panel.onkeydown = (event) => {
+    const { key, target } = event
+    if (!target.dataset.list || event.altKey || event.ctrlKey || event.metaKey) return
+    const tabs = [...panel.querySelectorAll('[data-list]')]
+    const index = tabs.indexOf(target)
+    const next = { ArrowRight: index + 1, ArrowLeft: index - 1, Home: 0, End: tabs.length - 1 }[key]
+    if (next === undefined) return
+    event.preventDefault()
+    const selected = tabs[(next + tabs.length) % tabs.length]
+    selected.focus()
+    selected.click()
+  }
   return { refresh }
 }
 
@@ -271,6 +309,7 @@ export function docTools({ root, request, signal, problem, tags, doc, onFavorite
           .slice(0, 3)
           .map((tag) => tagChip(tag, true))
           .join('')}`
+      tools.dispatchEvent(new CustomEvent('kb-tags-updated', { bubbles: true, detail: selected.map((t) => t.name) }))
     } catch (e) {
       if (!tools.isConnected || signal.aborted || generation !== seq) return
       tools.innerHTML = '<button type="button" data-personal="retry">重试加载收藏和标签</button>'

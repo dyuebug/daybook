@@ -24,7 +24,7 @@ function bookRow(book, deleted, favorite) {
     <small>${deleted ? '删除于' : '创建于'} ${date}</small>
   </span>`
   const action = (key, label, glyph) => `<button type="button" data-kb="${key}" data-id="${id}"
-    title="${label}" aria-label="${label}「${name}」">${icon(glyph, 17)}${deleted ? label : ''}</button>`
+    title="${label}" aria-label="${label}「${name}」">${icon(glyph, 17)}${deleted ? label : `<span>${label}</span>`}</button>`
   return `<li>
     ${
       deleted
@@ -36,7 +36,7 @@ function bookRow(book, deleted, favorite) {
       deleted
         ? action('restore-book', '恢复', 'refresh-cw')
         : `<button type="button" data-home="book-favorite" data-id="${id}" aria-pressed="${favorite}"
-          title="${label}" aria-label="${label}「${name}」">${star}</button>` +
+          title="${label}" aria-label="${label}「${name}」">${star}<span>${favorite ? '已收藏' : '收藏'}</span></button>` +
           action('edit-book', '编辑', 'square-pen') +
           action('archive-book', book.archived ? '取消归档' : '归档', book.archived ? 'refresh-cw' : 'folder-input') +
           action('delete-book', '删除', 'trash-2')
@@ -78,8 +78,9 @@ export function shelf(books, deleted = false, favorites = new Set()) {
       ${
         deleted
           ? `<button type="button" data-kb="shelf">${icon('arrow-left', 16)}返回知识库</button>`
-          : `<button type="button" data-kb="attachments">${icon('file-text', 16)}附件管理</button>
-             <button type="button" data-kb="deleted">${icon('trash-2', 16)}已删除</button>${books.length ? createButton : ''}`
+          : books.length
+            ? createButton
+            : ''
       }
     </div>
     ${books.length ? rows(active) : blank(deleted)}

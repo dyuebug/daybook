@@ -1,0 +1,118 @@
+/* 标题、更新时间与常用操作优先。小屏保留单行滚动，不收起可直达的操作。 */
+.kb .kb-reader .kb-paper .kb-title h2 {
+  margin: 0;
+  min-width: 0;
+  font-size: clamp(21px, 2vw, 28px);
+  overflow-wrap: anywhere;
+}
+.kb .kb-reader .kb-preview .kb-paper .kb-meta {
+  margin: 6px 0 var(--kb-gap);
+  gap: 4px 8px;
+  padding-bottom: 8px;
+  font-variant-numeric: tabular-nums;
+}
+.kb .kb-reader .kb-meta .kb-read-count { padding: 0; border: 0; }
+.kb .kb-reader .kb-meta .kb-local-state:empty { display: none; }
+.kb .kb-meta .kb-doc-actions {
+  order: 1;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+}
+.kb .kb-meta .kb-doc-actions button {
+  flex: none;
+  padding: 0 7px;
+  gap: 4px;
+  min-height: var(--kb-control);
+  font-size: 13px;
+  color: var(--kb-sub);
+  white-space: nowrap;
+}
+.kb .kb-meta .kb-doc-actions button:enabled:is(:hover,:focus-visible) {
+  background: var(--kb-hover);
+  color: var(--kb-accent);
+}
+.kb .kb-reader .kb-meta .kb-personal { gap: 2px; }
+.kb .kb-reader .kb-meta .kb-personal button { min-height: var(--kb-control); }
+.kb .kb-reader .kb-meta .kb-personal button[data-personal=tag] {
+  max-width: 12em;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.kb .kb-work .kb-outline { padding: var(--kb-gap); }
+.kb .kb-work .kb-outline b { margin-bottom: 8px; }
+.kb .kb-outline .kb-toc small { display: block; color: var(--kb-sub); margin: 0; }
+.kb .kb-outline .kb-doc-inspector {
+  margin-top: var(--kb-gap);
+  font-size: 13px;
+  color: var(--kb-sub);
+}
+.kb .kb-doc-inspector details {
+  border-top: 1px solid var(--kb-line);
+  padding-block: 4px;
+}
+.kb .kb-doc-inspector summary {
+  font-weight: 600;
+  color: var(--kb-text);
+  cursor: pointer;
+  padding-block: 7px;
+}
+.kb .kb-doc-inspector dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px 12px;
+  margin: 2px 0 10px;
+}
+.kb .kb-doc-inspector dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+.kb .kb-doc-inspector .kb-side-tags {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  max-height: 8em;
+  overflow: auto;
+  margin-bottom: 8px;
+}
+.kb .kb-side-tags span {
+  background: var(--kb-soft);
+  color: var(--kb-accent);
+  padding: 2px 7px;
+  border-radius: var(--kb-radius);
+}
+.kb .kb-side-links details { max-height: 16em; overflow: auto; scrollbar-width: thin; }
+.kb .kb-doc-inspector a {
+  display: block;
+  text-decoration: none;
+  color: inherit;
+  padding: 6px 8px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border-radius: var(--kb-radius);
+}
+.kb .kb-doc-inspector :is(a,summary):hover { background: var(--kb-hover); color: var(--kb-accent); }
+.kb .kb-doc-inspector .kb-side-ask {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 8px;
+  background: var(--kb-soft);
+  color: var(--kb-accent);
+}
+@media (min-width: 801px) and (pointer: fine) {
+  .kb .kb-reader[data-mode=read] .kb-paper { padding: clamp(20px, 2.1vw, 36px) clamp(24px, 3vw, 48px) 60px; }
+}
+@media (max-width: 430px) {
+  .kb .kb-reader .kb-editor-bar .kb-modes { flex: 3 1 0; min-width: 0; }
+  .kb .kb-reader .kb-editor-bar button[data-editor] {
+    flex: 1 1 0;
+    min-width: 0;
+    padding: 0;
+    white-space: nowrap;
+    font-size: 14px;
+  }
+  .kb .kb-reader .kb-editor-bar button[data-editor=save] svg { display: none; }
+}

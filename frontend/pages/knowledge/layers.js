@@ -2,6 +2,13 @@
 export function layers(root, signal) {
   const dialog = root.querySelector('dialog')
   const work = root.querySelector('.kb-work')
+  const nav = work?.querySelector('.kb-nav')
+  const trigger = work?.querySelector('[data-kb=drawer]')
+  if (nav && trigger) {
+    trigger.setAttribute('aria-controls', nav.id)
+    trigger.setAttribute('aria-expanded', 'false')
+    trigger.setAttribute('aria-haspopup', 'dialog')
+  }
   const hash = location.hash
   const key = crypto.randomUUID?.() || String(performance.timeOrigin + performance.now())
   const stack = []
@@ -13,32 +20,78 @@ export function layers(root, signal) {
     history.pushState({ kb: key, depth: stack.length + 1 }, '', location.href)
     stack.push(item)
   }
+  // 目录抽屉复用桌面侧栏。嵌套操作交给原生 dialog 处理焦点。
+  document.addEventListener(
+    'keydown',
+    (event) => {
+      if (
+        !drawer ||
+        event.key !== 'Tab' ||
+        event.isComposing ||
+        event.defaultPrevented ||
+        document.querySelector('dialog[open]')
+      )
+        return
+      const items = [...nav.querySelectorAll('button:enabled, [tabindex]')].filter(
+        (el) => el.tabIndex >= 0 && el.getClientRects().length && !el.closest('[inert]'),
+      )
+      const first = items[0]
+      const last = items[items.length - 1]
+      if (!nav.contains(event.target) || event.target === (event.shiftKey ? first : last)) {
+        event.preventDefault()
+        ;(event.shiftKey ? last : first)?.focus()
+      }
+    },
+    { signal },
+  )
   function showDrawer() {
-    if (!work || drawer || pending || dialog.open) return
+    if (!nav || drawer || pending || dialog.open) return
     drawer = true
+    trigger.setAttribute('aria-expanded', 'true')
+    nav.setAttribute('role', 'dialog')
+    nav.setAttribute('aria-modal', 'true')
     push('drawer', () => {
       drawer = false
       work.classList.remove('kb-drawer-open')
-      if (!signal.aborted) work.querySelector('[data-kb=drawer]').focus({ preventScroll: true })
+      nav.removeAttribute('role')
+      nav.removeAttribute('aria-modal')
+      trigger.setAttribute('aria-expanded', 'false')
+      if (!signal.aborted) trigger.focus({ preventScroll: true })
     })
     work.classList.add('kb-drawer-open')
     work.querySelector('.kb-nav [data-kb=dismiss]').focus()
   }
   function show(html, context = false) {
     if (pending || signal.aborted) return
-    if (!dialog.open)
+    if (!dialog.open) {
+      const opener = document.activeElement
       push('dialog', () => {
         dialog.close()
         dialog.replaceChildren()
+        if (!signal.aborted && document.activeElement === document.body) {
+          const fallback = drawer
+            ? nav.querySelector('[data-kb=dismiss]')
+            : document.querySelector('#top [data-kb=search]')
+          const target =
+            opener?.isConnected && opener !== document.body && opener.getClientRects().length ? opener : fallback
+          target?.focus({ preventScroll: true })
+        }
       })
+    }
     dialog.classList.toggle('kb-menu', context)
     dialog.style.removeProperty('left')
     dialog.style.removeProperty('top')
     dialog.innerHTML = html
+    const title = dialog.querySelector('h2, .kb-context > small')
+    dialog.setAttribute('aria-label', title?.textContent.trim() || '知识库操作')
     if (!dialog.open) dialog.showModal()
     const field = dialog.querySelector('[autofocus]')
-    field?.focus()
-    field?.select()
+    if (field) {
+      field.focus()
+      field.select?.()
+    } else if (!dialog.contains(document.activeElement) || document.activeElement === dialog) {
+      dialog.querySelector('button:enabled, input:enabled, select:enabled, textarea:enabled')?.focus()
+    }
   }
   function hide(to) {
     while (stack.length > to) {

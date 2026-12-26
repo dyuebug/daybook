@@ -28,7 +28,7 @@ function renderCard(note, labels) {
     <div class="kb-body"></div>
     ${note.truncated ? action('expand', '展开全文') : ''}
     <div class="kb-note-chips">${note.tagIds.map(chip).join('')}</div>
-    <div class="kb-note-controls">
+    <div class="kb-note-controls" role="group" aria-label="${format.format(note.createdAt)} ${clock.format(note.createdAt)} 的笔记操作">
       ${action('copy', '复制')}
       ${
         note.deletedAt
@@ -52,7 +52,7 @@ export async function notes(options) {
     ${action('trash', '回收站')}
     <button type="button" data-note="new" title="新增笔记 · Alt+N" aria-keyshortcuts="Alt+n" class="primary">${icon('plus', 17)}新增笔记</button>
     </div>
-    <div class="kb-notes-filters">
+    <div class="kb-notes-filters" role="search" aria-label="筛选快速笔记">
       <input type="search" name="q" aria-label="搜索笔记" placeholder="搜索笔记内容" maxlength="200">
       <input type="date" name="date" aria-label="记录日期" min="1970-01-01">
       <select name="tagId" aria-label="按标签筛选"></select>
@@ -120,10 +120,10 @@ export async function notes(options) {
       deleted: deleted ? 1 : 0,
     }
   }
-  function reset() {
+  function reset(showDeleted = false) {
     focused = ''
     input.value = date.value = tag.value = ''
-    deleted = false
+    deleted = showDeleted
     return refresh()
   }
   async function refresh(append = false) {
@@ -150,6 +150,7 @@ export async function notes(options) {
       }
       if (current) deleted = !!current.deletedAt
       trash.textContent = deleted ? '返回笔记' : '回收站'
+      trash.setAttribute('aria-pressed', String(deleted))
       find('h2').textContent = deleted ? '笔记回收站' : '时间线'
       if (current) feed.append(document.createRange().createContextualFragment(action('reset', '查看全部笔记')))
       for (const row of current ? [current] : page.items) {
@@ -158,10 +159,10 @@ export async function notes(options) {
         feed.append(card(row))
       }
       status.innerHTML = !items.length
-        ? deleted
-          ? '回收站为空'
-          : input.value || date.value || tag.value
-            ? '没有符合条件的笔记'
+        ? input.value || date.value || tag.value
+          ? '没有符合条件的笔记 ' + action('clear-filters', '清除筛选')
+          : deleted
+            ? '回收站为空'
             : '还没有笔记，点击「新增笔记」记录第一个想法。'
         : !current && page.more
           ? action('more', '加载更多')
@@ -211,13 +212,12 @@ export async function notes(options) {
     const key = control.dataset.note
     if (busy) return
     if (key === 'new') return showEditor()
-    if (key === 'reset') return reset()
-    if (key === 'trash') {
-      focused = ''
-      deleted = !deleted
-      input.value = date.value = tag.value = ''
-      return refresh()
+    if (key === 'clear-filters' || (key === 'reset' && control.closest('.kb-notes-filters'))) {
+      input.focus()
+      return reset(deleted)
     }
+    if (key === 'reset') return reset()
+    if (key === 'trash') return reset(!deleted)
     if (key === 'more' || key === 'retry') return refresh(key === 'more')
     if (key === 'filter') {
       tag.value = control.dataset.label
@@ -233,6 +233,15 @@ export async function notes(options) {
       if (['pin', 'delete', 'restore'].includes(key)) {
         await request('notes/' + key, ref)
         if (!valid()) return
+        toast(
+          key === 'pin'
+            ? note.pinned
+              ? '已取消置顶'
+              : '笔记已置顶'
+            : key === 'delete'
+              ? '笔记已移到回收站，可在笔记回收站恢复'
+              : '笔记已恢复',
+        )
         if (key !== 'pin') focused = ''
         return await refresh()
       }

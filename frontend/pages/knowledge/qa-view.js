@@ -46,13 +46,13 @@ export function shell(panel) {
     </div>
   </div>
   <div class="qa-shade" data-qa="dismiss"></div>
-  <div class="qa-history">
+  <div class="qa-history" role="region" aria-label="历史会话">
     <div class="qa-head"><b>历史会话</b>${action('dismiss', '收起', 'panel-left')}</div>
     <div class="qa-list"></div>
     <div class="qa-privacy"><label><input type="checkbox" data-qa="history">保存新会话</label>
     <small>开启会保存问答和原文片段，随知识库备份保留。删除原文后需单独删除会话。切换会新建对话。</small></div>
   </div>
-  <div class="qa-evidence">
+  <div class="qa-evidence" role="region" aria-label="检索来源">
     <div class="qa-head"><b>检索来源</b>${action('dismiss', '关闭', 'x')}</div>
     <div class="qa-docs"></div>
   </div>`
@@ -62,8 +62,10 @@ export function sessions(rows, current) {
   return (
     rows
       .map(
-        (r) => `<div data-id="${esc(r.id)}" class="qa-item ${r.id === current ? 'qa-active' : ''}">
-    <button type="button" data-qa="session"><bdi>${esc(r.name)}</bdi><small>${time(r.updatedAt)}</small></button>
+        (
+          r,
+        ) => `<div data-id="${esc(r.id)}" role="group" aria-label="${esc(r.name)}" class="qa-item ${r.id === current ? 'qa-active' : ''}">
+    <button type="button" data-qa="session" aria-current="${r.id === current}"><bdi>${esc(r.name)}</bdi><small>${time(r.updatedAt)}</small></button>
     ${action('rename', '重命名')}${action('delete', '删除')}</div>`,
       )
       .join('') || '<small>暂无历史会话</small>'

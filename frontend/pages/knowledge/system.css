@@ -1,0 +1,248 @@
+/* 仅在知识库路由启用，保留日序其他业务的全局主题。 */
+body.kb-page {
+  --kb-action: #12684f;
+  --kb-success: #146548;
+  --kb-warning: #855207;
+  --kb-hover: #ebf2ed;
+  --kb-focus: #08745a;
+  --kb-field: #a5b8ae;
+  --kb-radius: 8px;
+  --kb-panel-radius: 12px;
+  --kb-gap: 16px;
+  --kb-shadow: 0 10px 36px rgb(13 41 33 / 14%);
+  --kb-control: 36px;
+  --kb-caption: 13px;
+  --kb-ui: 14px;
+  --kb-icon: 17px;
+  --kb-ui-leading: 1.55;
+  --kb-backdrop: rgb(14 34 28 / 38%);
+  accent-color: var(--kb-action);
+}
+body.kb-page.kb-dark {
+  --kb-action: #186c53;
+  --kb-success: #90e3be;
+  --kb-warning: #f0c480;
+  --kb-hover: #283a34;
+  --kb-focus: #97e7c6;
+  --kb-field: #587568;
+  --kb-shadow: 0 12px 38px rgb(0 0 0 / 28%);
+  --kb-backdrop: rgb(4 12 10 / 58%);
+}
+body.kb-page.kb-compact {
+  --kb-gap: 10px;
+}
+body.kb-page .kb {
+  line-height: var(--kb-ui-leading);
+  overflow-wrap: anywhere;
+}
+.kb-page .kb button {
+  border-radius: var(--kb-radius);
+}
+.kb-page .kb :is(.primary, .line, .soft) {
+  min-height: var(--kb-control);
+  font-size: var(--kb-ui);
+  box-shadow: none;
+}
+.kb-page .kb button.primary:not(.kb-danger) {
+  background: var(--kb-action);
+  color: #f6fffa;
+}
+.kb-page .kb button.primary:not(:disabled):hover {
+  filter: brightness(1.08);
+}
+.kb-page .kb button.primary:disabled {
+  opacity: 1;
+  color: var(--kb-sub);
+  background: var(--kb-bg);
+}
+.kb-page .kb button:active {
+  transform: none;
+}
+.kb-page :is(#top, #bottom, #side, .kb) :focus-visible:not(.kb-doc-title, .kb-source) {
+  outline: 2px solid var(--kb-focus);
+  outline-offset: -2px;
+}
+.kb-page :is(#side, #bottom, .kb) button:is(.selected, [data-kb='mobile-add'], .primary, .kb-danger):focus-visible {
+  outline-color: #fff;
+  outline-offset: -4px;
+}
+.kb-page .kb :is(input, select, textarea) {
+  caret-color: var(--kb-accent);
+}
+.kb-page
+  .kb
+  :is(
+    select,
+    input:not([type='radio'], [type='checkbox'], [type='range'], [type='color'], .kb-doc-title),
+    textarea:not(.kb-source)
+  ) {
+  color: var(--kb-text);
+  border-radius: var(--kb-radius);
+}
+.kb-page .kb dialog:not(.kb-menu) {
+  color: var(--kb-text);
+  border-radius: var(--kb-panel-radius);
+  box-shadow: var(--kb-shadow);
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.kb-page .kb dialog::backdrop {
+  background: var(--kb-backdrop);
+}
+.kb-page .kb dialog form > label {
+  margin: var(--kb-gap) 0;
+  font-weight: 500;
+}
+.kb-page .kb dialog form > label :is(input:not([type='radio'], [type='checkbox']), select, textarea) {
+  margin-top: 5px;
+  font-weight: 400;
+  border-color: var(--kb-field);
+}
+.kb-page .kb dialog form > label :is(input, select, textarea):focus {
+  border-color: var(--kb-focus);
+}
+.kb-page .kb dialog .actions {
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: var(--kb-gap);
+}
+.kb-page .kb dialog h2 {
+  font-size: 17px;
+}
+.kb-page .kb dialog[inert] output {
+  color: var(--kb-sub);
+}
+.kb-page .kb .kb-context small {
+  color: var(--kb-sub);
+}
+.kb-page .kb .kb-menu {
+  box-shadow: var(--kb-shadow);
+}
+.kb-page .kb .kb-heading [data-kb='cancel'] {
+  min-width: var(--kb-control);
+  height: var(--kb-control);
+}
+.kb-page .kb button:not(.primary) > svg:only-child:is([width='16'], [width='17']) {
+  width: var(--kb-icon);
+  height: var(--kb-icon);
+}
+.kb-page .kb .kb-status {
+  font-size: var(--kb-ui);
+  padding: clamp(32px, 8vh, 80px) 12px;
+}
+.kb-page .kb[aria-busy='true'] .kb-status[role='status']::before {
+  content: '';
+  width: min(340px, 86%);
+  height: 68px;
+  background:
+    linear-gradient(var(--kb-line), var(--kb-line)) 0 0 / 55% 12px no-repeat,
+    linear-gradient(var(--kb-line), var(--kb-line)) 0 28px / 100% 9px no-repeat,
+    linear-gradient(var(--kb-line), var(--kb-line)) 0 52px / 82% 9px no-repeat;
+}
+.kb-page #toast {
+  max-width: min(440px, 90vw);
+  width: max-content;
+  overflow-wrap: anywhere;
+  font-size: var(--kb-ui);
+  background: var(--kb-text);
+  color: var(--kb-paper);
+  border-radius: var(--kb-radius);
+  bottom: calc(var(--kb-bottom, 0px) + var(--kb-gap));
+  padding: 10px 16px;
+  box-shadow: var(--kb-shadow);
+}
+.kb-page #top h1 {
+  font-size: 22px;
+  letter-spacing: 0;
+}
+.kb-page .kb :is(.kb-g-actions, .kb-g-grid, .kb-stats article, .kb-stats nav) {
+  border-radius: var(--kb-panel-radius);
+}
+.kb-page .kb .kb-g-actions {
+  border: 0;
+  background: none;
+  padding: 0;
+}
+.kb-page .kb .kb-s-totals {
+  gap: 0;
+}
+.kb-page .kb .kb-s-totals > * {
+  background: transparent;
+  border-bottom: 1px solid var(--kb-line);
+  border-radius: 0;
+}
+.kb-page .kb .kb-s-totals b {
+  font-size: 21px;
+}
+.kb-page .kb .kb-s-totals button {
+  color: var(--kb-accent);
+}
+@media (max-width: 800px), (max-width: 980px) and (max-height: 500px), (pointer: coarse) and (max-width: 1280px) {
+  body.kb-page {
+    --kb-control: 44px;
+    --kb-icon: 18px;
+    --kb-gap: 12px;
+  }
+  .kb-page .kb .kb-icons label {
+    width: 44px;
+    height: 44px;
+  }
+  .kb-page .kb .kb-icons {
+    gap: 4px;
+    display: grid;
+    grid-template-columns: repeat(3, 44px);
+  }
+  .kb-page .kb .kb-look input[type='color'] {
+    height: 44px;
+  }
+  .kb-page .kb dialog:has(.kb-look) {
+    padding: 16px;
+  }
+  .kb-page .kb :is(.kb-graph, .kb-stats) button {
+    min-height: 44px;
+  }
+  .kb-page .kb .kb-g-zoom button {
+    min-width: 44px;
+  }
+  .kb-page .kb .kb-g-actions label {
+    min-height: 44px;
+  }
+  .kb-page .kb .kb-g-actions select {
+    min-height: 44px;
+  }
+  .kb-page .kb .kb-g-grid input[type='search'] {
+    min-height: 44px;
+  }
+  .kb-page .kb .kb-s-calendar button {
+    min-width: 0;
+    padding: 0;
+  }
+  .kb-page .kb :is(.kb-graph, .kb-stats) {
+    padding-bottom: var(--kb-gap);
+  }
+  .kb-page .kb .kb-status {
+    padding-block: 30px;
+  }
+  .kb-page #bottom .active {
+    box-shadow: inset 0 2px var(--kb-accent);
+  }
+  .kb-page #toast {
+    bottom: calc(max(var(--kb-bottom, 0px), env(safe-area-inset-bottom, 0px)) + 12px);
+  }
+}
+.kb-page:has(.kb-undo-delete) #toast {
+  bottom: calc(var(--kb-bottom, 0px) + 84px);
+}
+@media (prefers-reduced-motion: reduce) {
+  body.kb-page :is(.kb, .kb *, #side, #top, #bottom, #toast) {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}
+@media (forced-colors: active) {
+  .kb-page .kb :is([aria-pressed='true'], [aria-current='page'], [aria-selected='true']) {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}

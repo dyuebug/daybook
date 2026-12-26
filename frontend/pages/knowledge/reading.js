@@ -10,6 +10,77 @@ export function reading(root, { id, instanceId, userId }, overlay, signal) {
   const body = preview.querySelector('.kb-body')
   const attachments = attachmentView(root, overlay, signal)
   const outline = root.querySelector('.kb-outline')
+  const assistant = root.querySelector('[data-kb=ask]')
+  const cached = root.classList.contains('kb-cached')
+  outline.innerHTML = `<b>${icon('list', 16)}文档大纲</b>
+    <div class="kb-toc"></div>
+    <div class="kb-doc-inspector">
+      <details open><summary>文档信息</summary>
+        <dl><dt>创建</dt><dd data-doc-created></dd>
+          <dt>更新</dt><dd data-doc-updated></dd>
+          <dt>版本</dt><dd data-doc-version></dd></dl>
+        ${cached ? '' : '<div class="kb-side-tags" aria-label="文档标签"></div>'}
+      </details>
+      <div class="kb-side-links"></div>
+      ${assistant && !assistant.hidden ? `<a href="#knowledge/qa" class="kb-side-ask">${icon('brain',16)}AI 知识助手</a>` : ''}
+    </div>`
+  const toc = outline.querySelector('.kb-toc')
+  const tags = outline.querySelector('.kb-side-tags')
+  const sideLinks = outline.querySelector('.kb-side-links')
+  outline.querySelector('.kb-side-ask')?.addEventListener('click', (event) => {
+    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
+    event.preventDefault()
+    assistant.click()
+  }, { signal })
+  if (tags) root.addEventListener('kb-tags-updated', (event) => {
+    tags.replaceChildren()
+    for (const name of event.detail) {
+      const tag = document.createElement('span')
+      tag.textContent = name
+      tags.append(tag)
+    }
+    if (!tags.childElementCount) tags.textContent = '暂无标签'
+  }, { signal })
+  function metadata(doc) {
+    const date = (value) => value ? new Date(value).toLocaleDateString('zh-CN') : '—'
+    outline.querySelector('[data-doc-created]').textContent = date(doc.createdAt)
+    outline.querySelector('[data-doc-updated]').textContent = date(doc.updatedAt)
+    outline.querySelector('[data-doc-version]').textContent = 'v' + doc.revision
+  }
+  // 从正文关联面板复用已校验的目标和跳转动作，不再请求或拼接新的关系。
+  function relations(groups, follow) {
+    const expanded = new Set(Array.from(sideLinks.querySelectorAll('details[open]'), (el) => el.dataset.group))
+    const initial = !sideLinks.hasChildNodes()
+    sideLinks.replaceChildren()
+    if (cached) return
+    for (const [name, rows] of groups) {
+      const docs = new Map()
+      for (const row of rows) {
+        if (row.item.id && !row.item.broken && !docs.has(row.item.id)) docs.set(row.item.id, row)
+      }
+      if (!docs.size) continue
+      const details = document.createElement('details')
+      details.dataset.group = name
+      details.open = initial || expanded.has(name)
+      const summary = document.createElement('summary')
+      summary.textContent = name + ' · ' + docs.size
+      details.append(summary)
+      for (const row of docs.values()) {
+        const { item } = row
+        const link = document.createElement('a')
+        link.href = '#knowledge/' + encodeURIComponent(item.bookId) + '/' + encodeURIComponent(item.id)
+        link.textContent = item.title
+        link.title = [item.book, item.path, item.title].filter(Boolean).join(' / ')
+        link.onclick = (event) => {
+          if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
+          event.preventDefault()
+          follow(row)
+        }
+        details.append(link)
+      }
+      sideLinks.append(details)
+    }
+  }
   const key = ['progress', instanceId, userId, id].join('.')
   let headings = [],
     active = -1,
@@ -76,8 +147,8 @@ export function reading(root, { id, instanceId, userId }, overlay, signal) {
     const index = end ? headings.length - 1 : Math.max(0, low - 1)
     if (index === active) return
     active = index
-    outline.querySelector('[aria-current]')?.removeAttribute('aria-current')
-    const current = outline.querySelector('[data-section="' + index + '"]')
+    toc.querySelector('[aria-current]')?.removeAttribute('aria-current')
+    const current = toc.querySelector('[data-section="' + index + '"]')
     current.setAttribute('aria-current', 'location')
     if (
       current.offsetTop < outline.scrollTop ||
@@ -123,7 +194,7 @@ export function reading(root, { id, instanceId, userId }, overlay, signal) {
         (h, i) =>
           `<button type="button" data-section="${i}" style="--depth:${Number(h.tagName[1]) - level}">${esc(h.textContent.trim() || '无标题')}</button>`,
       )
-      outline.innerHTML = `<b>${icon('list', 16)}文档大纲</b>` + (items.join('') || '<small>暂无大纲</small>')
+      toc.innerHTML = items.join('') || '<small>暂无大纲</small>'
       active = -1
     }
     if (read) preview.scrollTop = distance() * fraction
@@ -187,13 +258,15 @@ export function reading(root, { id, instanceId, userId }, overlay, signal) {
       `<div class="kb-heading"><h2>文档大纲</h2>${button('cancel', 'x', '关闭大纲')}</div><div class="kb-section-list"></div>`,
     )
     const list = overlay.dialog.querySelector('.kb-section-list')
-    for (const item of outline.querySelectorAll('button,small')) list.append(item.cloneNode(true))
+    for (const item of toc.querySelectorAll('button,small')) list.append(item.cloneNode(true))
     list.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest' })
   }
   preview.addEventListener('scroll', scroll, { signal, passive: true })
   outline.addEventListener('click', jump, { signal })
   overlay.dialog.addEventListener('click', jump, { signal })
   window.addEventListener('resize', schedule, { signal })
+  const resize = window.ResizeObserver && new ResizeObserver(schedule)
+  resize?.observe(body)
   window.addEventListener('pagehide', persist, { signal })
   document.addEventListener(
     'visibilitychange',
@@ -205,8 +278,9 @@ export function reading(root, { id, instanceId, userId }, overlay, signal) {
   signal.addEventListener('abort', () => {
     clearTimeout(timer)
     cancelAnimationFrame(frame)
+    resize?.disconnect()
     persist()
     outline.innerHTML = `<b>${icon('list', 16)}文档大纲</b><small>暂无大纲</small>`
   })
-  return { draw, show, locate, section, jumpTo }
+  return { draw, show, locate, section, jumpTo, metadata, relations }
 }

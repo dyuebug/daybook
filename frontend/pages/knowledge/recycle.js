@@ -18,12 +18,12 @@ function row(item, index) {
       : ''
   const location = kind === 'book' ? '' : `<small>原位置 · ${esc(path(item))}</small>`
   return `<li data-entry="${index}">
-    <input type="checkbox" aria-label="选择${esc(name)}">
+    <label><input type="checkbox" aria-label="选择${esc(name)}"></label>
     <div class="kb-bin-info">
       <div><span>${kinds[kind]}</span><time>${esc(new Date(deletedAt).toLocaleString('zh-CN'))}</time></div>
       <strong>${esc(name)}</strong>${location}${hint ? '<small>' + hint + '</small>' : ''}
     </div>
-    <div class="kb-bin-buttons">
+    <div class="kb-bin-buttons" role="group" aria-label="${esc(name)} 的回收站操作">
       ${action('view', '查看')}
       ${blocked ? '' : action('restore', '恢复')}
       ${movable(item) ? action('choose', '恢复到…') : ''}
@@ -47,7 +47,7 @@ export async function recycle({ root, request, overlay, signal, problem }) {
     </div>
     <div class="kb-bin-path" hidden>${action('up', icon('arrow-left', 16) + '上一级')}<bdi></bdi></div>
     <div class="kb-bin-bulk">
-      <label><input type="checkbox" data-select>全选本页</label><small></small>
+      <label><input type="checkbox" data-select>全选已加载项</label><small aria-live="polite"></small>
       ${action('restore', '批量恢复')}${action('choose', '恢复到…')}${action('purge', '永久删除')}
     </div>
     <ul></ul><div role="status"></div>`
@@ -110,11 +110,12 @@ export async function recycle({ root, request, overlay, signal, problem }) {
         ? action('more', '加载更多')
         : items.length
           ? ''
-          : current
-            ? '这里没有符合条件的内容'
-            : search.value || filter.value
-              ? '未找到匹配内容'
+          : search.value || filter.value
+            ? '未找到匹配内容 ' + action('reset', '清除筛选')
+            : current
+              ? '此目录没有已删除的内容'
               : '回收站为空'
+      find('[data-bin=empty]').disabled = !items.length && !search.value && !filter.value && !current
     } catch (e) {
       if (seq !== generation || !valid()) return
       status.innerHTML = '加载失败 ' + action(more ? 'more' : 'retry', '重试')
@@ -204,6 +205,10 @@ export async function recycle({ root, request, overlay, signal, problem }) {
   }
   async function act(control) {
     const key = control.dataset.bin
+    if (key === 'reset') {
+      search.focus()
+      return reset()
+    }
     if (key === 'up') {
       trail.pop()
       return reset()

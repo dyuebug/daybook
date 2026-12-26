@@ -61,13 +61,14 @@ function layout(id) {
     <div class="kb-preview" tabindex="0" aria-label="文档内容">
       <div class="kb-paper">
         <div class="kb-title"><h2></h2>${button('more', 'ellipsis', '文档操作', id)}</div>
-        <div class="kb-meta">${icon('clock-3', 14)}<time></time><span></span>
+        <div class="kb-meta">${icon('clock-3', 14)}<time></time><span class="kb-read-count"></span>
+        <div class="kb-doc-actions" role="group" aria-label="复制、离线与导出">
           <button type="button" data-links="copy" title="复制当前文档的内部链接">${icon('link-2', 16)}复制内链</button>
           ${control('source-copy', 'copy', '复制源码')}
           <button type="button" data-kb="cache">加入离线阅读</button>
           <button type="button" data-kb="offline">离线阅读<span class="kb-local-state"></span></button>
           ${control('markdown', 'download', 'Markdown')}
-          ${control('export', 'download', '导出 ZIP')}</div>
+          ${control('export', 'download', '导出 ZIP')}</div></div>
         <div class="kb-body"></div>
         <p class="kb-blank">这篇文档还没有正文。点击「编辑」开始写作。</p>
         <div class="kb-related" aria-label="知识关联"></div>
@@ -91,6 +92,7 @@ export function openEditor(root, doc, request, overlay, onSaved, visit, onLinked
   const status = find('.kb-save-state')
   const warning = find('.kb-warning')
   const sections = reading(root, doc, overlay, signal)
+  sections.metadata(doc)
   const small = matchMedia(
     '(max-width: 800px), (max-width: 980px) and (max-height: 500px), (pointer: coarse) and (max-width: 1280px)',
   )
@@ -131,6 +133,7 @@ export function openEditor(root, doc, request, overlay, onSaved, visit, onLinked
     composing: () => composing,
     send: (file, abort) => sendAttachment(doc, file, abort),
     onChange: state,
+    onInserted: () => toast('附件已上传并插入正文'),
   })
   const pending = () => saving || composing || conflict || uncertain || uploads.pending() || changed()
   const drafts = draftStore(doc, (message) => {
@@ -175,15 +178,11 @@ export function openEditor(root, doc, request, overlay, onSaved, visit, onLinked
       : reconnect && !root.classList.contains('kb-cached')
         ? '等待重新连接'
         : ''
-    status.textContent = saving
-      ? '保存中…'
-      : conflict
-        ? '版本冲突'
-        : !warning.hidden
-          ? '保存失败'
-          : dirty
-            ? '未保存'
-            : '已保存 · ' + time()
+    const phase = saving ? 'saving' : conflict ? 'conflict' : !warning.hidden ? 'failed' : dirty ? 'dirty' : 'saved'
+    const label = phase === 'saved' ? '已保存 · ' + time() :
+      { saving:'保存中…', conflict:'版本冲突', failed:'保存失败', dirty:'未保存' }[phase]
+    if (status.dataset.state !== phase) status.dataset.state = phase
+    if (status.textContent !== label) status.textContent = label
     action('retry').hidden = conflict
     action('copy').hidden = action('latest').hidden = !conflict
     if (missing) action('latest').hidden = true
@@ -195,7 +194,7 @@ export function openEditor(root, doc, request, overlay, onSaved, visit, onLinked
     action('save').disabled = saving || conflict || !dirty
     action('save').hidden = mode === 'read' && !dirty && !saving
     find('.kb-editor-info').hidden = mode === 'read' && !dirty && !saving
-    find('.kb-meta span').textContent = dirty ? '未保存草稿' : find('.kb-count').textContent
+    find('.kb-read-count').textContent = dirty ? '未保存草稿' : find('.kb-count').textContent
   }
   function update() {
     if (composing) return
@@ -283,6 +282,7 @@ export function openEditor(root, doc, request, overlay, onSaved, visit, onLinked
   }
   function baseline(saved) {
     doc = saved
+    sections.metadata(doc)
     missing = reconnect = false
     find('.kb-cache-stamp').textContent = ''
     original = normalize(doc.body)
@@ -315,6 +315,7 @@ export function openEditor(root, doc, request, overlay, onSaved, visit, onLinked
     if (conflict) warn('草稿版本冲突，自动保存已暂停。')
     switchMode('edit')
     input()
+    if (!conflict) toast('已恢复本地草稿')
   }
   function useServer(remote) {
     uploads.clear()

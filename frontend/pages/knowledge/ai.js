@@ -14,7 +14,7 @@ function modelRow(m, state) {
     <div class="kb-ai-line"><strong>${esc(m.name)}</strong>${chosen ? '<span>默认</span>' : ''}
       <small>${m.local ? '本机' : '远程'} · ${providers[m.provider]} · ${esc(m.model)}</small></div>
     <small>${esc(m.baseUrl)} · ${m.stream ? '流式' : '普通'}输出 · ${m.apiKeySet ? '已设置密钥' : '无密钥'}</small>
-    <div class="kb-ai-line">
+    <div class="kb-ai-line" role="group" aria-label="${esc(m.name)} 的模型操作">
       <button data-ai="test" class="line" ${state.enabled ? '' : 'disabled'}>测试连接</button>
       <button data-ai="cancel" class="line" hidden>取消测试</button>
       ${chosen ? '' : '<button data-ai="default">设为默认</button>'}
@@ -132,6 +132,7 @@ export function aiSettings() {
       panel.inert = true
       if (editor) editor.inert = true
       const status = (editor || panel).querySelector('output')
+      delete status.dataset.error
       status.textContent = '正在保存…'
       try {
         const result = await request('ai/settings', { ...change, revision: state.revision })
@@ -143,6 +144,7 @@ export function aiSettings() {
         if (!active()) return
         if (e.message === 'PAIR') return problem(e)
         const output = editor?.isConnected ? status : panel.querySelector('output')
+        output.dataset.error = 'true'
         output.textContent = e instanceof TypeError ? '连接失败，请刷新页面核对保存结果。' : e.message
       } finally {
         panel.inert = false
@@ -161,9 +163,12 @@ export function aiSettings() {
       const output = row.querySelector('output')
       const button = row.querySelector('[data-ai=test]')
       const stop = row.querySelector('[data-ai=cancel]')
+      const focused = document.activeElement === button
       for (const item of panel.querySelectorAll('button')) item.disabled = item !== stop
       button.hidden = true
       stop.hidden = false
+      if (focused) stop.focus({ preventScroll: true })
+      delete output.dataset.error
       output.textContent = '正在测试连接…'
       try {
         const data = { id: m.id, revision: state.revision, confirmRemote: !m.local }
@@ -175,6 +180,7 @@ export function aiSettings() {
       } catch (e) {
         if (!active()) return
         if (e.message === 'PAIR') return problem(e)
+        if (!attempt.signal.aborted || attempt.signal.reason === 'timeout') output.dataset.error = 'true'
         if (attempt.signal.aborted)
           output.textContent = attempt.signal.reason === 'timeout' ? '测试超时，请重试。' : '测试已取消'
         else output.textContent = e instanceof TypeError ? '测试连接中断，请重试。' : e.message
@@ -182,9 +188,11 @@ export function aiSettings() {
         clearTimeout(timer)
         signal.removeEventListener('abort', cancel)
         if (testing === attempt) testing = null
+        const restore = document.activeElement === stop
         stop.hidden = true
         button.hidden = false
         for (const item of panel.querySelectorAll('button')) item.disabled = false
+        if (active() && restore) button.focus({ preventScroll: true })
       }
     }
 

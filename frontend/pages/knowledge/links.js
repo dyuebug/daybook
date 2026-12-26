@@ -37,7 +37,7 @@ function groupRows(title, direction, items, rows) {
       .map((entry) => {
         const occurrenceIndex = occurrences.get(entry.raw) || 0
         occurrences.set(entry.raw, occurrenceIndex + 1)
-        const index = rows.push({ item: entry, incoming: direction === 'incoming', occurrenceIndex }) - 1
+        const index = rows.push({ item: entry, direction, incoming: direction === 'incoming', occurrenceIndex }) - 1
         const text = esc(occurrence(entry))
         if (entry.broken || direction === 'related') return '<small>' + text + '</small>'
         return `<button type="button" data-links="open" data-index="${index}" class="kb-link-context" title="${esc(tooltip(entry))}">${text}</button>`
@@ -165,6 +165,7 @@ export function bindLinks(options) {
       const data = await request(query('links', { id: doc.id }))
       if (epoch !== seq || signal.aborted) return
       if (data.sourceRevision && data.sourceRevision !== doc.revision) {
+        sections.relations([], open)
         panel.innerHTML = heading + '<small>文档已在其他位置更改，请重新打开后查看关联。</small>'
         return
       }
@@ -188,6 +189,11 @@ export function bindLinks(options) {
         groupRows('反向引用', 'incoming', incoming, rows) +
         groupRows('相关文档', 'related', related, rows)
       panel.innerHTML = heading + (html || '<small>暂无关联。在正文中输入 [[ 选择要引用的文档。</small>')
+      sections.relations([
+        ['引用文档', rows.filter((row) => row.direction === 'outgoing')],
+        ['反向引用', rows.filter((row) => row.direction === 'incoming')],
+        ['相关文档', rows.filter((row) => row.direction === 'related')],
+      ], open)
       if (outgoing.some((item) => !item.broken))
         panel.insertAdjacentHTML(
           'beforeend',
@@ -195,7 +201,10 @@ export function bindLinks(options) {
         )
       decorate()
     } catch (e) {
-      if (epoch === seq && !signal.aborted) panel.innerHTML = heading + '<small>无法加载关联，请重试。</small>'
+      if (epoch === seq && !signal.aborted) {
+        sections.relations([], open)
+        panel.innerHTML = heading + '<small>无法加载关联，请重试。</small>'
+      }
     }
   }
   let first = true

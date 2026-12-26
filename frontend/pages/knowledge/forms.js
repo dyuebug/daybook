@@ -49,7 +49,7 @@ export function nodeForm(title, name, parent, hint) {
 
 export function nodeMenu(node) {
   const action = (key, glyph, label) => button(key, glyph, label, node.id, true)
-  return `<div class="kb-context"><small>${esc(node.title)}</small>
+  return `<div class="kb-context" role="group" aria-label="节点操作"><small title="${esc(node.title)}">${esc(node.title)}</small>
     ${node.kind === 'folder' ? action('new-doc', 'file-plus', '新建文档') + action('new-folder', 'folder-plus', '新建子目录') : ''}
     ${action('rename', 'pencil-line', '重命名')}${action('move', 'folder-input', '移动到…')}
     ${action('copy-node', 'copy', '创建副本')}
@@ -88,10 +88,12 @@ export async function movePicker(dialog, books, node, request, onMove, failure, 
     save.disabled = true
     beforeId.disabled = true
     beforeId.replaceChildren()
+    const location = stack.length ? stack.map((n) => n.title).join(' / ') : '根目录'
+    path.title = location
     path.innerHTML =
       (stack.length ? button('parent', 'arrow-left', '返回上一级') : icon('folder', 16)) +
       '<b>' +
-      esc(stack.at(-1)?.title || '根目录') +
+      esc(location) +
       '</b>'
     dest.textContent = '正在读取目录…'
     try {
@@ -121,6 +123,7 @@ export async function movePicker(dialog, books, node, request, onMove, failure, 
     stack = []
     load()
   }
+  bookId.focus()
   target.onclick = (e) => {
     const btn = e.target.closest('button')
     if (!btn) return

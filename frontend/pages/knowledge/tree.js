@@ -83,21 +83,27 @@ export class Directory {
 
   rows(active, parentId = '', depth = 0, draggable = !matchMedia('(pointer: coarse)').matches) {
     const nodes = this.levels.get(parentId)?.nodes || []
+    if (parentId && !nodes.length)
+      return `<div class="kb-empty-branch" role="presentation" style="--indent:${Math.min(7, depth) * 13}px">
+        <span>空目录</span>${button('new-doc', 'file-plus', '在此新建文档', parentId)}
+      </div>`
     return nodes
-      .map((n) => {
+      .map((n, index) => {
         const folder = n.kind === 'folder'
         const open = folder && this.expanded.has(n.id)
         const title = esc(n.title)
         const id = esc(n.id)
         return `<div class="kb-node" data-id="${id}" data-kind="${n.kind}" draggable="${draggable}"
         style="--indent:${Math.min(7, depth) * 13}px" aria-level="${depth + 1}" role="treeitem"
+        aria-label="${title}" aria-posinset="${index + 1}" aria-setsize="${nodes.length}"
         ${folder ? 'aria-expanded="' + open + '"' : ''} ${n.id === active ? 'aria-current="page"' : ''}>
-        <button type="button" data-kb="select" data-id="${id}" title="${title}" aria-label="${title}">
+        <button type="button" data-kb="select" data-id="${id}" title="${title}" aria-label="${title}" tabindex="-1"
+          ${folder ? 'aria-expanded="' + open + '"' : ''}>
           ${folder ? icon(open ? 'chevron-down' : 'chevron-right', 14) : '<i></i>'}
           ${icon(folder ? (open ? 'folder-open' : 'folder') : 'file-text', 16)}
           <span>${title}</span>
         </button>
-        ${button('more', 'ellipsis', '更多操作', n.id)}
+        <button type="button" data-kb="more" data-id="${id}" title="更多操作" aria-label="更多操作 · ${title}" tabindex="-1" aria-haspopup="dialog">${icon('ellipsis', 17)}</button>
       </div>${open ? this.rows(active, n.id, depth + 1, draggable) : ''}`
       })
       .join('')

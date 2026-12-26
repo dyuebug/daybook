@@ -36,7 +36,9 @@ export function mountQA({ root, request, overlay, signal: parent, openResult, pr
   const field = control('question')
   const historyBox = control('history')
   const compact = matchMedia('(max-width: 900px), (max-height: 500px)')
-  const narrow = () => doc || compact.matches
+  const narrow = () => !!doc || el.classList.contains('qa-small')
+  const main = find('.qa-main')
+  let sourceOpener
   const home = knowledgeScope()
   const preferenceKey = 'qaHistory.' + home?.userId + '.' + home?.instanceId
   let settings,
@@ -82,9 +84,16 @@ export function mountQA({ root, request, overlay, signal: parent, openResult, pr
   function dismiss(after) {
     if (!layer || !overlay.popView('qa-drawer', after)) after?.()
   }
-  function drawer(name) {
+  function announceHistory() {
+    const visible = narrow() ? layer === 'history' : !el.classList.contains('qa-hide-history')
+    control('sessions').setAttribute('aria-expanded', String(visible))
+  }
+  function drawer(name, opener) {
     if (!narrow()) {
       el.classList.toggle('qa-hide-' + name, name === 'history' && !el.classList.contains('qa-hide-history'))
+      if (name === 'evidence') sourceOpener = opener
+      announceHistory()
+      if (!el.classList.contains('qa-hide-' + name)) find('.qa-' + name + ' button').focus()
       return
     }
     if (!layer)
@@ -93,26 +102,37 @@ export function mountQA({ root, request, overlay, signal: parent, openResult, pr
         () => {
           layer = ''
           delete el.dataset.drawer
+          main.inert = false
+          announceHistory()
+          if (!signal.aborted && el.isConnected) opener.focus({ preventScroll: true })
         },
         signal,
       )
     layer = name
     el.dataset.drawer = name
+    main.inert = true
+    announceHistory()
+    find('.qa-' + name + ' button').focus({ preventScroll: true })
   }
   function fit() {
-    el.classList.toggle('qa-small', compact.matches)
+    el.classList.toggle('qa-small', compact.matches || el.clientWidth < 840)
+    announceHistory()
     const viewport = window.visualViewport
     const top = doc ? 0 : Math.max(0, el.getBoundingClientRect().top - (viewport?.offsetTop || 0))
-    el.style.setProperty(
-      '--qa-height',
-      Math.floor((viewport?.height || innerHeight) - top - (narrow() ? 0 : 16)) + 'px',
-    )
+    const available = Math.floor((viewport?.height || innerHeight) - top - (narrow() ? 0 : 16))
+    el.classList.toggle('qa-short', available < 400)
+    el.style.setProperty('--qa-height', available + 'px')
     if (doc) el.style.top = (viewport?.offsetTop || 0) + 'px'
     if (!narrow() && layer) dismiss()
   }
   for (const source of [window, window.visualViewport]) source?.addEventListener('resize', fit, { signal })
   window.visualViewport?.addEventListener('scroll', fit, { signal })
   compact.addEventListener('change', fit, { signal })
+  if (window.ResizeObserver) {
+    const observer = new ResizeObserver(fit)
+    observer.observe(el)
+    signal.addEventListener('abort', () => observer.disconnect(), { once: true })
+  }
   fit()
 
   function scope() {
@@ -333,7 +353,11 @@ export function mountQA({ root, request, overlay, signal: parent, openResult, pr
     if (key === 'stop') return running?.abort()
     if (key === 'dismiss') {
       if (layer) return dismiss()
-      el.classList.add(button.closest('.qa-history') ? 'qa-hide-history' : 'qa-hide-evidence')
+      const history = button.closest('.qa-history')
+      el.classList.add(history ? 'qa-hide-history' : 'qa-hide-evidence')
+      announceHistory()
+      const target = !history && sourceOpener?.isConnected ? sourceOpener : control('sessions')
+      target.focus({ preventScroll: true })
       return
     }
     if (loading || running || !settings) return
@@ -349,7 +373,7 @@ export function mountQA({ root, request, overlay, signal: parent, openResult, pr
       case 'delete':
         return changeSession(id, key === 'delete')
       case 'sessions':
-        return drawer('history')
+        return drawer('history', button)
       case 'choose':
         return choose()
       case 'policy':
@@ -360,7 +384,7 @@ export function mountQA({ root, request, overlay, signal: parent, openResult, pr
         return send(turn.question, index)
       case 'sources':
         showSources(turn)
-        return drawer('evidence')
+        return drawer('evidence', button)
       case 'source':
         return openSource(displayed.sources[button.dataset.index])
       case 'citation':

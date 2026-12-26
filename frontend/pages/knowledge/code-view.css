@@ -1,7 +1,7 @@
 .kb .kb-body .kb-code {
   min-width: 0;
   max-width: 100%;
-  margin-bottom: 1em;
+  margin-block: var(--kb-paragraph, 1em);
 }
 .kb .kb-body .kb-code .kb-code-strip { display: contents; }
 .kb .kb-body .kb-code .kb-code-strip button { order: 1; }
@@ -28,6 +28,7 @@
   color: var(--kb-accent);
   padding: 0 9px;
   min-height: 34px;
+  border-radius: 6px;
   flex: none;
 }
 .kb .kb-body .kb-code-header [aria-pressed=true] {
@@ -42,7 +43,7 @@
   overscroll-behavior-x: contain;
 }
 .kb .kb-body .kb-code pre code { display: block; white-space: pre; }
-.kb .kb-body .kb-code-wrap pre code { white-space: pre-wrap; overflow-wrap: anywhere; }
+.kb .kb-body .kb-code.kb-code-wrap pre code { white-space: pre-wrap; overflow-wrap: anywhere; }
 .kb .kb-body .kb-code-lines pre code {
   counter-reset: kb-line;
   padding-left: 6ch;

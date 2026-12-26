@@ -167,12 +167,22 @@ export function bindEditorTools(editor, toggleFull, withEditor) {
       source.setSelectionRange(selectionStart, selectionEnd, selectionDirection)
     }
   }
-  const choices = { font: [14, 15, 16, 17, 18, 20, 22, 24, 28, 32], width: [620, 720, 820, 910, 1024, 1200, 1440] }
-  function apply(key, value) {
-    if (!choices[key].includes(value)) return
-    reader.style.setProperty('--kb-user-' + key, value + 'px')
+  const sizes = [14, 15, 16, 17, 18, 20, 22, 24, 28, 32]
+  const choices = {
+    readFont: sizes,
+    width: [620, 720, 820, 910, 1024, 1200, 1440],
+    leading: [1.55, 1.7, 1.85, 2, 2.2],
+    font: sizes,
+    codeFont: [12, 13, 14, 15, 16, 17, 18, 20, 22, 24],
+    density: ['comfortable', 'compact'],
   }
-  for (const key of Object.keys(choices)) apply(key, preference(key, null))
+  const defaults = { readFont: 16, width: 820, leading: 1.85, font: 16, codeFont: 14, density: 'comfortable' }
+  function apply(key, value) {
+    if (!choices[key].includes(value)) value = defaults[key]
+    if (key === 'density') document.body.classList.toggle('kb-compact', value === 'compact')
+    else reader.style.setProperty('--kb-user-' + key, key === 'leading' ? value : value + 'px')
+  }
+  for (const key of Object.keys(choices)) apply(key, preference(key, defaults[key]))
   signal.addEventListener(
     'abort',
     () => {
@@ -199,6 +209,20 @@ export function bindEditorTools(editor, toggleFull, withEditor) {
     })
   }
   const openTemplates = () => pickTemplate(editor, insert)
+  // 部分浏览器关闭原生对话框时会将输入光标重置为开头，先于后续插入操作恢复选区。
+  function preserveSelection() {
+    const field = document.activeElement
+    if (field !== source && field !== title) return
+    const { value, selectionStart, selectionEnd, selectionDirection, scrollTop, scrollLeft } = field
+    function restore() {
+      if (field.value !== value || composing()) return
+      field.setSelectionRange(selectionStart, selectionEnd, selectionDirection)
+      field.scrollTop = scrollTop
+      field.scrollLeft = scrollLeft
+    }
+    field.addEventListener('focus', restore, { once: true, signal })
+    overlay.dialog.addEventListener('close', () => field.removeEventListener('focus', restore), { once: true, signal })
+  }
   function execute(key) {
     if (signal.aborted || composing()) return
     if (key === 'focus') return focusMode(!work.classList.contains('kb-focus'))
@@ -216,8 +240,15 @@ export function bindEditorTools(editor, toggleFull, withEditor) {
     }
   }
   function show() {
-    const select = (key, initial) =>
-      `<select name="${key}">${choices[key].map((n) => `<option value="${n}" ${n === preference(key, initial) ? 'selected' : ''}>${n} px</option>`).join('')}</select>`
+    function select(key, label) {
+      const initial = preference(key, defaults[key])
+      const options = choices[key].map((n) => {
+        const text = key === 'density' ? (n === 'compact' ? '紧凑' : '舒适') : n + (key === 'leading' ? ' 倍' : ' px')
+        return `<option value="${n}" ${n === initial ? 'selected' : ''}>${text}</option>`
+      })
+      return `<label>${label}<select name="${key}">${options.join('')}</select></label>`
+    }
+    preserveSelection()
     overlay.show(`<section class="kb-edit-tools">
       <div class="kb-heading"><h2>文档工具</h2>${button('cancel', 'x', '关闭')}</div>
       <div class="kb-extra-grid">${tools
@@ -228,7 +259,13 @@ export function bindEditorTools(editor, toggleFull, withEditor) {
           return `<button type="button" data-extra="${key}">${active ? '退出' : ''}${name}</button>`
         })
         .join('')}</div>
-      <div class="kb-extra-grid"><label>编辑字号${select('font', 16)}</label><label>阅读宽度${select('width', 820)}</label></div>
+      <div class="kb-heading"><h3>阅读与编辑</h3><button type="button" data-defaults>恢复默认</button></div>
+      <div class="kb-extra-grid kb-typesetting">
+        ${select('readFont','阅读字号')}${select('width','阅读宽度')}
+        ${select('leading','阅读行距')}${select('density','布局密度')}
+        ${select('font','编辑字号')}${select('codeFont','代码字号')}
+      </div>
+      <small>显示偏好在本机生效，不改变文档内容。</small>
       <details><summary>编辑快捷键</summary>
       <p>Ctrl + S 保存　 Ctrl + Z 撤销　 Ctrl + Y 重做</p>
       <p>Ctrl + B 加粗　 Ctrl + I 斜体　 Ctrl + K 插入链接</p>
@@ -239,8 +276,16 @@ export function bindEditorTools(editor, toggleFull, withEditor) {
     const box = overlay.dialog.firstElementChild
     box.onchange = (e) => {
       const { name, value } = e.target
-      apply(name, Number(value))
-      remember(name, Number(value))
+      const next = name === 'density' ? value : Number(value)
+      apply(name, next)
+      remember(name, next)
+    }
+    box.querySelector('[data-defaults]').onclick = () => {
+      for (const select of box.querySelectorAll('.kb-typesetting select')) {
+        select.value = defaults[select.name]
+        apply(select.name, defaults[select.name])
+        remember(select.name, defaults[select.name])
+      }
     }
     box.onclick = (e) => {
       const key = e.target.closest('[data-extra]')?.dataset.extra

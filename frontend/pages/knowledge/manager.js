@@ -32,7 +32,7 @@ function row(a) {
   return `<li data-id="${a.id}">
  <label><input type="checkbox" aria-label="选择 ${esc(a.name)}" ${a.eligible ? '' : 'disabled'}></label>
  <div><bdi>${esc(a.name)}</bdi><small>${a.ext.toUpperCase()} · ${fileSize(a.size)} · ${new Date(a.createdAt).toLocaleString('zh-CN')}</small><small>${state}</small></div>
- <nav>${a.orphan ? '' : '<button data-manage="refs">查看引用</button>'}
+ <nav aria-label="${esc(a.name)} 的操作">${a.orphan ? '' : '<button data-manage="refs">查看引用</button>'}
  ${a.pending ? '' : '<button data-manage="download">下载</button><button data-manage="copy">复制引用</button>'}
  ${a.eligible ? '<button data-manage="delete">' + (a.pending ? '重试删除' : '删除') + '</button>' : ''}</nav></li>`
 }
@@ -57,7 +57,9 @@ export function attachmentManager(root, request, overlay, signal, problem, filte
     const remove = find('[data-manage=batch]')
     remove.disabled = !n
     remove.textContent = '删除所选（' + n + '）'
-    find('[data-all]').checked = !!n && n === files.filter((a) => a.eligible).length
+    const all = find('[data-all]')
+    all.checked = !!n && n === files.filter((a) => a.eligible).length
+    all.indeterminate = !!n && !all.checked
   }
   async function refresh() {
     const id = ++seq
@@ -85,12 +87,13 @@ export function attachmentManager(root, request, overlay, signal, problem, filte
       ]
         .map(([label, n]) => `<div>${label}<strong>${n}</strong></div>`)
         .join('')
+      const narrowed = !!(params.get('q') || params.get('type'))
       result.innerHTML = `<p>上传或解除引用后保护 7 天。回收站和历史版本中的引用也会保留。</p>
-   <div><label><input type="checkbox" data-all ${files.some((a) => a.eligible) ? '' : 'disabled'}>本页可清理项</label>
+   <div ${files.length ? '' : 'hidden'}><label><input type="checkbox" data-all ${files.some((a) => a.eligible) ? '' : 'disabled'}>全选本页可清理项</label>
    <button data-manage="batch"></button></div>
    <ul>${files.map(row).join('')}</ul>
-   ${files.length ? '' : '<p class="kb-status">暂无符合条件的附件</p>'}
-   <footer><button data-manage="prev" ${offset ? '' : 'disabled'}>上一页</button>
+   ${files.length ? '' : '<p class="kb-status">' + (narrowed ? '暂无符合条件的附件 <button data-manage="reset">清除筛选</button>' : '还没有附件。编辑文档或快速笔记时可插入图片和文件。') + '</p>'}
+   <footer ${files.length ? '' : 'hidden'}><button data-manage="prev" ${offset ? '' : 'disabled'}>上一页</button>
    共 ${data.count} 项 · 第 ${offset / 20 + 1} 页<button data-manage="next" ${offset + files.length >= data.count ? 'disabled' : ''}>下一页</button></footer>`
       update()
     } catch (e) {
@@ -101,9 +104,10 @@ export function attachmentManager(root, request, overlay, signal, problem, filte
   }
   function confirmRemoval(items) {
     if (!items.length || busy) return
-    overlay.show(`<section class="kb-file-dialog"><h3>永久删除 ${items.length} 个附件？</h3>
+    const size = fileSize(items.reduce((sum, item) => sum + item.size, 0))
+    overlay.show(`<section class="kb-file-dialog"><h3>永久删除 ${items.length} 个附件（${size}）？</h3>
    <p>删除后无法恢复。请先确认其他设备和浏览器没有尚未提交的离线草稿。</p>
-   <ol>${items.map((a) => `<li>${esc(a.name)} · ${fileSize(a.size)}<small>${a.path}</small></li>`).join('')}</ol>
+   <ol>${items.map((a) => `<li>${esc(a.name)} · ${fileSize(a.size)}<small>${esc(a.path)}</small></li>`).join('')}</ol>
    <button data-kb="cancel">取消</button><button class="primary kb-danger" data-confirm>确认永久删除</button></section>`)
     const button = overlay.dialog.querySelector('[data-confirm]')
     button.onclick = async () => {
@@ -168,6 +172,11 @@ export function attachmentManager(root, request, overlay, signal, problem, filte
     if (!button || busy) return
     const a = files.find((x) => x.id === button.closest('li')?.dataset.id)
     switch (button.dataset.manage) {
+      case 'reset':
+        form.reset()
+        offset = 0
+        form.querySelector('input').focus()
+        break
       case 'prev':
         offset -= 20
         break

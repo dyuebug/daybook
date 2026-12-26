@@ -19,6 +19,13 @@
     font-size: 17px;
     min-width: 0;
   }
+  /* 当前标题已在顶栏显示，将面包屑空间留给库与目录。 */
+  .kb-page .kb .kb-bar .kb-crumbs :is(span:last-child:not(:only-child),svg:has(+ span:last-child)) {
+    display: none;
+  }
+  .kb-page .kb .kb-bar .kb-crumbs button {
+    flex: 0 1 auto;
+  }
   body.kb-page :is(#top, #bottom) button {
     -webkit-tap-highlight-color: transparent;
   }
@@ -191,9 +198,5 @@
   .kb .kb-home .kb-data-nav [data-kb='offline'] {
     white-space: normal;
     overflow-wrap: anywhere;
-  }
-  .kb .kb-shelf .kb-shelf-actions button:not(.primary) {
-    min-width: 40px;
-    padding-inline: 3px;
   }
 }

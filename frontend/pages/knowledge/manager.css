@@ -165,12 +165,4 @@
     grid-row: 1;
     grid-column: 2;
   }
-  .kb .kb-shelf .kb-shelf-bar [data-kb='attachments'] svg {
-    display: none;
-  }
-}
-@media (max-width: 490px) {
-  .kb .kb-shelf .kb-shelf-bar h2 {
-    width: 100%;
-  }
 }

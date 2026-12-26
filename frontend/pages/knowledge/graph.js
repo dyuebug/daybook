@@ -75,7 +75,7 @@ export async function graphPage(ctx) {
     : null
   if (!plot) panel.querySelector('.kb-g-stage').hidden = true
   const dynamic = get('dynamic')
-  dynamic.checked = preference('graphMotion', !matchMedia('(prefers-reduced-motion: reduce)').matches)
+  dynamic.checked = !matchMedia('(prefers-reduced-motion: reduce)').matches && preference('graphMotion', true)
   plot?.dynamic(dynamic.checked)
 
   function renderList() {

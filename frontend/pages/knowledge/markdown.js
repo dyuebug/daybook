@@ -169,11 +169,15 @@ export function renderMarkdown(body, markdown, wiki = false) {
   for (const input of fragment.querySelectorAll('input')) {
     input.type = 'checkbox'
     input.disabled = true
+    const label = input.closest('li')?.textContent.trim().split('\n', 1)[0]
+    input.setAttribute('aria-label', label?.slice(0, 160) || '任务')
   }
   for (const pre of fragment.querySelectorAll('pre')) codeBlock(pre)
   for (const table of fragment.querySelectorAll('table')) {
     const wrapper = document.createElement('div')
     wrapper.className = 'kb-table-scroll'
+    wrapper.setAttribute('role', 'region')
+    wrapper.setAttribute('aria-label', '文档表格，可横向滚动')
     wrapper.tabIndex = 0
     table.before(wrapper)
     wrapper.append(table)

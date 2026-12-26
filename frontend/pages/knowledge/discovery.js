@@ -7,11 +7,11 @@ const layout = `
   <header>${icon('search', 20)}
     <input autofocus data-search="query" type="search" placeholder="搜索文档、知识库、标签" aria-label="搜索关键词"
       autocomplete="off" maxlength="200" role="combobox" aria-expanded="true" aria-controls="kb-results" enterkeyhint="search">
-    <button data-search="clear">清空</button>
-    <button data-search="filters" aria-expanded="false">筛选</button>
+    <button data-search="clear" aria-label="清空关键词" title="清空关键词">清空</button>
+    <button data-search="filters" aria-expanded="false" aria-controls="kb-search-options">筛选</button>
     ${button('cancel', 'x', '关闭搜索')}
   </header>
-  <div class="kb-search-options" hidden>
+  <div class="kb-search-options" id="kb-search-options" hidden>
     <label>范围<select name="scope"><option value="all">全部搜索</option><option value="title">仅标题</option><option value="body">仅正文</option><option value="daily">每日笔记</option></select></label>
     <label>知识库<select name="bookId"><option value="">所有知识库</option></select></label>
     <label>排序<select name="sort"><option value="relevance">相关度</option><option value="recent">最近修改</option></select></label>
@@ -53,7 +53,7 @@ function row(item, index, term) {
   const labels = (item.tags || []).map((t) => `<span>${tagDot(t.color)}${mark(t.name)}</span>`).join('')
   return `<button data-result="${index}" id="kb-result-${index}" role="option" aria-selected="false">
     <strong>${mark(item.title)}</strong>
-    <small>${location} · ${new Date(item.updatedAt).toLocaleString('zh-CN')}</small>
+    <small>${location || (item.kind === 'note' ? '快速笔记' : '文档')} · ${new Date(item.updatedAt).toLocaleString('zh-CN')}</small>
     ${item.summary ? '<span class="kb-snippet">' + mark(item.summary) + '</span>' : ''}
     ${labels ? '<span class="kb-result-tags">' + labels + '</span>' : ''}
   </button>`
@@ -179,9 +179,10 @@ export function discovery({ root, overlay, request, signal, problem, openResult,
         rows.push(...data.items)
         more.hidden = !data.more
         status.textContent = rows.length
-          ? data.engine === 'fallback'
-            ? '当前使用兼容搜索'
-            : ''
+          ? (data.more ? '已显示 ' : '共 ') +
+            rows.length +
+            ' 项' +
+            (data.engine === 'fallback' ? ' · 当前使用兼容搜索' : '')
           : '没有匹配结果，请调整关键词或筛选条件'
         if (rows.length && !offset) {
           cursor = 0

@@ -1,0 +1,365 @@
+/* 辅助页面共享纸面，保留各工具自己的列表、排序和交互。 */
+.kb :is(.kb-manager, .kb-ai, .kb-backups, .kb-import, .kb-portable, .kb-templates, .kb-local) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  border-radius: var(--kb-panel-radius);
+  box-shadow: none;
+}
+.kb :is(.kb-manager, .kb-import, .kb-portable, .kb-templates) header {
+  margin: 0;
+  height: auto;
+  min-width: 0;
+}
+.kb :is(.kb-ai, .kb-backups, .kb-manager) {
+  background: var(--kb-paper);
+  border: 1px solid var(--kb-line);
+  padding: clamp(14px, 2vw, 26px);
+  gap: var(--kb-gap);
+  margin: 0 auto;
+}
+.kb .kb-manager {
+  max-width: 1080px;
+}
+.kb :is(.kb-backups, .kb-ai) section,
+.kb .kb-local-dialog section,
+.kb .kb-portable .kb-portable-select {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.kb :is(.kb-ai, .kb-backups) section:not(:first-child) {
+  border-top: 1px solid var(--kb-line);
+  padding-top: var(--kb-gap);
+}
+.kb
+  :is(
+    .kb-manager,
+    .kb-import,
+    .kb-portable,
+    .kb-templates,
+    .kb-backups,
+    .kb-ai,
+    .kb-notes,
+    .kb-recycle,
+    .kb-discovery,
+    .kb-local
+  )
+  h2 {
+  font-size: 18px;
+  line-height: 1.45;
+  margin-block: 0;
+}
+.kb .kb-ai section + output + section h2,
+.kb .kb-backups h3 {
+  font-size: 16px;
+}
+.kb .kb-ai :is(p, small),
+.kb .kb-manager p {
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--kb-sub);
+}
+.kb .kb-ai small {
+  display: block;
+}
+.kb .kb-ai output[data-error] {
+  color: var(--kb-danger);
+}
+.kb :is(.kb-bk-plan, .kb-bk-create, .kb-manager, .kb-qa, .qa-dialog) :is(input, label, select, textarea) {
+  margin: 0;
+  min-width: 0;
+}
+.kb .kb-bk-plan label,
+.kb .qa-privacy label,
+.kb .qa-dialog label {
+  min-height: var(--kb-control);
+}
+.kb .kb-manager .kb-totals {
+  margin: var(--kb-gap) 0;
+  padding: 12px 0;
+  background: transparent;
+  border-block: 1px solid var(--kb-line);
+  border-radius: 0;
+  font-variant-numeric: tabular-nums;
+}
+.kb .kb-manager .kb-totals strong {
+  font-size: 17px;
+  color: var(--kb-text);
+}
+.kb .kb-manager :is(form input, form select) {
+  min-width: 0;
+  width: 100%;
+}
+.kb :is(.kb-recycle, .kb-manager) li {
+  grid-template-columns: var(--kb-control) minmax(0, 1fr) auto;
+  column-gap: 8px;
+  overflow-wrap: anywhere;
+}
+.kb :is(.kb-manager, .kb-recycle) label {
+  min-height: var(--kb-control);
+  cursor: pointer;
+}
+.kb :is(.kb-manager, .kb-recycle) li > label {
+  justify-content: center;
+}
+.kb :is(.kb-manager, .kb-recycle) li:has(input:checked) {
+  background: var(--kb-soft);
+}
+.kb :is(.kb-manager, .kb-recycle, .kb-filter-tags) input[type='checkbox'] {
+  flex: none;
+  width: 18px;
+  min-height: 0;
+  height: 18px;
+  margin: 0;
+  padding: 0;
+}
+.kb .kb-result > div label {
+  flex: none;
+}
+.kb .kb-recycle ul {
+  border-radius: var(--kb-panel-radius);
+}
+.kb .kb-recycle li {
+  padding-inline-start: 6px;
+}
+.kb .kb-recycle .kb-bin-bulk {
+  padding-inline: 12px;
+}
+.kb .kb-bin-bulk small {
+  font-variant-numeric: tabular-nums;
+}
+.kb .kb-file-dialog :is(li, small) {
+  overflow-wrap: anywhere;
+}
+
+/* 时间线连续排列，操作区域始终可达。 */
+.kb .kb-notes-filters {
+  margin: 12px 0 var(--kb-gap);
+}
+.kb .kb-notes-feed:not(:empty) {
+  gap: 0;
+  border: 1px solid var(--kb-line);
+  border-radius: var(--kb-panel-radius);
+  background: var(--kb-paper);
+}
+.kb .kb-notes .kb-note-card {
+  min-width: 0;
+  border: 0;
+  border-radius: 0;
+  margin: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.kb .kb-note-card + .kb-note-card {
+  border-top: 1px solid var(--kb-line);
+}
+.kb .kb-note-controls {
+  margin-top: 8px;
+  padding-top: 0;
+  border: 0;
+}
+.kb .kb-notes-head [aria-pressed='true'] {
+  color: var(--kb-accent);
+  background: var(--kb-soft);
+}
+.kb .kb-note-add-label input,
+.kb .kb-note-labels button {
+  min-width: 0;
+}
+.kb .kb-note-editor :is(.kb-note-drafts, .kb-note-labels, .kb-notices) {
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+}
+
+/* 搜索和标签共享一个可滚动的结果区。 */
+.kb
+  .kb-discovery
+  :is(
+    .kb-search-options label,
+    .kb-result-tags span,
+    .kb-tag-change,
+    .kb-search-history button,
+    [role='status'],
+    footer span
+  ) {
+  max-width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.kb .kb-discovery footer span {
+  max-height: 3em;
+  overflow-y: auto;
+}
+.kb .kb-discovery .kb-tag-change {
+  min-height: 0;
+  flex-shrink: 1;
+}
+.kb .kb-discovery .kb-tag-change :is(select, input[type='text']) {
+  max-width: 100%;
+}
+.kb .kb-filter-tags label:has(:checked) {
+  background: var(--kb-soft);
+  color: var(--kb-accent);
+}
+.kb .kb-discovery .kb-tag-row small {
+  white-space: nowrap;
+}
+.kb .kb-discovery .kb-tag-row:focus-within {
+  background: var(--kb-hover);
+}
+.kb .kb-discovery [data-result][aria-selected='true'] {
+  box-shadow: inset 3px 0 var(--kb-accent);
+}
+.kb .kb-discovery [data-search='clear'] {
+  color: var(--kb-sub);
+}
+.kb .kb-tag-panel .kb-discovery-body > small {
+  display: block;
+  text-align: center;
+  padding: 24px 8px;
+}
+
+/* 宽度收起时也要将隐藏会话和来源移出键盘导航。 */
+.kb .kb-qa:not(.qa-small, .qa-panel).qa-hide-history .qa-history,
+.kb .kb-qa:not(.qa-small, .qa-panel).qa-hide-evidence .qa-evidence {
+  visibility: hidden;
+}
+body.kb-page:has(.kb-qa) #bottom {
+  display: none;
+}
+body.kb-page:has(.kb-qa) #toast {
+  bottom: calc(138px + env(safe-area-inset-bottom));
+}
+body.kb-page:has(.kb-qa.qa-short) #toast {
+  bottom: calc(88px + env(safe-area-inset-bottom));
+}
+.kb .kb-qa .qa-footer small {
+  white-space: normal;
+  max-height: 3.2em;
+  overflow-y: auto;
+}
+.kb .kb-qa .qa-input:focus-within {
+  box-shadow: 0 0 0 2px var(--kb-soft);
+}
+.kb .kb-qa .qa-privacy {
+  overflow: auto;
+  max-height: 44%;
+  flex-shrink: 0;
+}
+.kb .kb-qa .qa-item [aria-current='true'] {
+  color: var(--kb-accent);
+  font-weight: 600;
+}
+.kb .kb-qa .qa-item [data-qa='delete'] {
+  color: var(--kb-danger);
+}
+.kb .kb-qa.qa-short .qa-options {
+  flex-wrap: nowrap;
+  padding-block: 0 4px;
+}
+.kb .kb-qa.qa-short .qa-options [data-qa='model'] {
+  flex-basis: 0;
+}
+.kb .kb-qa.qa-short .qa-footer {
+  padding-block: 0 env(safe-area-inset-bottom);
+}
+.kb .kb-qa.qa-short .qa-input {
+  padding: 2px 6px;
+}
+.kb .kb-qa.qa-short textarea {
+  height: 38px;
+}
+.kb .kb-qa.qa-short .qa-footer small {
+  display: block;
+  max-height: 1.6em;
+}
+.kb .kb-qa.qa-short [data-qa='notice'] {
+  max-height: 2.6em;
+}
+.kb .kb-qa.qa-short .qa-main {
+  overflow: auto;
+}
+.kb .kb-qa.qa-short .qa-log {
+  min-height: 56px;
+}
+
+@media (max-width: 820px), (pointer: coarse) {
+  .kb
+    :is(.kb-notes, .kb-note-editor, .kb-discovery, .kb-qa, .qa-dialog, .kb-manager, .kb-recycle, .kb-ai, .kb-backups)
+    :is(button, select, input:not([type='checkbox'])) {
+    min-height: var(--kb-control);
+  }
+  .kb
+    .kb-discovery
+    :is([data-kb='cancel'], [data-tag='color'], [data-tag='new-color'], .kb-tag-row button:not(:first-child)) {
+    min-width: var(--kb-control);
+  }
+  .kb .kb-notes .kb-note-controls {
+    gap: 2px;
+  }
+  .kb .kb-note-controls button {
+    min-width: var(--kb-control);
+  }
+  .kb .kb-qa .qa-nav button {
+    min-height: var(--kb-control);
+  }
+}
+@media (max-width: 820px) {
+  .kb :is(.kb-recycle, .kb-manager) li {
+    grid-template-columns: var(--kb-control) minmax(0, 1fr);
+  }
+  .kb .kb-recycle .kb-bin-buttons,
+  .kb .kb-manager .kb-result nav {
+    grid-column: 1 / -1;
+  }
+  .kb .kb-manager .kb-result nav {
+    justify-content: flex-end;
+  }
+  .kb .kb-manager form {
+    grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+  }
+}
+@media (max-width: 600px) {
+  .kb .kb-notes-filters {
+    display: grid;
+    grid-template-columns: minmax(125px, 1.4fr) minmax(0, 1fr) auto;
+    gap: 5px;
+  }
+  .kb .kb-notes-filters input[type='search'] {
+    grid-column: 1 / -1;
+  }
+  .kb .kb-notes-filters :is(input, select) {
+    width: 100%;
+    max-width: none;
+    padding-inline: 5px;
+  }
+  .kb .kb-manager .kb-totals {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .kb .kb-manager .kb-totals strong {
+    font-size: 15px;
+  }
+  .kb .kb-manager .kb-result > div {
+    gap: 0;
+  }
+  .kb .kb-manager .kb-result > div button {
+    padding-inline: 4px;
+  }
+}
+@media (max-width: 430px) {
+  .kb .kb-tag-panel .kb-tag-row:has([data-tag='edit']) {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0;
+  }
+  .kb .kb-tag-panel .kb-tag-row [data-tag='view'] {
+    grid-column: 1 / 3;
+  }
+  .kb .kb-tag-panel .kb-tag-row small {
+    text-align: right;
+    padding-inline: 8px;
+  }
+}

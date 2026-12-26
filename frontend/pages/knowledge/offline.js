@@ -79,8 +79,6 @@ export function bindNetwork({ root, signal, request, docId, refresh }) {
     const text = [offline ? '已离线' : '', rows?.length ? count(rows) + ' 篇未同步' : ''].filter(Boolean).join(' · ')
     for (const btn of root.querySelectorAll('[data-kb=offline] .kb-local-state'))
       btn.textContent = text ? ' · ' + text : ''
-    const entry = root.querySelector('.kb-data-nav [data-kb=offline]')
-    if (entry) entry.textContent = '离线阅读' + (text ? ' · ' + text : '')
   }
   async function online() {
     const scope = knowledgeScope()

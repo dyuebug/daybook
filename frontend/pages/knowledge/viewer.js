@@ -164,6 +164,7 @@ function photo(img, file, open) {
   img.hidden = true
   img.tabIndex = 0
   img.setAttribute('role', 'button')
+  img.setAttribute('aria-label', img.alt ? '放大查看 ' + img.alt : '放大查看图片')
   img.onclick = open
   img.onkeydown = (e) => {
     if (e.key === 'Enter' || e.key === ' ') {

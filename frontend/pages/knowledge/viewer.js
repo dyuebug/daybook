@@ -40,12 +40,21 @@ function removeReference(source, markdown, references, node) {
   return true
 }
 
-function resource(path) {
+// 仅给当前文档挂载已授权的离线图片，跟随阅读页面释放。
+const offlinePages = new WeakMap()
+export function useOfflineImages(root, page) {
+  if (page) offlinePages.set(root, page)
+  else offlinePages.delete(root)
+}
+
+function resource(path, root) {
   const id = attachmentID(path)
   const controller = new AbortController()
   const { signal } = controller
   let meta, pending, url
+  const local = () => offlinePages.get(root)?.images[path]
   function info() {
+    if (local()) return Promise.resolve(local().meta)
     return (meta ??= api('knowledge/attachment?id=' + id, null, undefined, signal)
       .then((file) => {
         if (file.path !== path) throw new Error('附件路径不匹配')
@@ -60,7 +69,7 @@ function resource(path) {
     const file = await info()
     if (image ? !/^image\/(png|gif|jpeg|webp)$/.test(file.mime) : file.mime !== 'application/pdf')
       throw new Error('该附件不支持预览')
-    return (pending ??= attachmentBlob(contentPath(id), signal)
+    return (pending ??= (local() ? Promise.resolve(local().blob) : attachmentBlob(contentPath(id), signal))
       .then((blob) => {
         if (signal.aborted || blob.type !== file.mime) throw new Error('文件类型不匹配')
         url = URL.createObjectURL(blob)
@@ -74,6 +83,14 @@ function resource(path) {
   async function save() {
     try {
       const file = await info()
+      if (local()) {
+        const link = document.createElement('a')
+        link.download = file.name
+        link.href = URL.createObjectURL(local().blob)
+        link.click()
+        setTimeout(() => URL.revokeObjectURL(link.href), 60000)
+        return
+      }
       await download(contentPath(id), file.name)
     } catch (e) {
       if (!signal.aborted) toast(message(e))
@@ -214,7 +231,7 @@ export function attachmentView(root, overlay, signal) {
       const path = node.dataset.image || node.dataset.file
       if (!attachmentID(path)) continue
       active.add(path)
-      if (!cache.has(path)) cache.set(path, resource(path))
+      if (!cache.has(path)) cache.set(path, resource(path, root))
       const file = cache.get(path)
       const remove = source && (() => removeReference(source, markdown, references, node))
       let view

@@ -57,6 +57,8 @@ func route(w http.ResponseWriter, r *http.Request) (operation, error) {
 		return post(w, r, markRemoval)
 	case "GET /api/knowledge/books":
 		return func(tx *sql.Tx) (any, error) { return books(tx, q.Get("deleted") == "1") }, nil
+	case "GET /api/knowledge/scope":
+		return func(tx *sql.Tx) (any, error) { return readScope(tx) }, nil
 	case "GET /api/knowledge/book":
 		return func(tx *sql.Tx) (any, error) { return book(tx, id, false) }, nil
 	case "GET /api/knowledge/node":
@@ -84,13 +86,15 @@ func route(w http.ResponseWriter, r *http.Request) (operation, error) {
 	case "POST /api/knowledge/folders/create":
 		return post(w, r, createFolder)
 	case "POST /api/knowledge/documents/create":
-		return post(w, r, createDocument)
+		return post(w, r, createRequested)
 	case "POST /api/knowledge/documents/save":
 		return post(w, r, saveDocument)
 	case "POST /api/knowledge/documents/restore-version":
 		return post(w, r, restoreVersion)
 	case "POST /api/knowledge/nodes/rename":
 		return post(w, r, rename)
+	case "POST /api/knowledge/nodes/copy":
+		return post(w, r, duplicateNode)
 	case "POST /api/knowledge/nodes/move":
 		return post(w, r, move)
 	case "POST /api/knowledge/nodes/reorder":

@@ -275,8 +275,9 @@ async function mobile(page, { url, archive, target, doc, sub, book }) {
   for (const width of [390, 430, 768, 1024]) {
     await page.setViewportSize({ width, height: 860 })
     await snapshot(page, 'reader-' + width)
-    assert.equal(await page.locator('.kb-nav').isVisible(), width > 800)
-    assert.equal(await page.locator('.kb-outline').isVisible(), width > 800)
+    assert.equal(await page.locator('.kb-nav').isVisible(), false)
+    assert.equal(await page.locator('.kb-outline').isVisible(), false)
+    await button(page, 'drawer').waitFor()
     const reader = page.locator('.kb-reader')
     assert.ok(await reader.evaluate((el) => el.scrollWidth <= el.clientWidth))
   }

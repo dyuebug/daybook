@@ -3,6 +3,7 @@ import { toast } from '../../app/dialog.js'
 import { downloadPortable } from './portable.js'
 import { copy as copySource } from './viewer.js'
 import { draftStore } from './drafts.js'
+import { copyTitle } from './offline-sync.js'
 import { readLatest, recovery } from './recovery.js'
 import { showHistory } from './history.js'
 import { normalize, content, validate, same, sameDraft, saveQueue } from './autosave.js'
@@ -36,6 +37,7 @@ function layout(id) {
     ${control('save', 'save', '保存')}
   </div>
   <div class="kb-notices">
+    <div class="kb-connection" hidden><span class="kb-cache-stamp"></span><span class="kb-network-label"></span><button type="button" data-kb="offline">离线阅读<span class="kb-local-state"></span></button></div>
     <div class="kb-storage-error" role="alert" hidden></div>
     <div class="kb-draft-info" hidden><span></span>${control('drafts', 'eye', '查看草稿')}</div>
     <div class="kb-warning" role="alert" hidden><span></span>
@@ -56,6 +58,8 @@ function layout(id) {
         <div class="kb-meta">${icon('clock-3', 14)}<time></time><span></span>
           <button type="button" data-links="copy" title="复制当前文档的内部链接">${icon('link-2', 16)}复制内链</button>
           ${control('source-copy', 'copy', '复制源码')}
+          <button type="button" data-kb="cache">加入离线阅读</button>
+          <button type="button" data-kb="offline">离线阅读<span class="kb-local-state"></span></button>
           ${control('markdown', 'download', 'Markdown')}
           ${control('export', 'download', '导出 ZIP')}</div>
         <div class="kb-body"></div>
@@ -80,13 +84,16 @@ export function openEditor(root, doc, request, overlay, onSaved, visit, onLinked
   const bar = find('.kb-format')
   const status = find('.kb-save-state')
   const warning = find('.kb-warning')
-  const sections = reading(root, doc.id, overlay, signal)
-  const small = matchMedia('(max-width: 800px)')
+  const sections = reading(root, doc, overlay, signal)
+  const small = matchMedia(
+    '(max-width: 800px), (max-width: 980px) and (max-height: 500px), (pointer: coarse) and (max-width: 1280px)',
+  )
   let mode,
     timer,
     composing = false,
     saving = false,
-    full = false
+    full = false,
+    returnAfterComposition = false
   let original = normalize(doc.body)
   source.value = original
   title.value = doc.title
@@ -108,6 +115,8 @@ export function openEditor(root, doc, request, overlay, onSaved, visit, onLinked
     recovered,
     uncertain = false
   const scope = { instanceId: doc.instanceId, userId: doc.userId }
+  let reconnect = root.classList.contains('kb-cached') || navigator.onLine === false
+  let missing = false
   const uploads = bindUploads({
     reader,
     source,
@@ -143,6 +152,7 @@ export function openEditor(root, doc, request, overlay, onSaved, visit, onLinked
         title: title.value.trim(),
         body: source.value,
         revision: conflict && recovered ? recovered.revision : doc.revision,
+        offline: !conflict && (reconnect || navigator.onLine === false),
       })
     }
     return drafts.clear()
@@ -150,6 +160,15 @@ export function openEditor(root, doc, request, overlay, onSaved, visit, onLinked
 
   function state() {
     const dirty = changed() || conflict || uncertain
+    const offline = navigator.onLine === false
+    find('.kb-connection').hidden = !offline && !root.classList.contains('kb-cached') && !reconnect
+    find('.kb-network-label').textContent = offline
+      ? dirty
+        ? '离线编辑 · 待同步'
+        : '已离线'
+      : reconnect && !root.classList.contains('kb-cached')
+        ? '等待重新连接'
+        : ''
     status.textContent = saving
       ? '保存中…'
       : conflict
@@ -161,6 +180,7 @@ export function openEditor(root, doc, request, overlay, onSaved, visit, onLinked
             : '已保存 · ' + time()
     action('retry').hidden = conflict
     action('copy').hidden = action('latest').hidden = !conflict
+    if (missing) action('latest').hidden = true
     action('history').disabled = pending()
     action('export').disabled = pending()
     action('markdown').disabled = pending()
@@ -203,7 +223,7 @@ export function openEditor(root, doc, request, overlay, onSaved, visit, onLinked
     state()
     timer = setTimeout(update, 200)
   }
-  function fullscreen(enabled) {
+  function setFull(enabled) {
     full = enabled
     reader.classList.toggle('kb-full', enabled)
     const toggle = action('fullscreen')
@@ -211,14 +231,37 @@ export function openEditor(root, doc, request, overlay, onSaved, visit, onLinked
     toggle.setAttribute('aria-label', toggle.title)
     toggle.innerHTML = icon(enabled ? 'minimize-2' : 'maximize-2', 16)
   }
+  function fullscreen(enabled) {
+    if (!enabled && overlay.popView('fullscreen')) return
+    if (enabled && small.matches) overlay.pushView('fullscreen', () => setFull(false), signal)
+    setFull(enabled)
+  }
+  function rememberEdit() {
+    // 编辑、分屏和预览共享一个历史项，组词期间延后切回阅读，保留最后一次 input。
+    overlay.pushView(
+      'editor',
+      () => {
+        if (composing) returnAfterComposition = true
+        else setMode('read')
+      },
+      signal,
+    )
+  }
   function switchMode(next) {
-    if (composing || mode === next) return
+    if (signal.aborted || composing || (mode === next && !full)) return
+    if (full && overlay.popView('fullscreen', () => switchMode(next))) return
+    if (full) setFull(false)
+    if (next === 'read' && overlay.popView('editor')) return
+    if (next !== 'read' && small.matches) rememberEdit()
+    setMode(next)
+  }
+  function setMode(next) {
     clearTimeout(timer)
-    if (full) fullscreen(false)
     links.dismiss()
     mode = next
     reader.dataset.mode = mode
     const editing = mode === 'edit' || mode === 'split'
+    document.body.classList.toggle('kb-editing', editing && small.matches)
     for (const key of Object.keys(modes)) action(key).setAttribute('aria-pressed', String(key === mode))
     bar.hidden = find('.kb-draft').hidden = !editing
     preview.hidden = action('outline').hidden = mode === 'edit'
@@ -233,6 +276,8 @@ export function openEditor(root, doc, request, overlay, onSaved, visit, onLinked
   }
   function baseline(saved) {
     doc = saved
+    missing = reconnect = false
+    find('.kb-cache-stamp').textContent = ''
     original = normalize(doc.body)
     conflict = uncertain = false
     warning.hidden = true
@@ -284,6 +329,11 @@ export function openEditor(root, doc, request, overlay, onSaved, visit, onLinked
   }
   function failed(e) {
     if (e.code === 'ATTACHMENT_CONFLICT') return warn(e.message)
+    if (e.status === 404) {
+      missing = conflict = true
+      queue.cancel()
+      return warn('服务端文档已删除。可另存副本，或从离线阅读页选择其他知识库。')
+    }
     if (e.status === 409) {
       conflict = true
       queue.cancel()
@@ -296,7 +346,8 @@ export function openEditor(root, doc, request, overlay, onSaved, visit, onLinked
     else warn(e instanceof TypeError ? '连接失败，当前修改尚未确认。请检查网络后重试。' : e.message)
   }
   async function submit(snapshot, auto) {
-    if (uncertain) {
+    if (navigator.onLine === false) throw new TypeError('离线')
+    if (uncertain || reconnect) {
       const remote = await readLatest(request, doc)
       if (same(snapshot, remote)) return remote
       if (remote.revision !== doc.revision || !same(doc, remote))
@@ -332,6 +383,10 @@ export function openEditor(root, doc, request, overlay, onSaved, visit, onLinked
     } catch (e) {
       if (signal.aborted) return
       uncertain = !e.status || e.status >= 500
+      if (e instanceof TypeError || e.network) {
+        reconnect = true
+        backup()
+      }
       failed(e)
     } finally {
       saving = false
@@ -369,15 +424,12 @@ export function openEditor(root, doc, request, overlay, onSaved, visit, onLinked
     if (!conflict || saving) return
     if (uploads.pending()) return toast('请等待上传完成或取消上传')
     const local = content(doc, title.value, source.value)
-    const snapshot = { ...local }
-    snapshot.title =
-      Array.from(local.title || '无标题')
-        .slice(0, 195)
-        .join('') + '（副本）'
+    const snapshot = { ...local, title: copyTitle(local.title) }
     try {
       validate(snapshot)
       await exclusive(async () => {
         const result = await request('documents/create', {
+          requestId: drafts.copyKey,
           ...scope,
           ...snapshot,
           bookId: doc.bookId,
@@ -399,7 +451,7 @@ export function openEditor(root, doc, request, overlay, onSaved, visit, onLinked
   }
 
   bindFormat(bar, source, signal, () => composing)
-  fitKeyboard(reader, source, signal)
+  fitKeyboard(reader, source, signal, () => composing)
   reader.addEventListener(
     'compositionstart',
     () => {
@@ -415,6 +467,10 @@ export function openEditor(root, doc, request, overlay, onSaved, visit, onLinked
       composing = false
       if (small.matches && mode === 'split') switchMode('edit')
       input()
+      if (returnAfterComposition) {
+        returnAfterComposition = false
+        setTimeout(() => switchMode('read'), 0)
+      }
     },
     { signal },
   )
@@ -459,7 +515,11 @@ export function openEditor(root, doc, request, overlay, onSaved, visit, onLinked
   small.addEventListener(
     'change',
     () => {
+      document.body.classList.toggle('kb-editing', small.matches && (mode === 'edit' || mode === 'split'))
       if (small.matches && mode === 'split') switchMode('edit')
+      if (!small.matches || overlay.drawer || overlay.dialog.open) return
+      if (mode !== 'read') rememberEdit()
+      if (full) overlay.pushView('fullscreen', () => setFull(false), signal)
     },
     { signal },
   )
@@ -467,7 +527,7 @@ export function openEditor(root, doc, request, overlay, onSaved, visit, onLinked
     'keydown',
     (e) => {
       if (overlay.drawer || document.querySelector('dialog[open]')) return
-      if (e.key === 'Escape' && full && !e.isComposing) return fullscreen(false)
+      if (e.key === 'Escape' && full && !e.isComposing && e.keyCode !== 229) return fullscreen(false)
       if (!(e.ctrlKey || e.metaKey) || e.altKey) return
       const key = e.key.toLowerCase()
       if (key === 'k' && e.target === title) {
@@ -501,6 +561,27 @@ export function openEditor(root, doc, request, overlay, onSaved, visit, onLinked
     { signal },
   )
   window.addEventListener('pagehide', background, { signal })
+  window.addEventListener(
+    'offline',
+    () => {
+      reconnect = true
+      background()
+      state()
+    },
+    { signal },
+  )
+  window.addEventListener(
+    'online',
+    () => {
+      state()
+      if (reconnect && !conflict && !composing && !uploads.pending() && (changed() || uncertain)) queue.flush(true)
+      else if (!changed() && !uncertain && !root.classList.contains('kb-cached')) {
+        reconnect = false
+        state()
+      }
+    },
+    { signal },
+  )
   switchMode('read')
   panel.scan()
   return {
@@ -522,16 +603,20 @@ export function openEditor(root, doc, request, overlay, onSaved, visit, onLinked
       }
       const cancel = uploads.pending() ? '离开将取消未完成的附件上传。' : ''
       if (cancel && !changed() && !conflict && !uncertain) return confirm(cancel + '确定离开？')
-      return confirm(
+      const leave = confirm(
         cancel +
           (find('.kb-storage-error').hidden
             ? '尚未保存到服务器。保留本地草稿并离开？'
             : '本地存储不可用，离开将丢失未保存内容。确定离开？'),
       )
+      if (leave && !conflict && !uploads.pending()) drafts.enqueueOffline()
+      return leave
     },
     close() {
       clearTimeout(timer)
       controller.abort()
+      overlay.discardViews()
+      document.body.classList.remove('kb-editing')
       reader.classList.remove('kb-full')
       delete reader.dataset.mode
       reader.replaceChildren()

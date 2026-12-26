@@ -1,0 +1,96 @@
+.kb .kb-portable {
+  max-width: 760px;
+  margin: 0 auto;
+  padding: clamp(16px, 4vw, 36px);
+  background: var(--kb-paper);
+  border: 1px solid var(--kb-line);
+  border-radius: 16px;
+}
+.kb .kb-portable :is(header, footer, .kb-portable-select > div) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.kb .kb-portable :is(p, small, output) {
+  color: var(--kb-sub);
+  line-height: 1.65;
+  font-size: 14px;
+}
+.kb .kb-portable p {
+  margin: 10px 0 24px;
+}
+.kb .kb-portable form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+.kb .kb-portable label {
+  font-size: 14px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.kb .kb-portable :is(select, input[type='search']) {
+  width: 100%;
+  min-width: 0;
+  margin-top: 6px;
+  display: block;
+  background: var(--kb-bg);
+  color: var(--kb-text);
+  border: 1px solid var(--kb-line);
+  border-radius: 9px;
+  padding: 10px;
+}
+.kb .kb-portable :is(.kb-portable-options, li) label {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 38px;
+}
+.kb .kb-portable input[type='checkbox'] {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  accent-color: var(--kb-accent);
+}
+.kb .kb-portable .kb-portable-select > div {
+  margin: 10px 0;
+  font-size: 14px;
+}
+.kb .kb-portable strong {
+  margin-right: auto;
+}
+.kb .kb-portable ul {
+  list-style: none;
+  padding: 6px 12px;
+  max-height: min(40vh, 360px);
+  overflow: auto;
+  border: 1px solid var(--kb-line);
+  border-radius: 10px;
+}
+.kb .kb-portable footer {
+  border-top: 1px solid var(--kb-line);
+  padding-top: 16px;
+}
+.kb .kb-portable footer .primary {
+  margin-left: auto;
+}
+.kb .kb-portable button:not(.primary),
+.kb .kb-meta :is([data-editor='markdown'], [data-editor='source-copy']) {
+  color: var(--kb-accent);
+  font-size: 13px;
+  border-radius: 8px;
+  min-height: 34px;
+  gap: 6px;
+  padding: 0 6px;
+}
+@media (max-width: 800px) {
+  .kb .kb-portable :is(button:not(.primary), input[type='search'], select, li label),
+  .kb .kb-meta :is([data-editor='markdown'], [data-editor='source-copy']) {
+    min-height: 44px;
+  }
+  .kb .kb-portable :is(input[type='search'], select) {
+    font-size: 16px;
+  }
+}

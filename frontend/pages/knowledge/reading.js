@@ -5,20 +5,19 @@ import { attachmentView } from './viewer.js'
 import { api } from '../../shared/api.js'
 
 // 大纲与进度只跟随独立的预览滚动区，不改动应用的 hash 路由。
-export function reading(root, id, overlay, signal) {
+export function reading(root, { id, instanceId, userId }, overlay, signal) {
   const preview = root.querySelector('.kb-preview')
   const body = preview.querySelector('.kb-body')
   const attachments = attachmentView(root, overlay, signal)
   const outline = root.querySelector('.kb-outline')
-  const key = 'progress.' + id
+  const key = ['progress', instanceId, userId, id].join('.')
   let headings = [],
     active = -1,
     frame,
     timer,
     last
   const previousProgress = preference(key, null)
-  const legacy = typeof previousProgress === 'number'
-  let fraction = Math.min(1, Math.max(0, Number(legacy ? previousProgress : previousProgress?.position) || 0))
+  let fraction = Math.min(1, Math.max(0, Number(previousProgress?.position) || 0))
   const distance = () => preview.scrollHeight - preview.clientHeight
   let visit,
     touched = false,
@@ -47,7 +46,7 @@ export function reading(root, id, overlay, signal) {
     queued = fraction
     report()
   }
-  api('knowledge/recent/visit', { id, initialPosition: legacy ? fraction : undefined })
+  api('knowledge/recent/visit', { id, initialPosition: fraction })
     .then((result) => {
       visit = result
       if (touched || signal.aborted) return report()

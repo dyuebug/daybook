@@ -1,6 +1,7 @@
 import { api } from '../../shared/api.js'
 
 export async function sendAttachment(doc, file, signal) {
+  if (globalThis.navigator?.onLine === false) throw new Error('离线时无法上传附件，请联网后重试。')
   const form = new FormData()
   form.append('documentId', doc.id)
   form.append('instanceId', doc.instanceId)
@@ -101,7 +102,7 @@ export function uploadQueue(source, send, notify, signal, composing) {
       if (controller.signal.aborted) return
       item.failed = true
       const message =
-        error.message === 'PAIR' ? '配对已失效' : error instanceof TypeError ? '请检查网络' : error.message
+        error.message === 'PAIR' ? '配对已失效' : error instanceof TypeError ? '请联网后重试上传' : error.message
       notify(item, '上传失败 · ' + message)
     } finally {
       active = null

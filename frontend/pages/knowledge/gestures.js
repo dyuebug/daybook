@@ -34,12 +34,14 @@ export function bindGestures(root, { menu, drop, signal }) {
   listen('pointermove', (event) => {
     if (press && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 9) cancelPress()
   })
-  for (const name of ['pointercancel', 'pointerup']) {
+  for (const name of ['pointercancel', 'pointerup', 'lostpointercapture']) {
     listen(name, (event) => {
       if (press?.pointerId === event.pointerId) cancelPress()
     })
   }
   listen('scroll', cancelPress, true)
+  window.addEventListener('blur', cancelPress, { signal })
+  document.addEventListener('visibilitychange', cancelPress, { signal })
   // 部分移动浏览器在长按后还会派发 contextmenu 和合成 click。
   listen('contextmenu', (event) => {
     const node = event.target.closest(row)

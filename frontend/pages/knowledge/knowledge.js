@@ -1,8 +1,12 @@
-import { api } from '../../shared/api.js'
+import { api, knowledgeScope } from '../../shared/api.js'
+import { bindNetwork, offlinePage, cacheDialog, disconnected, rememberPage } from './offline.js'
+import { readCache } from './offline-store.js'
+import { useOfflineImages } from './viewer.js'
 import { esc, icon, btn } from '../../shared/ui.js'
 import { error, toast } from '../../app/dialog.js'
 import { shelf } from './shelf.js'
-import { home, docTools } from './home.js'
+import { home, docTools, quickCreate } from './home.js'
+import { compactScreen, mobileNav, moreMenu, quickMenu, starControl, syncStar } from './mobile.js'
 import { discovery } from './discovery.js'
 import { notes } from './notes.js'
 import { daily } from './daily.js'
@@ -21,7 +25,7 @@ import { backups } from './backups.js'
 // 跨文档定位只传递一次，不把搜索词写入地址或浏览器历史。
 let nextMatch
 
-export function openKnowledge(view, top, [route, docId]) {
+export function openKnowledge(view, top, [route, docId, source]) {
   const controller = new AbortController()
   const { signal } = controller
   // 新建是一次性动作，弹窗历史和关闭后的刷新都应落在时间线。
@@ -47,7 +51,8 @@ export function openKnowledge(view, top, [route, docId]) {
     try {
       return await api('knowledge/' + path, body, undefined, attempt.signal)
     } catch (e) {
-      if (attempt.signal.aborted && !signal.aborted) throw new Error('请求超时，请核对结果后重试。')
+      if (attempt.signal.aborted && !signal.aborted)
+        throw Object.assign(new Error('请求超时，请核对结果后重试。'), { network: true })
       throw e
     } finally {
       clearTimeout(timeout)
@@ -58,6 +63,7 @@ export function openKnowledge(view, top, [route, docId]) {
   const managing = route === 'attachments'
   const notebook = route === 'notes'
   const tools = new Map([
+    ['offline', ['离线阅读', offlinePage]],
     ['recycle', ['回收站', recycle]],
     ['import', ['导入 Markdown', importPage]],
     ['export', ['导出 Markdown', portable]],
@@ -65,7 +71,7 @@ export function openKnowledge(view, top, [route, docId]) {
   ])
   const tool = tools.get(route)
   const bookId = deleted || managing || notebook || tool ? '' : route
-  const mobile = matchMedia('(max-width: 800px)')
+  const mobile = matchMedia(compactScreen)
   const system = matchMedia('(prefers-color-scheme: dark)')
   let dark = preference('dark', system.matches)
   let books = [],
@@ -84,6 +90,15 @@ export function openKnowledge(view, top, [route, docId]) {
   const { dialog } = overlay
   const work = find('.kb-work')
   const treeBox = find('.kb-tree')
+  const network = bindNetwork({
+    root,
+    signal,
+    request,
+    docId,
+    refresh: () => {
+      if (route === 'offline' && !dialog.open && !signal.aborted) refresh()
+    },
+  })
   const visit = (path = '', movedCurrent = false) =>
     overlay.close(true, () => {
       const hash = '#knowledge' + (path ? '/' + path : '')
@@ -113,15 +128,26 @@ export function openKnowledge(view, top, [route, docId]) {
     refresh: () => personal?.refresh().catch(problem),
   })
   const journal = daily({ overlay, request, signal, visit, search, problem })
+  let favorite
+  function onFavorite(active) {
+    favorite = active
+    syncStar(top.querySelector('[data-kb=mobile-star]'), active)
+  }
   function heading() {
     document.body.classList.toggle('kb-dark', dark)
-    top.innerHTML = `${btn('menu', icon('menu'), 'mobile', '打开导航')}
-      ${bookId || managing || notebook || tool ? button('shelf', 'arrow-left', '返回知识库首页') : ''}
-      <h1>${tool ? tool[0] : notebook ? '快速笔记' : bookId ? esc(book?.name || '知识库') : '知识库'}</h1>
+    const subpage = bookId || managing || notebook || tool || deleted
+    const name =
+      tool?.[0] || (notebook ? '快速笔记' : managing ? '附件管理' : deleted ? '已删除' : book?.name || '知识库')
+    const compact = mobile.matches
+    const cached = root.classList.contains('kb-cached')
+    top.innerHTML = `${compact && subpage ? '' : btn('menu', icon('menu'), 'mobile', '打开导航')}
+      ${subpage ? button('shelf', 'arrow-left', '返回知识库首页') : ''}
+      <h1>${esc((compact && doc?.title) || name)}</h1>
       <button type="button" data-kb="search" aria-label="搜索知识库" aria-keyshortcuts="Control+k">
         ${icon('search', 17)}<span>搜索知识库</span><kbd>Ctrl K</kbd></button>
-      ${button('refresh', 'refresh-cw', '刷新知识库')}
-      ${button('theme', dark ? 'sun' : 'moon', dark ? '切换浅色主题' : '切换深色主题')}`
+      ${compact && doc ? (cached ? '' : starControl(favorite)) : button('refresh', 'refresh-cw', '刷新知识库')}
+      ${button('theme', dark ? 'sun' : 'moon', dark ? '切换浅色主题' : '切换深色主题')}
+      ${compact ? button('mobile-more', 'ellipsis', '更多操作') : ''}`
     document.title = (tool ? tool[0] : notebook ? '快速笔记' : doc?.title || book?.name || '知识库') + ' · 日序'
   }
   function sidebar(side, closed) {
@@ -170,6 +196,8 @@ export function openKnowledge(view, top, [route, docId]) {
     setReady(false)
     if (!content.firstElementChild) content.innerHTML = '<div class="kb-status" role="status">正在读取知识库…</div>'
     try {
+      if (!knowledgeScope() && !docId) await request('scope')
+      if (seq !== loading) return
       if (tool) return await tool[1]({ root, request, overlay, signal, problem, visit, id: docId })
       if (managing) return await manager.refresh()
       if (!bookId) {
@@ -198,21 +226,43 @@ export function openKnowledge(view, top, [route, docId]) {
         return
       }
       const directory = new Directory(bookId, request)
-      const [info, current] = await Promise.all([
-        request(query('book', { id: bookId })),
-        docId ? request(query('document', { id: docId })) : null,
-        directory.branch(''),
-      ])
+      let info, current, cached
+      const local = source === 'local' && seq === 1 && docId
+      if (local && !knowledgeScope()) await request('scope')
+      try {
+        if (local || (docId && navigator.onLine === false && knowledgeScope()))
+          cached = await readCache(knowledgeScope(), docId)
+        if (!cached) {
+          ;[info, current] = await Promise.all([
+            request(query('book', { id: bookId })),
+            docId ? request(query('document', { id: docId })) : null,
+            directory.branch(''),
+          ])
+          if (seq !== loading) return
+          if (current && current.bookId !== bookId)
+            return location.replace('#knowledge/' + current.bookId + '/' + current.id)
+          if (current) await directory.reveal(current)
+        }
+      } catch (e) {
+        if (!docId || !disconnected(e) || !knowledgeScope()) throw e
+        cached = await readCache(knowledgeScope(), docId)
+        if (!cached) throw e
+      }
       if (seq !== loading) return
-      if (current && current.bookId !== bookId)
-        return location.replace('#knowledge/' + current.bookId + '/' + current.id)
-      if (current) await directory.reveal(current)
-      if (seq !== loading) return
+      root.classList.toggle('kb-cached', !!cached)
+      useOfflineImages(root, cached)
+      if (cached) {
+        current = cached.doc
+        info = cached.book
+        if (current.bookId !== bookId)
+          return location.replace('#knowledge/' + current.bookId + '/' + current.id + '/local')
+      }
       book = info
       tree = directory
       doc = current
       heading()
-      drawTree()
+      if (cached) treeBox.replaceChildren()
+      else drawTree()
       breadcrumbs(root, book, tree, doc)
       if (doc) {
         editor = openEditor(
@@ -222,10 +272,11 @@ export function openKnowledge(view, top, [route, docId]) {
           overlay,
           (saved) => {
             doc = saved
+            rememberPage(root, saved, book, signal)
             const node = tree.nodes.get(saved.id)
             if (node) Object.assign(node, { title: saved.title, updatedAt: saved.updatedAt, revision: saved.revision })
             heading()
-            drawTree()
+            if (!cached) drawTree()
             breadcrumbs(root, book, tree, doc)
           },
           visit,
@@ -235,8 +286,13 @@ export function openKnowledge(view, top, [route, docId]) {
             if (!signal.aborted && current === tree) drawTree()
           },
         )
-        personal = docTools({ root, request, signal, problem, tags, doc })
-        personal.refresh().catch(problem)
+        if (!cached) {
+          personal = docTools({ root, request, signal, problem, tags, doc, onFavorite })
+          personal.refresh().catch(problem)
+          rememberPage(root, doc, book, signal)
+        } else {
+          find('.kb-cache-stamp').textContent = '本机缓存 · ' + new Date(cached.cachedAt).toLocaleString('zh-CN')
+        }
         if (match && seq === 1) editor.locateText(match)
       } else renderIntro(root, book, tree)
       setReady(true)
@@ -245,6 +301,10 @@ export function openKnowledge(view, top, [route, docId]) {
     } catch (e) {
       if (signal.aborted || seq !== loading) return
       if (e.message === 'PAIR') return problem(e)
+      if (disconnected(e) && !tool && !docId && knowledgeScope()) {
+        if (work) return location.replace('#knowledge/offline')
+        return offlinePage({ root, request, signal, overlay, visit }).catch(problem)
+      }
       if (treeBox) treeBox.replaceChildren()
       if (work) {
         find('.kb-crumbs').replaceChildren()
@@ -257,10 +317,12 @@ export function openKnowledge(view, top, [route, docId]) {
         <b>无法读取${docId ? '文档' : '知识库'}</b>
         <small>${esc(e instanceof TypeError ? '请检查网络连接' : e.message)}</small>
         ${button('refresh', 'refresh-cw', '重试', '', true, 'line')}
+        ${knowledgeScope() ? button('offline', 'book-open', '离线阅读', '', true) : ''}
         ${bookId ? button('back', 'arrow-left', docId ? '返回库首页' : '返回知识库列表', '', true) : ''}
       </div>`
     } finally {
       if (seq === loading) root.setAttribute('aria-busy', 'false')
+      if (seq === loading) network()
     }
   }
 
@@ -298,6 +360,16 @@ export function openKnowledge(view, top, [route, docId]) {
     const node = tree?.nodes.get(id)
     if (!node || busy || dialog.open || root.ariaBusy === 'true') return
     overlay.show(nodeMenu(node), true)
+    const star = dialog.querySelector('[data-kb=favorite-node]')
+    if (star) {
+      request(query('personal', { id }))
+        .then((state) => {
+          if (star.isConnected) syncStar(star, state.favorite)
+        })
+        .catch((e) => {
+          if (star.isConnected) problem(e)
+        })
+    }
     const siblings = tree.levels.get(node.parentId).nodes
     find('[data-kb=up]').disabled = siblings[0].id === id
     find('[data-kb=down]').disabled = siblings.at(-1).id === id
@@ -334,13 +406,33 @@ export function openKnowledge(view, top, [route, docId]) {
 
   async function action(key, id, control) {
     if (busy) return
+    if (key === 'cache' && doc) {
+      if (editor?.pending()) return problem(new Error('请先保存修改再更新离线阅读。'))
+      return cacheDialog({ root, doc, book, overlay, signal })
+    }
     if (tools.has(key)) return visit(key + (id ? '/' + id : ''))
-    if (editor?.pending() && ['new-doc', 'new-folder', 'rename', 'move', 'up', 'down'].includes(key)) {
+    if (editor?.pending() && ['new-doc', 'new-folder', 'rename', 'move', 'up', 'down', 'copy-node'].includes(key)) {
       return overlay.close(true, () => toast('请先保存当前文档，再修改目录'))
     }
     const selected = books.find((b) => b.id === id)
     const node = tree?.nodes.get(id)
     switch (key) {
+      case 'mobile-home':
+        return visit()
+      case 'mobile-notes':
+        return visit('notes')
+      case 'mobile-offline':
+        return visit('offline')
+      case 'mobile-add':
+        return overlay.show(quickMenu(!!tree, !!books.length), true)
+      case 'mobile-document':
+        return quickCreate({ books, overlay, request, visit, problem }, false)
+      case 'mobile-more':
+        return overlay.show(moreMenu(doc, root.classList.contains('kb-cached')), true)
+      case 'mobile-star':
+        return find('[data-personal=favorite]')?.click()
+      case 'mobile-refresh':
+        return overlay.close(true, () => refresh())
       case 'capture':
         if (notebook) return find('[data-note=new]')?.click()
         return visit('notes/new')
@@ -455,8 +547,36 @@ export function openKnowledge(view, top, [route, docId]) {
         )
       }
       case 'more': {
+        if (dialog.contains(control)) return overlay.close(false, () => menu(id, 0, 0))
         const rect = control.getBoundingClientRect()
         return menu(id, rect.left, rect.bottom)
+      }
+      case 'favorite-node': {
+        control.disabled = true
+        const enabled = control.getAttribute('aria-pressed') !== 'true'
+        try {
+          await request('favorites/set', { id, kind: 'document', enabled })
+          if (control.isConnected) syncStar(control, enabled)
+          if (id === doc?.id) await personal?.refresh()
+          if (control.isConnected) overlay.close(false, () => toast(enabled ? '已收藏' : '已取消收藏'))
+        } finally {
+          control.disabled = false
+        }
+        return
+      }
+      case 'copy-node': {
+        const treeRevision = tree.levels.get(node.parentId).treeRevision
+        const name = Array.from(node.title).slice(0, 196).join('') + '（副本）'
+        const hint = node.kind === 'folder' ? '复制当前目录及未删除的子内容到同级' : '将已保存的正文和标签复制到同级'
+        return edit(nodeForm('创建副本', name, '', hint), (data) =>
+          write(
+            () => request('nodes/copy', { ...ref(node), treeRevision, title: data.title }),
+            (result) => {
+              toast('已创建副本')
+              refresh(result.id)
+            },
+          ),
+        )
       }
       case 'rename':
         return edit(nodeForm('重命名', node.title), (data) =>
@@ -512,6 +632,7 @@ export function openKnowledge(view, top, [route, docId]) {
   })
   bindGestures(root, { menu, drop, signal })
   top.addEventListener('click', click, { signal })
+  mobileNav(mobile, route, signal, click)
   root.addEventListener('click', click, { signal })
   window.addEventListener(
     'keydown',
@@ -545,6 +666,7 @@ export function openKnowledge(view, top, [route, docId]) {
     'change',
     () => {
       if (!mobile.matches && overlay.drawer) overlay.close(true)
+      heading()
     },
     { signal },
   )

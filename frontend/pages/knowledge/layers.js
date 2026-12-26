@@ -1,22 +1,36 @@
-// 同一地址内的抽屉和浮层分别占一个历史项。移动端返回时只收起最上层。
+// 所有临时界面共用同一栈，不改变地址。浏览器返回只消费已打开的层，不重压历史阻止退出。
 export function layers(root, signal) {
   const dialog = root.querySelector('dialog')
   const work = root.querySelector('.kb-work')
   const hash = location.hash
   const key = crypto.randomUUID?.() || String(performance.timeOrigin + performance.now())
-  let depth = 0,
-    drawer = false,
+  const stack = []
+  let drawer = false,
     pending
-  const push = () => history.pushState({ kb: key, depth: ++depth }, '', location.href)
+  function push(type, dismiss, owner = signal) {
+    if (pending || owner.aborted || stack.some((layer) => layer.type === type)) return
+    const item = { type, dismiss, owner }
+    history.pushState({ kb: key, depth: stack.length + 1 }, '', location.href)
+    stack.push(item)
+  }
   function showDrawer() {
-    if (!work || drawer) return
+    if (!work || drawer || pending || dialog.open) return
     drawer = true
-    push()
+    push('drawer', () => {
+      drawer = false
+      work.classList.remove('kb-drawer-open')
+      if (!signal.aborted) work.querySelector('[data-kb=drawer]').focus({ preventScroll: true })
+    })
     work.classList.add('kb-drawer-open')
     work.querySelector('.kb-nav [data-kb=dismiss]').focus()
   }
   function show(html, context = false) {
-    if (!dialog.open) push()
+    if (pending || signal.aborted) return
+    if (!dialog.open)
+      push('dialog', () => {
+        dialog.close()
+        dialog.replaceChildren()
+      })
     dialog.classList.toggle('kb-menu', context)
     dialog.style.removeProperty('left')
     dialog.style.removeProperty('top')
@@ -27,33 +41,44 @@ export function layers(root, signal) {
     field?.select()
   }
   function hide(to) {
-    if (dialog.open && to < depth) {
-      dialog.close()
-      dialog.replaceChildren()
+    while (stack.length > to) {
+      const { owner, dismiss } = stack.pop()
+      if (owner === signal || !owner.aborted) dismiss()
     }
-    if (drawer && !to) {
-      drawer = false
-      work.classList.remove('kb-drawer-open')
-      work.querySelector('[data-kb=drawer]').focus()
-    }
-    depth = to
+  }
+  function backTo(to, after) {
+    if (pending) return
+    if (to === stack.length) return after?.()
+    pending = after || (() => {})
+    history.go(to - stack.length)
   }
   function close(all = false, after) {
-    if (pending) return
-    if (!depth) return after?.()
-    pending = after || (() => {})
-    history.go(all ? -depth : -1)
+    if (!all && !dialog.open && !drawer) return after?.()
+    backTo(all ? 0 : stack.length - 1, after)
+  }
+  function popView(type, after) {
+    const index = stack.findIndex((layer) => layer.type === type)
+    if (index < 0) return false
+    backTo(index, after)
+    return true
+  }
+  // 同一文档原地刷新会销毁编辑器。若正在操作抽屉，待其收起后再跳过失效的编辑层。
+  function discardViews(after) {
+    if (signal.aborted || location.hash !== hash) return
+    let to = stack.length
+    while (to && stack[to - 1].owner.aborted) to--
+    backTo(to, after)
   }
   window.addEventListener(
     'popstate',
     (e) => {
       if (location.hash !== hash) return
       const to = e.state?.kb === key ? e.state.depth : 0
-      if (to > depth) return
+      if (to > stack.length) return
       hide(to)
       const next = pending
       pending = null
-      next?.()
+      discardViews(next)
     },
     { signal },
   )
@@ -72,6 +97,9 @@ export function layers(root, signal) {
     show,
     showDrawer,
     close,
+    pushView: push,
+    popView,
+    discardViews,
     get drawer() {
       return drawer
     },

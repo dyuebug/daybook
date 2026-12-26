@@ -97,6 +97,10 @@ type createInput struct {
 }
 
 func createNode(tx *sql.Tx, p createInput, kind string) (Node, error) {
+	return createNodeWithID(tx, p, kind, rand.Text())
+}
+
+func createNodeWithID(tx *sql.Tx, p createInput, kind, id string) (Node, error) {
 	title := strings.TrimSpace(p.Title)
 	if !validTitle(title) {
 		return Node{}, errInput
@@ -111,7 +115,7 @@ func createNode(tx *sql.Tx, p createInput, kind string) (Node, error) {
 	if depth >= maxDepth {
 		return Node{}, errDepth
 	}
-	id, now := rand.Text(), time.Now().UnixMilli()
+	now := time.Now().UnixMilli()
 	_, err = tx.Exec(`INSERT INTO kb_nodes(id,book_id,parent_id,kind,title,sort_order,revision,created_at,updated_at)
    SELECT ?1,?2,NULLIF(?3,''),?4,?5,COALESCE(MAX(sort_order),0)+?6,1,?7,?7
    FROM kb_nodes WHERE book_id=?2 AND parent_id IS NULLIF(?3,'') AND deleted_at IS NULL`,

@@ -1,0 +1,165 @@
+.kb .kb-data-nav,
+.kb .kb-bk-create,
+.kb .kb-bk-plan,
+.kb .kb-backups li,
+.kb .kb-backups li > div:last-child {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.kb .kb-data-nav {
+  justify-content: flex-end;
+  gap: 4px;
+}
+.kb .kb-data-nav button,
+.kb .kb-backups button {
+  min-height: 40px;
+  padding: 0 12px;
+  font-size: 13px;
+}
+.kb .kb-data-nav button {
+  color: var(--kb-sub);
+}
+.kb .kb-backups {
+  max-width: 920px;
+  margin: 0 auto;
+  padding: clamp(16px, 4vw, 44px) 16px 100px;
+  display: grid;
+  gap: 16px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.kb .kb-backups :is(h2, h3, p) {
+  margin: 0;
+}
+.kb .kb-backups h2 {
+  font-size: 23px;
+}
+.kb .kb-backups h3 {
+  font-size: 16px;
+}
+.kb .kb-backups section {
+  border: 1px solid var(--kb-line);
+  border-radius: 16px;
+  background: var(--kb-paper);
+  padding: clamp(14px, 2vw, 24px);
+  display: grid;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.kb .kb-backups :is(p, small),
+.kb .kb-bk-preview p {
+  color: var(--kb-sub);
+  font-size: 13px;
+  line-height: 1.75;
+}
+.kb .kb-bk-intro p {
+  margin-top: 8px;
+}
+.kb .kb-backups output {
+  color: var(--kb-accent);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.kb .kb-backups output:empty {
+  display: none;
+}
+.kb .kb-backups ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.kb .kb-backups li {
+  padding: 12px 0;
+  border-top: 1px solid var(--kb-line);
+  justify-content: space-between;
+  gap: 4px;
+}
+.kb .kb-backups li > div:first-child {
+  display: grid;
+  gap: 3px;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+}
+.kb .kb-backups .kb-bk-danger {
+  color: var(--kb-danger);
+}
+.kb .kb-backups input:not([type='checkbox']),
+.kb .kb-bk-preview input {
+  min-width: 0;
+  border: 1px solid var(--kb-line);
+  border-radius: 9px;
+  background: var(--kb-paper);
+  color: var(--kb-text);
+  min-height: 42px;
+  padding: 8px;
+}
+.kb .kb-bk-create input[name='note'] {
+  flex: 1 1 240px;
+}
+.kb .kb-bk-plan label {
+  display: flex;
+  flex: none;
+  white-space: nowrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+}
+.kb .kb-bk-plan input[type='number'] {
+  width: 72px;
+  flex: none;
+}
+.kb .kb-bk-plan input[type='checkbox'] {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--kb-accent);
+}
+.kb .kb-bk-preview table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 14px;
+}
+.kb .kb-bk-preview :is(th, td) {
+  padding: 5px 8px;
+  text-align: right;
+  border-bottom: 1px solid var(--kb-line);
+}
+.kb .kb-bk-preview th:first-child {
+  text-align: left;
+}
+.kb .kb-bk-preview input {
+  width: 100%;
+  margin-top: 6px;
+}
+@media (max-width: 520px) {
+  .kb .kb-backups .kb-bk-plan {
+    display: grid;
+    grid-template-columns: 1fr;
+  }
+  .kb .kb-bk-plan label {
+    justify-content: space-between;
+  }
+  .kb .kb-bk-plan label:first-child {
+    justify-content: flex-start;
+  }
+  .kb .kb-bk-plan input[type='number'] {
+    width: 112px;
+  }
+  .kb .kb-data-nav {
+    justify-content: space-between;
+  }
+  .kb .kb-data-nav button {
+    padding: 0 5px;
+    min-height: 44px;
+  }
+  .kb .kb-data-nav svg {
+    display: none;
+  }
+  .kb .kb-backups button {
+    min-height: 44px;
+    padding: 0 9px;
+  }
+  .kb .kb-bk-create input[name='note'] {
+    flex-basis: 100%;
+  }
+}

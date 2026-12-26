@@ -119,9 +119,14 @@ export function formatSelection(command, value, start, end) {
 }
 
 export function bindFormat(bar, source, signal, composing) {
+  let selection
   function run(command) {
     if (!command || composing() || source.disabled || source.readOnly) return
+    const saved = selection
+    selection = null
     source.focus({ preventScroll: true })
+    if (saved && source.value === saved.value)
+      source.setSelectionRange(saved.start, saved.end, saved.direction)
     if (command === 'undo' || command === 'redo') {
       source.ownerDocument.execCommand?.(command)
       return
@@ -145,10 +150,19 @@ export function bindFormat(bar, source, signal, composing) {
   bar.addEventListener(
     'pointerdown',
     (event) => {
+      // Android 弹出原生标题选择器时可能丢焦；仅在正文未变时还原按下前的选区。
+      selection = !composing() && event.target.closest('[data-format]')
+        ? { value: source.value, start: source.selectionStart, end: source.selectionEnd, direction: source.selectionDirection }
+        : null
       if (composing() || event.target.closest('button')) event.preventDefault()
     },
     { signal },
   )
+  const forget = () => { selection = null }
+  bar.addEventListener('pointercancel', forget, { signal })
+  source.addEventListener('input', forget, { signal })
+  source.addEventListener('keydown', forget, { signal })
+  source.addEventListener('focus', forget, { signal })
   bar.addEventListener('click', (event) => run(event.target.closest('button')?.dataset.format), { signal })
   bar.addEventListener(
     'change',

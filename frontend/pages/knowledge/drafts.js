@@ -55,7 +55,7 @@ export function instanceDrafts({ instanceId, userId }) {
   })
 }
 
-export function draftStore({ instanceId, userId, id: docId }, report) {
+export function draftStore({ instanceId, userId, id: docId, bookId, parentId }, report) {
   const scope = [instanceId, userId, docId]
   const writer = Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-')
   let sequence = 0,
@@ -112,16 +112,17 @@ export function draftStore({ instanceId, userId, id: docId }, report) {
     if (!writing) writing = drain()
     return writing
   }
-  function put({ title, body, revision }) {
+  function put({ title, body, revision, offline = false }) {
     if (
       current &&
       current !== failed &&
       current.title === title &&
       current.body === body &&
+      current.offline === offline &&
       current.revision === revision
     )
       return writing
-    current = { instanceId, userId, docId, writer, sequence: ++sequence, updatedAt: Date.now(), title, body, revision }
+    current = { instanceId, userId, docId, writer, sequence: ++sequence, updatedAt: Date.now(), title, body, revision, bookId, parentId, offline }
     return enqueue(current)
   }
   function clear() {
@@ -135,6 +136,13 @@ export function draftStore({ instanceId, userId, id: docId }, report) {
     put,
     clear,
     remove,
+    get copyKey() {
+      return writer + '-' + sequence
+    },
+    // 只有用户确认离开后才允许跨文档重连同步，避免提交另一个标签页正在输入的文字。
+    enqueueOffline() {
+      if (current?.offline && !failed) return enqueue({ ...current, queued: true })
+    },
     get busy() {
       return !!writing
     },

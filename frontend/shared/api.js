@@ -1,6 +1,22 @@
 let token = ''
 // 绑定页面第一次读取的知识库实例。旧标签页不能自动切换到恢复后的实例。
 let knowledgeInstance = ''
+let knowledgeOwner
+let sessionVersion = 0
+export const knowledgeScope = () => knowledgeOwner
+
+function forgetKnowledge() {
+  sessionVersion++
+  knowledgeOwner = undefined
+}
+
+// 其他标签页断开或更换配对时，立即锁定旧会话，保留未同步的 IndexedDB 草稿。
+globalThis.addEventListener?.('storage', (e) => {
+  if (token && (e.key === 'pair' || e.key === null) && e.newValue !== token) {
+    unpair(false)
+    if (location.hash.startsWith('#knowledge')) location.reload()
+  }
+})
 
 function request(path, body, { pair, signal } = {}) {
   const multipart = body instanceof FormData
@@ -10,7 +26,8 @@ function request(path, body, { pair, signal } = {}) {
   if (pair) headers.Authorization = 'Bearer ' + pair
   return fetch('/api/' + path, {
     method: body ? 'POST' : 'GET',
-    keepalive: (path === 'save' && body.kind === 'water' && !body.body) ||
+    keepalive:
+      (path === 'save' && body.kind === 'water' && !body.body) ||
       (path === 'knowledge/recent/visit' && body?.position !== undefined),
     headers,
     body: multipart ? body : body ? JSON.stringify(body) : undefined,
@@ -19,10 +36,24 @@ function request(path, body, { pair, signal } = {}) {
 }
 
 export async function api(path, body, pair = token, signal) {
+  const session = sessionVersion
   const res = await request(path, body, { pair, signal })
-  if (!knowledgeInstance && path.startsWith('knowledge/')) knowledgeInstance = res.headers?.get?.('X-KB-Instance') || ''
-  if (res.status === 401) throw new Error('PAIR')
+  if (res.status === 401) {
+    if (session === sessionVersion) forgetKnowledge()
+    throw new Error('PAIR')
+  }
   const data = await res.json()
+  if (path.startsWith('knowledge/')) {
+    if (session !== sessionVersion) throw new Error('登录状态已改变，请重新加载。')
+    const instance = res.headers?.get?.('X-KB-Instance')
+    if (data?.code === 'SCOPE_CONFLICT' || (instance && knowledgeInstance && instance !== knowledgeInstance)) {
+      forgetKnowledge()
+      throw Object.assign(new Error('知识库实例已改变，请保留草稿后刷新。'), { status: 409, code: 'SCOPE_CONFLICT' })
+    }
+    if (instance) knowledgeInstance = instance
+    if (res.ok && data?.userId && data.instanceId === instance)
+      knowledgeOwner = { instanceId: instance, userId: data.userId }
+  }
   if (!res.ok) throw Object.assign(new Error(data.error || '保存失败，请重试'), { status: res.status, code: data.code })
   return data
 }
@@ -55,14 +86,18 @@ export async function attachmentBlob(path, signal) {
 export async function startSession(code = localStorage.getItem('pair') || '') {
   const pair = code.trim()
   const info = await api('info', undefined, pair)
+  forgetKnowledge()
+  knowledgeInstance = ''
   token = info.local ? '' : pair
   if (token) localStorage.setItem('pair', token)
   return info
 }
 
-export function unpair() {
+export function unpair(remove = true) {
+  forgetKnowledge()
+  knowledgeInstance = ''
   token = ''
-  localStorage.removeItem('pair')
+  if (remove) localStorage.removeItem('pair')
 }
 
 export const calendarURL = (feed) => location.origin + '/calendar/' + feed + '.ics'

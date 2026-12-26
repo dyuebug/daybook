@@ -49,7 +49,7 @@ function entry(row, index, list, length) {
   </li>`
 }
 
-function quickCreate({ books, overlay, request, visit, problem }, record) {
+export function quickCreate({ books, overlay, request, visit, problem }, record) {
   const options = books.map((b) => `<option value="${esc(b.id)}">${esc(b.name)}</option>`).join('')
   const fields = `<label>保存到知识库根目录<select name="bookId">${options}</select></label>
     <label>标题<input name="title" maxlength="200" ${record ? 'placeholder="留空时使用正文首行"' : 'required autofocus'}></label>
@@ -163,10 +163,11 @@ export function home(options) {
           : ''
       }
       <nav class="kb-data-nav" aria-label="数据管理">
+        <button data-kb="offline">${icon('smartphone',16)}离线阅读</button>
         <button data-kb="import">${icon('upload',16)}导入</button>
         <button data-kb="export">${icon('download',16)}导出</button>
         <button data-kb="recycle">${icon('trash-2',16)}回收站</button>
-        <button data-kb="backups">${icon('history',16)}备份与恢复</button>
+        <button data-kb="backups">${icon('clock-3',16)}备份与恢复</button>
       </nav>
       ${shelf(books, false, favorites)}`
     showList()
@@ -224,7 +225,7 @@ export function home(options) {
 }
 
 // 只更新文档元数据工具区；保留正文、选区、撤销栈和正在写入的草稿。
-export function docTools({ root, request, signal, problem, tags, doc }) {
+export function docTools({ root, request, signal, problem, tags, doc, onFavorite }) {
   const tools = document.createElement('div')
   tools.className = 'kb-personal'
   root.querySelector('.kb-meta').append(tools)
@@ -241,6 +242,7 @@ export function docTools({ root, request, signal, problem, tags, doc }) {
       ])
       if (!tools.isConnected || signal.aborted || generation !== seq) return
       const selected = labels.filter((t) => t.assigned)
+      onFavorite?.(state.favorite)
       tools.innerHTML = `${state.day ? '<button type="button" data-kb="daily" data-id="' + esc(state.day) + '">' + icon('calendar-days', 16) + esc(state.day) + '</button>' : ''}
         <button type="button" data-personal="favorite" aria-pressed="${state.favorite}">${star}${state.favorite ? '取消收藏' : '收藏'}</button>
         <button type="button" data-personal="pin" aria-pressed="${state.pinned}">${pin}${state.pinned ? '取消置顶' : '置顶'}</button>

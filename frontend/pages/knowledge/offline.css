@@ -1,0 +1,132 @@
+.kb .kb-connection {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 6px 14px;
+  background: var(--kb-bg);
+  border-bottom: 1px solid var(--kb-line);
+  font-size: 13px;
+}
+.kb .kb-connection[hidden] {
+  display: none;
+}
+.kb .kb-connection span:first-child {
+  font-weight: 600;
+}
+.kb .kb-connection button {
+  color: var(--kb-accent);
+  margin-left: auto;
+}
+.kb .kb-local {
+  width: min(920px, 100%);
+  margin: 0 auto;
+  padding: 24px;
+  overflow: auto;
+}
+.kb .kb-local-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 18px 0 8px;
+}
+.kb .kb-local-head h2,
+.kb .kb-local-head h3 {
+  margin: 0;
+}
+.kb .kb-local-head h2 {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.kb .kb-local p,
+.kb .kb-local small {
+  color: var(--kb-sub);
+  line-height: 1.6;
+}
+.kb .kb-local ul {
+  list-style: none;
+  padding: 0;
+  margin: 10px 0 24px;
+}
+.kb .kb-local li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 12px;
+  border: 1px solid var(--kb-line);
+  border-radius: 9px;
+  margin: 8px 0;
+}
+.kb .kb-local li > div:first-child {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+.kb .kb-local li small {
+  overflow-wrap: anywhere;
+}
+.kb .kb-local li > div:last-child {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.kb .kb-local [data-local] {
+  min-height: 34px;
+  padding: 5px 10px;
+  border: 1px solid var(--kb-line);
+  border-radius: 6px;
+  color: var(--kb-accent);
+}
+.kb .kb-local [data-local].danger {
+  color: var(--kb-danger);
+}
+.kb .kb-local output {
+  display: block;
+  min-height: 1.5em;
+  color: var(--kb-danger);
+  margin: 8px 0;
+}
+.kb .kb-local-dialog {
+  padding: 16px;
+}
+.kb .kb-local-dialog pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow: auto;
+  max-height: 38dvh;
+  padding: 12px;
+  background: var(--kb-bg);
+  border: 1px solid var(--kb-line);
+  border-radius: 8px;
+}
+.kb .kb-local-dialog section {
+  display: grid;
+  gap: 8px;
+}
+.kb .kb-local-dialog select {
+  display: block;
+  width: 100%;
+  min-height: 40px;
+  margin-top: 6px;
+}
+.kb-cached .kb-tools [data-kb='cache'] {
+  display: none;
+}
+@media (max-width: 800px) {
+  .kb .kb-local {
+    padding: 16px 12px;
+  }
+  .kb .kb-local li {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .kb .kb-local li > div:last-child {
+    width: 100%;
+  }
+  .kb .kb-local [data-local] {
+    min-height: 40px;
+  }
+}

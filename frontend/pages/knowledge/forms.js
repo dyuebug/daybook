@@ -38,10 +38,10 @@ export function bookForm(book) {
   )
 }
 
-export function nodeForm(title, name, parent) {
+export function nodeForm(title, name, parent, hint) {
   return form(
     title,
-    `${parent ? '<small>创建在 · ' + esc(parent) + '</small>' : ''}
+    `${parent ? '<small>创建在 · ' + esc(parent) + '</small>' : ''}${hint ? '<small>' + esc(hint) + '</small>' : ''}
     <label>标题<input autofocus name="title" required maxlength="200" value="${esc(name)}" placeholder="请输入标题"></label>`,
     name ? '保存' : '创建',
   )
@@ -52,6 +52,8 @@ export function nodeMenu(node) {
   return `<div class="kb-context"><small>${esc(node.title)}</small>
     ${node.kind === 'folder' ? action('new-doc', 'file-plus', '新建文档') + action('new-folder', 'folder-plus', '新建子目录') : ''}
     ${action('rename', 'pencil-line', '重命名')}${action('move', 'folder-input', '移动到…')}
+    ${action('copy-node', 'copy', '创建副本')}
+    ${node.kind === 'document' ? `<button type="button" data-kb="favorite-node" data-id="${esc(node.id)}" disabled>正在读取收藏…</button>` : ''}
     ${action('up', 'chevron-up', '上移')}${action('down', 'chevron-down', '下移')}
     ${action('delete-node', 'trash-2', '移到回收站')}
     <output role="alert"></output>

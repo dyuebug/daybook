@@ -89,7 +89,7 @@ export class Directory {
         const open = folder && this.expanded.has(n.id)
         const title = esc(n.title)
         const id = esc(n.id)
-        return `<div class="kb-node" data-id="${id}" data-kind="${n.kind}" draggable="true"
+        return `<div class="kb-node" data-id="${id}" data-kind="${n.kind}" draggable="${!matchMedia('(pointer: coarse)').matches}"
         style="--indent:${Math.min(7, depth) * 13}px" aria-level="${depth + 1}" role="treeitem"
         ${folder ? 'aria-expanded="' + open + '"' : ''} ${n.id === active ? 'aria-current="page"' : ''}>
         <button type="button" data-kb="select" data-id="${id}" title="${title}" aria-label="${title}">

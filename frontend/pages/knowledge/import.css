@@ -1,0 +1,142 @@
+.kb .kb-import {
+  display: block;
+  max-width: 890px;
+  margin: 0 auto;
+  padding: clamp(14px, 3vw, 28px);
+  background: var(--kb-paper);
+  border: 1px solid var(--kb-line);
+  border-radius: 16px;
+}
+.kb .kb-import header,
+.kb .kb-import-summary li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.kb .kb-import header h2 {
+  margin: 0 auto 0 0;
+  font-size: 19px;
+}
+.kb .kb-import header button {
+  gap: 6px;
+  color: var(--kb-accent);
+  font-size: 13px;
+  flex: none;
+}
+.kb .kb-import :is(p, small, summary, li span) {
+  color: var(--kb-sub);
+  display: block;
+  font-size: 13px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+.kb .kb-import-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin: 18px 0 12px;
+  align-items: end;
+}
+.kb .kb-import-options label {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  font-size: 14px;
+}
+.kb .kb-import-options :is(input, select) {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 42px;
+}
+.kb .kb-import-options .kb-import-files {
+  grid-column: 1/-1;
+  background: var(--kb-soft);
+  border: 1px dashed var(--kb-accent);
+  border-radius: 12px;
+  padding: 16px;
+}
+.kb .kb-import-files input {
+  background: transparent;
+  padding: 8px;
+  font-size: 14px;
+}
+.kb .kb-import-files small:empty {
+  display: none;
+}
+.kb .kb-import button {
+  min-height: 42px;
+}
+.kb .kb-import output:not(:empty) {
+  display: block;
+  scroll-margin-top: 76px;
+  margin-top: 18px;
+  color: var(--kb-accent);
+  overflow-wrap: anywhere;
+}
+.kb .kb-import progress {
+  width: 100%;
+  accent-color: var(--kb-accent);
+}
+.kb .kb-import-summary {
+  display: block;
+  box-shadow: none;
+  border: none;
+  border-radius: 0;
+  padding: 0;
+  background: transparent;
+  margin-top: 16px;
+  border-top: 1px solid var(--kb-line);
+  padding-top: 16px;
+}
+.kb .kb-import-summary h3 {
+  font-size: 17px;
+}
+.kb .kb-import-summary p {
+  margin: 4px 0;
+}
+.kb .kb-import-summary ol {
+  max-height: min(380px, 45dvh);
+  overflow: auto;
+  padding: 0 6px 0 0;
+  list-style: none;
+}
+.kb .kb-import-summary li {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--kb-line);
+  font-size: 14px;
+}
+.kb .kb-import-summary li div {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.kb .kb-import-summary li strong {
+  color: var(--kb-accent);
+  font-size: 13px;
+}
+.kb .kb-import .notice,
+.kb .kb-import details summary {
+  color: var(--kb-danger);
+}
+.kb .kb-import details summary {
+  cursor: pointer;
+}
+@media (max-width: 620px) {
+  .kb .kb-import-options {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+  .kb .kb-import header {
+    flex-wrap: wrap;
+  }
+  .kb .kb-import-summary button {
+    width: 100%;
+  }
+  .kb .kb-import header h2 {
+    font-size: 16px;
+  }
+  .kb .kb-import header button {
+    padding: 0 4px;
+  }
+}

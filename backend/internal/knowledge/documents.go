@@ -1,7 +1,9 @@
 package knowledge
 
 import (
+	"crypto/sha256"
 	"database/sql"
+	"fmt"
 	"strings"
 
 	"daybook/backend/internal/storage"
@@ -67,6 +69,46 @@ func document(tx *sql.Tx, id string) (Document, error) {
 }
 
 func createDocument(tx *sql.Tx, p createDocumentInput) (Document, error) {
+	return createDocumentWithID(tx, p, "")
+}
+
+// 副本使用同一草稿版本的稳定请求号。若副本已被编辑或移除，重试不能新建或覆盖。
+type createRequest struct {
+	createDocumentInput
+	RequestID string
+}
+
+func createRequested(tx *sql.Tx, p createRequest) (Document, error) {
+	if p.RequestID == "" {
+		return createDocument(tx, p.createDocumentInput)
+	}
+	if len(p.RequestID) < 16 || len(p.RequestID) > 180 || p.InstanceID == "" || p.UserID == "" {
+		return Document{}, errInput
+	}
+	actual, err := readScope(tx)
+	if err != nil {
+		return Document{}, err
+	}
+	if actual != p.scope {
+		return Document{}, errScope
+	}
+	key := sha256.Sum256([]byte(actual.InstanceID + "\x00" + actual.UserID + "\x00" + p.RequestID))
+	id := fmt.Sprintf("copy-%x", key[:16])
+	var exists bool
+	if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM kb_nodes WHERE id=?)", id).Scan(&exists); err != nil {
+		return Document{}, err
+	}
+	if exists {
+		d, e := document(tx, id)
+		if e != nil || d.Title != strings.TrimSpace(p.Title) || d.Body != p.Body || d.BookID != p.BookID || d.ParentID != p.ParentID {
+			return Document{}, errConflict
+		}
+		return d, nil
+	}
+	return createDocumentWithID(tx, p.createDocumentInput, id)
+}
+
+func createDocumentWithID(tx *sql.Tx, p createDocumentInput, id string) (Document, error) {
 	if err := validateBody(p.Body); err != nil {
 		return Document{}, err
 	}
@@ -77,7 +119,12 @@ func createDocument(tx *sql.Tx, p createDocumentInput) (Document, error) {
 	if err = p.checkScope(s); err != nil {
 		return Document{}, err
 	}
-	n, err := createNode(tx, p.createInput, "document")
+	var n Node
+	if id == "" {
+		n, err = createNode(tx, p.createInput, "document")
+	} else {
+		n, err = createNodeWithID(tx, p.createInput, "document", id)
+	}
 	if err != nil {
 		return Document{}, err
 	}

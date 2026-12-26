@@ -27,7 +27,9 @@ const projection = `SELECT r.id,r.title,r.body,r.remind,r.updated,
  m.list_id,coalesce(m.section_id,0),coalesce(m.parent_id,0),m.priority,m.status,
  m.start_date,m.start_time,m.due_date,m.due_time,m.all_day,m.sort_order,m.estimate_minutes,
  coalesce(m.series_id,0),m.created_at,m.completed_at,m.archived_at,m.deleted_at,m.version,
- (SELECT json_group_array(l.tag_id) FROM task_tag_links l WHERE l.record_id=m.record_id)
+ (SELECT json_group_array(l.tag_id) FROM task_tag_links l WHERE l.record_id=m.record_id),
+ (SELECT count(*) FROM task_meta c WHERE c.parent_id=m.record_id AND c.deleted_at IS NULL AND c.archived_at IS NULL),
+ (SELECT count(*) FROM task_meta c WHERE c.parent_id=m.record_id AND c.deleted_at IS NULL AND c.archived_at IS NULL AND c.status='done')
  FROM task_meta m CROSS JOIN records r ON r.id=m.record_id AND r.kind='task' WHERE `
 
 type scanner interface{ Scan(...any) error }
@@ -38,7 +40,7 @@ func scanTask(row scanner) (Task, error) {
 	err := row.Scan(&t.ID, &t.Title, &t.Body, &t.Remind, &t.UpdatedAt,
 		&t.ListID, &t.SectionID, &t.ParentID, &t.Priority, &t.Status,
 		&t.StartDate, &t.StartTime, &t.DueDate, &t.DueTime, &t.AllDay, &t.SortOrder, &t.EstimateMinutes,
-		&t.SeriesID, &t.CreatedAt, &t.CompletedAt, &t.ArchivedAt, &t.DeletedAt, &t.Version, &tags)
+		&t.SeriesID, &t.CreatedAt, &t.CompletedAt, &t.ArchivedAt, &t.DeletedAt, &t.Version, &tags, &t.ChildCount, &t.ChildDone)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Task{}, ErrNotFound
 	}
@@ -131,9 +133,17 @@ func (f Filter) query() (string, []any, error) {
 
 // List 只有一条 SQL，标签按关联表主键在库内聚合，避免分页被多条关联记录放大。
 func List(db *sql.DB, f Filter) ([]Task, error) {
+	return list(db, f, false)
+}
+
+func list(db *sql.DB, f Filter, probeNext bool) ([]Task, error) {
 	q, args, err := f.query()
 	if err != nil {
 		return nil, err
+	}
+	if probeNext {
+		// 多读一条判断翻页，避免额外的 COUNT 全量查询。
+		args[len(args)-2] = f.Limit + 1
 	}
 	rows, err := db.Query(q, args...)
 	if err != nil {

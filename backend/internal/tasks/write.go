@@ -100,6 +100,10 @@ func checkChange(result sql.Result, err error) error {
 
 // Create 只需提供 Title。系列、版本及事件时间由服务管理。
 func Create(db *sql.DB, t Task) (Task, error) {
+	return transaction(db, func(tx *sql.Tx) (Task, error) { return create(tx, t) })
+}
+
+func create(tx *sql.Tx, t Task) (Task, error) {
 	if t.ID != 0 || t.SeriesID != 0 || t.Version != 0 || t.CreatedAt != nil || t.CompletedAt != nil || t.DeletedAt != nil || t.ArchivedAt != nil || t.UpdatedAt != 0 {
 		return Task{}, ErrInvalid
 	}
@@ -109,37 +113,35 @@ func Create(db *sql.DB, t Task) (Task, error) {
 	if t.Status == "" {
 		t.Status = Todo
 	}
-	return transaction(db, func(tx *sql.Tx) (Task, error) {
-		if err := validate(tx, &t, 0, true); err != nil {
+	if err := validate(tx, &t, 0, true); err != nil {
+		return Task{}, err
+	}
+	date, clock := t.Legacy()
+	now := time.Now().Unix()
+	tag := ""
+	if t.Priority != 0 {
+		tag = priorities[t.Priority]
+	}
+	id, err := insertRecord(tx, LegacyInput{Title: t.Title, Body: t.Body, Date: date, Time: clock, Tag: tag, Done: t.Status == Done, Remind: t.Remind, Updated: now})
+	if err != nil {
+		return Task{}, err
+	}
+	t.ID, t.Version = id, 1
+	if t.SortOrder == 0 {
+		t.SortOrder = id
+	}
+	if t.Status == Done {
+		t.CompletedAt = &now
+	}
+	if err = storeMeta(tx, t, 1); err != nil {
+		return Task{}, err
+	}
+	if len(t.TagIDs) > 0 {
+		if err = replaceTags(tx, id, t.TagIDs); err != nil {
 			return Task{}, err
 		}
-		date, clock := t.Legacy()
-		now := time.Now().Unix()
-		tag := ""
-		if t.Priority != 0 {
-			tag = priorities[t.Priority]
-		}
-		id, err := insertRecord(tx, LegacyInput{Title: t.Title, Body: t.Body, Date: date, Time: clock, Tag: tag, Done: t.Status == Done, Remind: t.Remind, Updated: now})
-		if err != nil {
-			return Task{}, err
-		}
-		t.ID, t.Version = id, 1
-		if t.SortOrder == 0 {
-			t.SortOrder = id
-		}
-		if t.Status == Done {
-			t.CompletedAt = &now
-		}
-		if err = storeMeta(tx, t, 1); err != nil {
-			return Task{}, err
-		}
-		if len(t.TagIDs) > 0 {
-			if err = replaceTags(tx, id, t.TagIDs); err != nil {
-				return Task{}, err
-			}
-		}
-		return Get(tx, id)
-	})
+	}
+	return Get(tx, id)
 }
 
 // Update 先按读取版本检查，再由 SQL 条件更新。失败不留下局部变更。

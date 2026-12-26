@@ -14,7 +14,7 @@ import { renderSettings } from '../pages/settings/channels.js'
 import { shell } from './shell.js'
 import { ledger, setLedgerPage } from '../pages/ledger/ledger.js'
 
-let closeAssistant, knowledge, models, notes, counts, sequence = 0
+let closeAssistant, knowledge, models, notes, counts, tasks, sequence = 0
 export const activeCounts = () => counts
 export const activeNotebook = () => notes
 
@@ -23,6 +23,15 @@ export async function render() {
   const id = ++sequence
   const page = s.page
   let rows = [], view
+  if (page === 'task') {
+    if (tasks) return tasks.refresh()
+    const { mountTasks } = await import('../pages/tasks/page.js')
+    if (id !== sequence) return
+    shell()
+    s.rows = []
+    tasks = mountTasks($('#view'))
+    return tasks.refresh()
+  }
   if (page === 'count') {
     if (counts) return counts.refresh()
     const { mountCounts } = await import('../pages/countdown/page.js')
@@ -120,6 +129,18 @@ export async function render() {
 }
 
 export async function navigate(page) {
+  if (tasks) {
+    if (page === 'task') return tasks.refresh()
+    const current = tasks
+    const leave = await current.leave()
+    if (current !== tasks) return
+    if (!leave) {
+      history.replaceState(null, '', '#task')
+      return
+    }
+    current.destroy()
+    tasks = null
+  }
   if (notes) {
     const current = notes
     const leave = await current.leave()

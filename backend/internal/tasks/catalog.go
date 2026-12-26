@@ -15,11 +15,14 @@ type Folder struct {
 	SortOrder int64
 }
 type TaskList struct {
-	ID, FolderID      int64
-	Name, Color, Icon string
-	SortOrder         int64
-	ArchivedAt        *int64
-	SystemKey         string
+	ID         int64  `json:"id"`
+	FolderID   int64  `json:"folderId"`
+	Name       string `json:"name"`
+	Color      string `json:"color"`
+	Icon       string `json:"icon"`
+	SortOrder  int64  `json:"sortOrder"`
+	ArchivedAt *int64 `json:"archivedAt"`
+	SystemKey  string `json:"systemKey"`
 }
 type Section struct {
 	ID, ListID int64
@@ -27,8 +30,9 @@ type Section struct {
 	SortOrder  int64
 }
 type Tag struct {
-	ID          int64
-	Name, Color string
+	ID    int64  `json:"id"`
+	Name  string `json:"name"`
+	Color string `json:"color"`
 }
 
 var colorPattern = regexp.MustCompile("^#[0-9a-fA-F]{6}$")
@@ -55,7 +59,7 @@ func CreateFolder(db *sql.DB, f Folder) (Folder, error) {
 	return f, err
 }
 
-func CreateList(db *sql.DB, l TaskList) (TaskList, error) {
+func CreateList(db reader, l TaskList) (TaskList, error) {
 	l.Name = strings.TrimSpace(l.Name)
 	if l.Color == "" {
 		l.Color = defaultColor

@@ -1,0 +1,100 @@
+// 移动端弹层使用同一 URL 的临时历史项，返回只关闭当前层。
+export function layers(root, signal, onClose) {
+  const navMode = matchMedia('(max-width: 980px)')
+  const mobile = matchMedia('(max-width: 740px)')
+  const shade = root.querySelector('.tk-shade')
+  const targets = { nav: '#task-nav', quick: '.tk-compose', detail: '#task-detail' }
+  let current, previous, frame, menu = false, returning = false
+  // 弹层关闭触发的 back 是异步的，期间若已打开新层，按最新界面补齐历史项。
+  function alignHistory() {
+    if (returning || signal.aborted || location.hash !== '#task') return
+    const state = history.state
+    if ((state?.taskMenu && !menu) || (state?.taskLayer && !current)) {
+      returning = true
+      history.back()
+      return
+    }
+    if (current && !state?.taskLayer) history.pushState({taskLayer:current.name}, '', location.href)
+    if (menu && !history.state?.taskMenu) history.pushState({...history.state,taskMenu:true}, '', location.href)
+  }
+  function menuOpen(value) {
+    if (menu === value || (value && !navMode.matches)) return
+    menu = value
+    alignHistory()
+  }
+  const viewport = window.visualViewport
+  function fit() {
+    if (!current) return
+    root.style.setProperty('--tk-height', (viewport?.height || innerHeight) + 'px')
+    root.style.setProperty('--tk-top', (viewport?.offsetTop || 0) + 'px')
+    cancelAnimationFrame(frame)
+    frame = requestAnimationFrame(() => {
+      if (current && current.el.contains(document.activeElement) && document.activeElement.matches('input,textarea,select')) {
+        document.activeElement.scrollIntoView({ block: 'nearest' })
+      }
+    })
+  }
+  function dismiss(back = true, keep = false) {
+    if (!current) return
+    const { el, name } = current
+    current = null
+    delete root.dataset.layer
+    shade.hidden = true
+    el.removeAttribute('role')
+    el.removeAttribute('aria-modal')
+    for (const item of document.querySelectorAll('[data-tk-inert]')) {
+      item.inert = false
+      delete item.dataset.tkInert
+    }
+    if (back) alignHistory()
+    if (!keep) onClose(name)
+    if (previous?.isConnected) previous.focus({preventScroll:true})
+    previous = null
+  }
+  function open(name) {
+    if (current || !(name === 'nav' ? navMode.matches : mobile.matches)) return
+    const el = root.querySelector(targets[name])
+    previous = document.activeElement
+    current = { el, name }
+    root.dataset.layer = name
+    shade.hidden = false
+    el.setAttribute('role','dialog')
+    el.setAttribute('aria-modal','true')
+    for (const item of document.querySelectorAll('#side,#bottom,#task-nav,.tk-heading,.tk-compose,.tk-filter,.tk-scroll,#task-add,#task-detail')) {
+      if (item !== el && !item.inert) {
+        item.inert = true
+        item.dataset.tkInert = ''
+      }
+    }
+    alignHistory()
+    fit()
+    if (name === 'quick') el.querySelector('input').focus()
+    else el.focus({ preventScroll:true })
+  }
+  window.addEventListener('popstate', () => {
+    if (returning) {
+      returning = false
+      alignHistory()
+      return
+    }
+    if (menu && !history.state?.taskMenu) {
+      menu = false
+      onClose('menu')
+    }
+    if (current && !history.state?.taskLayer) dismiss(false)
+  }, { signal })
+  viewport?.addEventListener('resize', fit, {signal})
+  viewport?.addEventListener('scroll', fit, {signal})
+  root.addEventListener('focusin', fit, {signal})
+  shade.addEventListener('click', () => dismiss(), {signal})
+  for (const query of [navMode, mobile]) {
+    query.addEventListener('change', () => {
+      if (current && !(current.name === 'nav' ? navMode.matches : mobile.matches)) dismiss(true, current.name === 'detail')
+      if (mobile.matches && !root.querySelector('#task-detail').hidden) open('detail')
+    }, {signal})
+  }
+  signal.addEventListener('abort', () => { dismiss(false); cancelAnimationFrame(frame) })
+  // 重载后 DOM 已还原为列表，回到原列表历史项，避免第一次返回毫无变化。
+  if (history.state?.taskLayer || history.state?.taskMenu) alignHistory()
+  return { open, dismiss, menuOpen, active: () => current?.name, mobile, navMode }
+}

@@ -31,6 +31,7 @@ func TestTaskInitialization(t *testing.T) {
 	taskCount(t, db, "SELECT count(*) FROM task_meta", 0)
 	taskCount(t, db, "SELECT count(*) FROM task_lists WHERE id=1 AND system_key='inbox'", 1)
 	taskCount(t, db, "SELECT count(*) FROM task_migrations WHERE version=1", 1)
+	taskCount(t, db, "SELECT count(*) FROM task_migrations WHERE version=2", 1)
 	if Pref(db, "tasks.timezone") != "Local" || db.Stats().MaxOpenConnections != 1 {
 		t.Fatal("默认时区或连接上限不正确")
 	}
@@ -94,7 +95,7 @@ func TestTaskLegacyMigration(t *testing.T) {
 		t.Cleanup(func() { db.Close() })
 		taskCount(t, db, "SELECT count(*) FROM (SELECT * FROM expected_records EXCEPT SELECT * FROM records)", 0)
 		taskCount(t, db, "SELECT count(*) FROM (SELECT * FROM records EXCEPT SELECT * FROM expected_records)", 0)
-		taskCount(t, db, "SELECT count(*) FROM task_migrations", 1)
+		taskCount(t, db, "SELECT count(*) FROM task_migrations", 2)
 		taskCount(t, db, "SELECT count(*) FROM task_meta", 5)
 		taskCount(t, db, `SELECT count(*) FROM records r JOIN task_meta m ON m.record_id=r.id
 			WHERE r.kind='task' AND m.list_id=1 AND m.created_at IS NULL AND m.completed_at IS NULL
@@ -140,11 +141,46 @@ func TestTaskMigrationRollback(t *testing.T) {
 		t.Fatal(err)
 	}
 	taskCount(t, db, "SELECT count(*) FROM task_meta WHERE record_id=42", 1)
-	taskSQL(t, db, "INSERT INTO task_migrations VALUES(2,unixepoch())")
+	taskSQL(t, db, "INSERT INTO task_migrations VALUES(3,unixepoch())")
 	if err := initRecordMetadata(db); err == nil {
 		t.Fatal("不应接受未来版本")
 	}
-	taskCount(t, db, "SELECT max(version) FROM task_migrations", 2)
+	taskCount(t, db, "SELECT max(version) FROM task_migrations", 3)
+}
+
+func TestTaskV2Upgrade(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	taskSQL(t, db, schema+recordTasks+`
+		CREATE TABLE task_migrations(version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL);
+		INSERT INTO task_migrations VALUES(1, 1234);
+		INSERT INTO records VALUES(91,'task','已有任务','2026-02-28','12:00','备注','学习',0,0,0,0,1,123);
+		UPDATE task_meta SET version=7,status='doing',list_id=1 WHERE record_id=91;
+		CREATE TEMP TRIGGER block_v2 BEFORE INSERT ON prefs WHEN NEW.key='tasks.instance'
+		BEGIN SELECT RAISE(ABORT,'stop v2'); END;`)
+	if err := initRecordMetadata(db); err == nil || !strings.Contains(err.Error(), "stop v2") {
+		t.Fatal(err)
+	}
+	taskCount(t, db, "SELECT count(*) FROM sqlite_schema WHERE name='task_requests'", 0)
+	taskCount(t, db, "SELECT count(*) FROM task_migrations", 1)
+	taskSQL(t, db, "DROP TRIGGER block_v2")
+	var instance string
+	for i := 0; i < 2; i++ {
+		if err := initRecordMetadata(db); err != nil {
+			t.Fatal(err)
+		}
+		taskCount(t, db, "SELECT count(*) FROM task_migrations", 2)
+		taskCount(t, db, "SELECT count(*) FROM task_meta WHERE record_id=91 AND version=7 AND status='doing' AND due_time='12:00'", 1)
+		taskCount(t, db, "SELECT count(*) FROM task_tag_links WHERE record_id=91", 1)
+		got := Pref(db, "tasks.instance")
+		if len(got) != 32 || i > 0 && instance != got {
+			t.Fatal("实例标识不稳定")
+		}
+		instance = got
+	}
 }
 
 func TestTaskIncompleteSchema(t *testing.T) {

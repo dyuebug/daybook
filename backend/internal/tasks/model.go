@@ -24,19 +24,28 @@ const (
 // 可选外键在 Go 中以 0 表示未设置，数据库中使用 NULL。
 // 精确事件时间均为 Unix 秒，未知历史时间不推算。
 type Task struct {
-	ID                          int64
-	Title, Body                 string
-	ListID, SectionID, ParentID int64
-	Priority                    int
-	Status                      string
+	ID        int64  `json:"id"`
+	Title     string `json:"title"`
+	Body      string `json:"body"`
+	ListID    int64  `json:"listId"`
+	SectionID int64  `json:"sectionId"`
+	ParentID  int64  `json:"parentId"`
+	Priority  int    `json:"priority"`
+	Status    string `json:"status"`
 	Schedule
-	SortOrder                                     int64
-	EstimateMinutes                               int
-	SeriesID                                      int64
-	TagIDs                                        []int64
-	Remind                                        bool
-	CreatedAt, CompletedAt, ArchivedAt, DeletedAt *int64
-	UpdatedAt, Version                            int64
+	SortOrder       int64   `json:"sortOrder"`
+	EstimateMinutes int     `json:"estimateMinutes"`
+	SeriesID        int64   `json:"seriesId"`
+	TagIDs          []int64 `json:"tagIds"`
+	Remind          bool    `json:"remind"`
+	CreatedAt       *int64  `json:"createdAt"`
+	CompletedAt     *int64  `json:"completedAt"`
+	ArchivedAt      *int64  `json:"archivedAt"`
+	DeletedAt       *int64  `json:"deletedAt"`
+	UpdatedAt       int64   `json:"updatedAt"`
+	Version         int64   `json:"version"`
+	ChildCount      int     `json:"childCount"`
+	ChildDone       int     `json:"childDone"`
 }
 
 // Patch 区分未提交与主动清空。排期作为一组提交，避免保留孤立的时钟字段。

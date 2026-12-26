@@ -49,6 +49,9 @@ var recordCountdowns string
 //go:embed migrations/003_record_tasks.sql
 var recordTasks string
 
+//go:embed migrations/004_record_task_requests.sql
+var taskRequests string
+
 // 任务独立编号，不占用全库 user_version。脚本与版本记录随外层事务一起提交。
 func migrateTasks(tx *sql.Tx) error {
 	if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS task_migrations(
@@ -59,7 +62,7 @@ func migrateTasks(tx *sql.Tx) error {
 	if err := tx.QueryRow("SELECT coalesce(max(version),0),count(*) FROM task_migrations").Scan(&version, &count); err != nil {
 		return err
 	}
-	scripts := []string{recordTasks}
+	scripts := []string{recordTasks, taskRequests}
 	if version != count || version > len(scripts) {
 		return fmt.Errorf("不支持或不连续的任务数据库版本 %d", version)
 	}
@@ -75,7 +78,8 @@ func migrateTasks(tx *sql.Tx) error {
 	var complete bool
 	if err := tx.QueryRow(`SELECT
 		(SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN
-		 ('task_folders','task_lists','task_sections','task_tags','task_tag_links','task_meta'))=6
+		 ('task_folders','task_lists','task_sections','task_tags','task_tag_links','task_meta','task_requests'))=7
+		AND EXISTS(SELECT 1 FROM prefs WHERE key='tasks.instance' AND length(value)=32)
 		AND EXISTS(SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name='task_created' AND tbl_name='records')
 		AND EXISTS(SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name='task_keep_inbox' AND tbl_name='task_lists')
 		AND EXISTS(SELECT 1 FROM task_lists WHERE id=1 AND system_key='inbox')`).Scan(&complete); err != nil {

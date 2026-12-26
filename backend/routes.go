@@ -15,6 +15,7 @@ import (
 	"daybook/backend/internal/records"
 	"daybook/backend/internal/reminders"
 	"daybook/backend/internal/storage"
+	"daybook/backend/internal/tasks"
 	"daybook/backend/internal/webapi"
 	"daybook/internal/httpserver"
 )
@@ -55,6 +56,10 @@ func (a *App) routes() http.Handler {
 }
 
 func (a *App) api(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == "/api/tasks" || strings.HasPrefix(r.URL.Path, "/api/tasks/") {
+		tasks.ServeHTTP(a.db, w, r)
+		return
+	}
 	if strings.HasPrefix(r.URL.Path, "/api/knowledge/ai/") {
 		if !a.local {
 			webapi.Fail(w, 403, "请在本机使用知识库 AI")

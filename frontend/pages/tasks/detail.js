@@ -1,0 +1,119 @@
+import { checkbox, detail, listsHTML } from './views.js'
+import { esc } from '../../shared/ui.js'
+
+// 输入期间只更新状态、关联控件和时间戳，避免替换正在组合输入的 DOM。
+export function createDetail(panel, { edit, flush, selected, signal }) {
+  const find = q => panel.querySelector(q)
+  const field = name => find(`[name="${name}"]`)
+  let timed = false, composing = false, id, lastSchedule, lastLists
+  function resize() {
+    const title = field('title')
+    title.style.height = 'auto'
+    title.style.height = title.scrollHeight + 'px'
+  }
+  function paint(t, state, lists, zone, reset = false) {
+    if (reset || id !== t.id) {
+      id = t.id
+      timed = !!(t.startTime || t.dueTime)
+      composing = false
+      lastSchedule = ''
+      panel.innerHTML = detail(t, lists)
+    } else if (lastLists !== lists) {
+      field('listId').innerHTML = listsHTML(lists)
+    }
+    lastLists = lists
+    panel.dataset.p = t.priority
+    const badge = find('#task-save-state')
+    badge.dataset.status = state.status
+    badge.textContent = ({saved:'已保存', dirty:'待保存', saving:'保存中…', conflict:'版本冲突', error:'未保存'})[state.status]
+    const error = find('.tk-save-error')
+    error.hidden = !['conflict','error'].includes(state.status)
+    error.querySelector('span').textContent = state.message
+    find('#task-retry').hidden = state.status === 'conflict'
+    const check = find('.tk-check')
+    if ((t.status === 'done') !== (check.getAttribute('aria-checked') === 'true')) check.outerHTML = checkbox(t)
+    for (const input of panel.querySelectorAll('[name]')) {
+      if (input === document.activeElement && !reset && (input.matches('textarea') || input.type === 'number')) continue
+      if (input.type === 'checkbox') input.checked = !!t[input.name]
+      else if (input.value !== String(t[input.name] ?? '')) input.value = t[input.name] ?? ''
+    }
+    resize()
+    const schedule = [t.startDate,t.startTime,t.dueDate,t.dueTime].join('/')
+    if (lastSchedule !== schedule) timed = !!(t.startTime || t.dueTime)
+    lastSchedule = schedule
+    field('allDay').checked = !timed && !!(t.startDate || t.dueDate)
+    for (const k of ['start','due']) {
+      field(k+'Time').disabled = !timed && !!(t.startDate || t.dueDate)
+    }
+    field('remind').disabled = !(t.dueDate ? t.dueTime : t.startTime)
+    find('.tk-help').textContent = field('allDay').checked ? '取消全天后可设置具体时间' :
+      field('remind').disabled ? '设置具体时间后可开启提醒' : '使用已连接的通知渠道'
+    const fmt = seconds => {
+      if (seconds == null) return '未知'
+      const date = new Date(seconds * 1000)
+      try {
+        return date.toLocaleString('zh-CN', { timeZone:zone === 'Local' ? undefined : zone, hour12:false })
+      } catch { return date.toLocaleString('zh-CN') }
+    }
+    find('.tk-stamps').innerHTML = [['创建',t.createdAt], ['更新',t.updatedAt], ['完成',t.completedAt]]
+      .filter(([label]) => label !== '完成' || t.status === 'done')
+      .map(([label,time]) => `<div>${label}时间<span>${esc(fmt(time))}</span></div>`).join('')
+  }
+  function input(el) {
+    const t = selected()
+    if (!t || t.id !== id || !el.name || !el.isConnected) return
+    const key = el.name
+    let value = el.type === 'checkbox' ? el.checked : el.value
+    if (key === 'estimateMinutes') {
+      const invalid = !el.validity.valid || !Number.isSafeInteger(Number(value))
+      find('#task-estimate-error').hidden = !invalid
+      el.setAttribute('aria-invalid',String(invalid))
+      if (invalid) return
+    }
+    if (['priority','listId','estimateMinutes'].includes(key)) value = Number(value)
+    const patch = { [key]: value }
+    if (key === 'allDay') {
+      timed = !value
+      if (!value) {
+        field('startTime').disabled = field('dueTime').disabled = false
+        find('.tk-help').textContent = '设置具体时间后可开启提醒'
+        return
+      }
+      if (!t.startDate && !t.dueDate) patch.dueDate = panel.dataset.today
+      Object.assign(patch, {startTime:'', dueTime:'', remind:false})
+    } else if (key.endsWith('Date') || key.endsWith('Time')) {
+      const k = key.startsWith('start') ? 'start' : 'due'
+      if (key.endsWith('Date') && !value) patch[k+'Time'] = ''
+      if (key.endsWith('Time') && value) {
+        timed = true
+        if (!t[k+'Date']) patch[k+'Date'] = t.dueDate || t.startDate || panel.dataset.today
+      }
+      const next = { ...t, ...patch }
+      patch.allDay = !!(next.dueDate || next.startDate) && !next.startTime && !next.dueTime
+      if (!(next.dueDate ? next.dueTime : next.startTime)) patch.remind = false
+    }
+    if (Object.keys(patch).some(k => patch[k] !== t[k])) edit(id, patch)
+  }
+  panel.addEventListener('compositionstart', () => { composing = true }, { signal })
+  panel.addEventListener('compositionend', e => { composing = false; input(e.target) }, { signal })
+  panel.addEventListener('input', e => {
+    if (!composing && !e.isComposing && e.target.matches('textarea, input[type=number]')) input(e.target)
+  }, { signal })
+  panel.addEventListener('change', e => { if (!composing) input(e.target) }, { signal })
+  panel.addEventListener('focusout', e => {
+    if (e.target.name !== 'estimateMinutes' || !e.target.isConnected || !selected()) return
+    if (e.target.getAttribute('aria-invalid') === 'true') {
+      e.target.value = selected().estimateMinutes
+      e.target.removeAttribute('aria-invalid')
+      find('#task-estimate-error').hidden = true
+    }
+  }, { signal })
+  panel.addEventListener('keydown', e => {
+    if (e.isComposing || composing || e.key !== 'Enter') return
+    if (e.target.name === 'title' || (e.target.name === 'body' && (e.ctrlKey || e.metaKey))) {
+      e.preventDefault()
+      flush(id)
+    }
+  }, { signal })
+  return { paint, resize }
+}

@@ -30,7 +30,7 @@ export function row(r, compact = false) {
     k === 'sport' ? `${r.amount} 分钟 · ${r.distance} km · ${r.kcal} kcal` : '',
     !compact ? r.body : '',
   ].filter(Boolean)
-  const title = k === 'weight' ? r.amount + ' kg' : k === 'water' ? r.amount + ' mL' : r.title
+  const title = k === 'weight' ? r.amount + ' kg' : k === 'water' ? r.amount + ' mL' : r.title || (k === 'note' ? '无标题' : '')
   const amount = k === 'expense' || k === 'income' ? projectedMoney(Math.abs(r.amount)) : ''
   const sign = k === 'income' ? '+' : r.amount < 0 ? '↩ +' : '−'
   const tick = btn(

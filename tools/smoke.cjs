@@ -84,8 +84,11 @@ async function main() {
   page.on('response', (r) => {
     if (r.status() >= 400 && !r.headers()['x-daybook-mock']) issues.push(r.status() + ' ' + r.url())
   })
-  let cancelExit = false
-  page.on('dialog', (d) => (cancelExit ? d.dismiss() : d.accept()))
+  let cancelExit = false, folderName = ''
+  page.on('dialog', (d) => {
+    if (d.type() === 'prompt') return d.accept(folderName)
+    return cancelExit ? d.dismiss() : d.accept()
+  })
   const mockError = (route, status, error) =>
     route.fulfill({
       status,
@@ -163,6 +166,7 @@ async function main() {
   const create = async (k, v) => {
     await click('new:choose')
     await page.locator('dialog [data-act="new:' + k + '"]').click()
+    if (k === 'note') await checkWriter()
     for (const [key, value] of Object.entries(v)) await fill(key, value)
     await submit()
   }
@@ -171,29 +175,33 @@ async function main() {
       await page
         .locator('#writer')
         .evaluate(
-          (form) =>
-            form.clientWidth === innerWidth &&
-            form.clientHeight === innerHeight &&
-            form.scrollWidth <= innerWidth &&
-            form.scrollHeight <= innerHeight,
+          (form) => {
+            const box = form.getBoundingClientRect()
+            const text = form.elements.body.getBoundingClientRect()
+            const full = !form.closest('dialog') ||
+              (form.clientWidth === innerWidth && form.clientHeight === innerHeight)
+            return full && box.width > 0 && box.right <= innerWidth + 1 &&
+              form.scrollWidth <= form.clientWidth + 1 && text.height > 0 &&
+              text.top >= 0 && text.bottom <= innerHeight + 1
+          },
         ),
     )
   }
   const title = '沿河走到旧书店'
   const prose =
     '早晨出门时，河面上还有一层很薄的雾。桥下有人在钓鱼，身边放着半杯热茶。\n\n顺着河堤一直走，到第二棵梧桐树再拐进去，就能看见那家旧书店。老板把一摞新收来的书搬到门口的长凳上，最上面压着一片银杏叶。\n\n下次去，记得带上那本读完的诗集。'
+  const noteCard = (text) => page.locator('.note-card').filter({ hasText: text })
+  const noteField = (name) => page.locator('#writer [name="' + name + '"]')
+  const noteStatus = (text) => page.locator('.writer-status').filter({ hasText: text }).waitFor()
+  const folder = (name) => page.locator('.memo-folders button').filter({ hasText: name }).first()
+  const newNote = () => page.locator('#top [data-act="new:note"]').click()
   async function notebookTest() {
     await go('note')
-    await page.click('.notebook-cover button')
+    await noteCard('旅行灵感').waitFor()
+    await newNote()
     await checkWriter()
     assert.ok(await page.locator('#writer .danger').isHidden())
-    await fill('title', title)
-    await page.keyboard.press('Enter')
-    assert.ok(await page.locator('#writer textarea:focus').count())
-    await fill('body', '\n一 二🌿')
-    await wait('3 字')
-    await click('font:up')
-    await wait('20 px')
+    // 暂停第一次自动保存。期间的新输入必须由同一条记录的下一次保存接续。
     let releaseSave
     const holdSave = new Promise((resolve) => {
       releaseSave = resolve
@@ -206,29 +214,41 @@ async function main() {
       },
       { times: 1 },
     )
-    await page.keyboard.press('Control+s')
-    await wait('保存中…')
-    await fill('body', '\n' + prose)
-    await wait('保存中…')
+    const firstSave = page.waitForRequest('**/api/save')
+    await noteField('title').fill(title)
+    await page.keyboard.press('Enter')
+    assert.ok(await page.locator('#writer textarea:focus').count())
+    await noteField('body').fill('\n一 二🌿')
+    await wait('3 字')
+    await click('font:up')
+    await wait('20 px')
+    assert.equal((await firstSave).postDataJSON().title, title)
+    await noteStatus('保存中')
+    await noteField('body').fill('\n' + prose)
+    await noteStatus('保存中')
     releaseSave()
-    await wait('未保存')
+    await noteStatus('已保存')
+    await page.reload()
+    await noteCard(title).click()
+    assert.equal(await noteField('body').inputValue(), '\n' + prose)
+    // 切换前的写入失败时，编辑器应保留原文，允许手动重试。
     await page.route('**/api/save', (route) => mockError(route, 503, '保存失败，请重试'), { times: 1 })
-    await click('save-note')
-    await wait('保存失败，请重试')
-    assert.equal(await page.inputValue('#writer textarea'), '\n' + prose)
+    await noteField('body').fill(prose + '\n后记')
     cancelExit = true
-    await page.keyboard.press('Escape')
-    await page.waitForTimeout(100)
+    await noteCard('旅行灵感').click()
+    await noteStatus('保存失败')
     cancelExit = false
-    assert.equal(await page.inputValue('dialog[open] textarea'), '\n' + prose)
+    assert.equal(await noteField('body').inputValue(), prose + '\n后记')
     await page.keyboard.press('Control+s')
-    await wait('已保存')
-    await page.keyboard.press('Escape')
-    await page.getByText(title, { exact: true }).click()
-    assert.equal(await page.inputValue('#writer textarea'), '\n' + prose)
-    await fill('body', prose)
+    await noteStatus('已保存')
+    await noteCard('旅行灵感').click()
+    await page.waitForFunction(() => document.querySelector('#writer textarea')?.value.includes('城郊骑行'))
+    await noteCard(title).click()
+    await page.waitForFunction((title) => document.querySelector('#writer [name=title]')?.value === title, title)
+    assert.equal(await noteField('body').inputValue(), prose + '\n后记')
+    await noteField('body').fill(prose)
     await click('save-note')
-    await wait('已保存')
+    await noteStatus('已保存')
     await snap('writer')
     await click('focus-mode')
     await page.locator('#writer.focused').waitFor()
@@ -237,20 +257,87 @@ async function main() {
     assert.ok(await page.locator('.writer-status').isVisible())
     await snap('writer-focus')
     await page.keyboard.press('Escape')
-    await page.locator('dialog[open] .writer-footer').waitFor()
+    await page.locator('#writer .writer-footer').waitFor()
     const previousDate = await page.inputValue('#writer [name=date]')
-    await fill('date', '')
+    await noteField('date').fill('')
     await click('focus-mode')
     await page.keyboard.press('Control+s')
-    await page.locator('dialog[open] .writer-footer').waitFor()
-    await fill('date', previousDate)
-    await click('close')
-    await page.locator('dialog').waitFor({ state: 'hidden' })
+    await page.locator('#writer .writer-footer').waitFor()
+    await noteField('date').fill(previousDate)
+    await click('pin-note')
+    await noteStatus('已保存')
+    await page.locator('#writer .primary').click()
+    await page.locator('#writer').waitFor({ state: 'hidden' })
     await page.reload()
     await wait(title)
     assert.equal(await page.locator('.note-card').count(), 2)
     assert.ok((await page.locator('.note-grid').innerText()).includes('<b>路线</b>'))
     await snap('notebook')
+    await organizeNotes()
+  }
+  async function organizeNotes() {
+    const search = page.locator('.memo-search input')
+    await search.fill('旅行灵感')
+    await noteCard(title).waitFor({ state: 'hidden' })
+    await noteCard('旅行灵感').waitFor()
+    await search.fill('银杏叶')
+    await noteCard(title).waitFor()
+    await noteCard('旅行灵感').waitFor({ state: 'hidden' })
+    await search.fill('不会匹配的正文')
+    await page.locator('.note-card').waitFor({ state: 'hidden' })
+    await search.fill('')
+    await noteCard('旅行灵感').waitFor()
+    folderName = '周末'
+    await click('folder-add')
+    await folder(folderName).waitFor()
+    await noteCard(title).waitFor({ state: 'hidden' })
+    folderName = '城市漫步'
+    await click('folder-rename')
+    await folder(folderName).waitFor()
+    await newNote()
+    const folderSelect = noteField('folderId')
+    assert.equal(await folderSelect.locator('option:checked').innerText(), folderName)
+    // 服务器已落库但客户端没收到回包。继续写入应复用同一条记录。
+    await page.route('**/api/save', async (route) => {
+      const response = await route.fetch()
+      assert.equal(response.status(), 200)
+      await route.abort()
+    }, { times: 1 })
+    await noteField('body').fill('南门')
+    await noteStatus('保存失败')
+    await noteField('body').fill('南门集合')
+    await noteStatus('已保存')
+    await click('close')
+    await noteCard('无标题').waitFor()
+    await page.reload()
+    await noteCard('南门集合').waitFor()
+    assert.equal(await page.locator('.note-card').count(), 3)
+    // 旧笔记置顶，排在刚刚创建的无标题笔记前。
+    assert.ok((await page.locator('.note-card').first().innerText()).includes(title))
+    await noteCard(title).click()
+    await click('pin-note')
+    await noteStatus('已保存')
+    await folderSelect.selectOption({ label: folderName })
+    await noteStatus('已保存')
+    await click('close')
+    await folder(folderName).click()
+    await noteCard('旅行灵感').waitFor({ state: 'hidden' })
+    await noteCard(title).waitFor()
+    await noteCard('南门集合').waitFor()
+    await snap('memo-folder')
+    await click('folder-delete')
+    await folder(folderName).waitFor({ state: 'hidden' })
+    await folder('未分类').click()
+    await noteCard(title).waitFor()
+    await noteCard('南门集合').click()
+    assert.equal(await folderSelect.inputValue(), '0')
+    assert.equal(await noteField('body').inputValue(), '南门集合')
+    cancelExit = true
+    await click('discard-note')
+    cancelExit = false
+    assert.equal(await noteField('body').inputValue(), '南门集合')
+    await click('discard-note')
+    await noteCard('南门集合').waitFor({ state: 'hidden' })
   }
   async function testNotifications() {
     assert.equal(await page.locator('[data-act^="test:"]').count(), 0)
@@ -600,16 +687,25 @@ async function main() {
       await go(k)
       await snap('mobile-' + k)
       if (k === 'note') {
-        await page.getByText(title, { exact: true }).click()
+        await click('show-folders')
+        await folder('未分类').waitFor()
+        await snap('mobile-folders')
+        await folder('未分类').click()
+        await noteCard(title).click()
         await checkWriter()
         await snap('mobile-writer')
         await page.setViewportSize({ width: 320, height: 680 })
         await checkWriter()
         await snap('compact-writer')
+        await page.setViewportSize({ width: 360, height: 360 })
+        await checkWriter()
+        await snap('short-writer')
+        await page.setViewportSize({ width: 320, height: 680 })
         await click('focus-mode')
         await checkWriter()
         await click('focus-mode')
         await click('close')
+        await noteCard(title).waitFor()
         await page.setViewportSize({ width: 390, height: 844 })
       }
       if (k === 'calendar') {
@@ -634,7 +730,7 @@ async function main() {
     await submit()
     await wait('骑行计划')
     await page.getByText('骑行计划', { exact: true }).click()
-    await page.click('.actions .danger')
+    await click('discard-note')
     await page.locator('dialog').waitFor({ state: 'hidden' })
     await page.getByText('骑行计划', { exact: true }).waitFor({ state: 'detached' })
     await go('home')

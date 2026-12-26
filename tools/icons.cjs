@@ -9,7 +9,7 @@ names.push('eye','eye-off','download','upload','tag','shopping-bag','car','utens
 const symbols = []
 names.push('undo-2', 'redo-2', 'bold', 'italic', 'strikethrough', 'quote', 'list-ordered', 'list-todo',
   'indent-decrease', 'indent-increase', 'table', 'code', 'columns-2', 'save', 'list-tree')
-names.push('folder', 'folder-open', 'folder-plus', 'file-text', 'file-plus', 'panel-right', 'locate-fixed', 'folder-input', 'list', 'library')
+names.push('pin', 'pin-off', 'folder', 'folder-open', 'folder-plus', 'file-text', 'file-plus', 'panel-right', 'locate-fixed', 'folder-input', 'list', 'library')
 for (const name of new Set(names)) {
   const path = root + 'icons/' + name + '.svg'
   if (!fs.existsSync(path)) {

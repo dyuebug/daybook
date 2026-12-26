@@ -11,7 +11,7 @@ export const meta = {
   weight: ['体重记录', 'scale'],
   sport: ['运动打卡', 'bike'],
   count: ['倒数日', 'timer'],
-  note: ['记事本', 'notebook-pen'],
+  note: ['备忘录', 'notebook-pen'],
   knowledge: ['知识库', 'book-open'],
   ledger: ['个人记账', 'wallet'],
   expense: ['支出', 'arrow-up-right'],
@@ -21,7 +21,7 @@ export const meta = {
   search: ['搜索结果', 'search'],
 }
 
-const labels = { task: '待办', habit: '习惯', med: '用药', water: '喝水', weight: '体重', sport: '运动', count: '倒数日', note: '笔记', expense: '支出', income: '收入' }
+const labels = { task: '待办', habit: '习惯', med: '用药', water: '喝水', weight: '体重', sport: '运动', count: '倒数日', note: '备忘录', expense: '支出', income: '收入' }
 export const kinds = Object.keys(labels)
 export const label = (kind) => labels[kind]
 export const pageSize = 50

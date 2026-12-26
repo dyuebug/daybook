@@ -4,6 +4,8 @@ package storage
 import (
 	"crypto/rand"
 	"database/sql"
+	_ "embed"
+
 	"daybook/backend/internal/finance"
 
 	_ "modernc.org/sqlite"
@@ -36,6 +38,21 @@ CREATE TABLE IF NOT EXISTS deliveries(
 CREATE INDEX IF NOT EXISTS by_delivery ON deliveries(state,next);
 `
 
+//go:embed migrations/001_record_notes.sql
+var recordNotes string
+
+func initRecordNotes(db *sql.DB) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(recordNotes); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 // Open 创建或复用库。PRAGMA 作用于当前连接，查询结束后须先关闭游标再执行其他 SQL。
 func Open(path string) (*sql.DB, error) {
 	db, err := sql.Open("sqlite", path)
@@ -45,6 +62,9 @@ func Open(path string) (*sql.DB, error) {
 	db.SetMaxOpenConns(1)
 	if _, err = db.Exec(schema); err == nil {
 		_, err = db.Exec(`INSERT OR IGNORE INTO prefs VALUES ('feed',?),('pair',?),('goal','2000')`, rand.Text()+rand.Text(), rand.Text())
+	}
+	if err == nil {
+		err = initRecordNotes(db)
 	}
 	if err == nil {
 		err = finance.Init(db)

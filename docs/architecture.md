@@ -47,6 +47,21 @@
 
 所有 API 请求都需要 `X-Daybook: 1`。配对 HTTPS 端口还需要 `Authorization: Bearer <配对码>`。本机前端代理只连接回环地址，不能对外公开。分离部署时只发布 `frontend/` 里的文件，后端数据目录、证书和程序都留在站点根目录之外。
 
+### 备忘录接口
+
+沿用 `#note`、`records.kind='note'` 和通用记录 API。请求经上面的同源代理和同一套配对鉴权。本机回环端口没有用户登录，仅适合可信的个人电脑。安卓使用受信任的 HTTPS 站点和配对码。服务端检查浏览器 Origin 的主机与端口，不提供通配跨域访问。
+
+| 接口 | 请求和返回 |
+| --- | --- |
+| `GET /api/list?kind=note&day=YYYY-MM-DD` | 保留有效的 day 参数，查询跨日期。可传 q（标题、正文、标签）、offset 和 folderId（省略表示全部，0 未分类，正整数指定文件夹）。置顶优先，同组按修改时间倒序。每次最多返回 51 条，最后一条判断是否还有下一页。 |
+| `POST /api/save` | 沿用完整记录，kind 为 note，date 必填，title 可为空。可传 pinned、folderId。创建时可传唯一 requestId，响应丢失时用原标识和相同内容重试。更新传 id 和上次的 version。返回完整记录，created 和 updated 为 Unix 秒。 |
+| `POST /api/delete` | 传 id 和当前 version 删除备忘录。 |
+| `GET /api/note-folders` | 返回自建文件夹数组，每项含 id、name。 |
+| `POST /api/note-folders/save` | 传 name 和 id（新建时省略或为 0，重命名时为正整数）。去除首尾空白后名称为 1–60 个字符，不可重名。返回文件夹。 |
+| `POST /api/note-folders/delete` | 传 id。在同一事务中移除归属、增加相关记录版本并删除文件夹，不改变正文、置顶和修改时间。 |
+
+新客户端随编辑和删除提交版本，旧版本与库内状态冲突时返回 HTTP 409。刚提交成功的相同快照允许重放。旧客户端省略 version 时沿用旧行为，省略 pinned、folderId 或 tag 时保留原值。全局搜索、日历及首页也返回备忘录元数据。助手文档仍按原标签检索。迁移细节见[升级说明](../README.md#从旧版升级)。
+
 ## 代码结构与依赖方向
 
 浏览器和 Go 服务通过同源 HTTP 通信。分离版和单程序版共用业务包、URL、请求头和 JSON 字段。具体文件、扩展位置及验证命令见 [代码导读](implementation.md)。

@@ -9,7 +9,7 @@ import { search } from '../pages/records/list.js'
 import { writer, writingSession } from '../pages/notebook/writer.js'
 import { saveSettings, settingsAction, tests } from '../pages/settings/channels.js'
 import { closeBinding, error, modal, show, toast } from './dialog.js'
-import { go, navigate, render } from './navigation.js'
+import { activeNotebook, go, navigate, render } from './navigation.js'
 import { bookAction, canLeave, changeMonth, dirty, edited, financialForm, ledgerAction, ledgerSubmit, openMoney } from '../pages/ledger/ledger.js'
 
 let editing, writing
@@ -37,15 +37,19 @@ function openEditor(k, r = {}) {
   if (['expense','income'].includes(k)) return openMoney(k, r, render)
   editing = { kind: k, ...r }
   if (k === 'note') {
+    if (activeNotebook()) return activeNotebook().compose()
     show(writer(r))
-    writing = writingSession($('#writer'), r, async (message) => {
+    const form = modal.querySelector('#writer')
+    writing = writingSession(form, r, async (message) => {
+      if (!form.isConnected) return
       writing = null
+      form.remove()
       modal.close()
       if (message) toast(message)
       try {
         await render()
       } catch (e) {
-        if (e.message === 'PAIR') throw e
+        if (e.message === 'PAIR') return error(e)
         toast((message ? message + '，' : '') + '列表刷新失败，请重新加载页面')
       }
     })
@@ -78,14 +82,6 @@ async function action(act) {
       if (writing) return writing.close()
       if (!modal.querySelector('#pairing')) modal.close()
       break
-    case 'font':
-      return writing.font(arg)
-    case 'focus-mode':
-      return writing.focus()
-    case 'save-note':
-      return writing.persist(false)
-    case 'discard-note':
-      return writing.persist(true, true)
     case 'remove':
       if (confirm(r.kind === 'habit' ? '确定删除习惯及其全部打卡历史？' : '确定删除这条记录？'))
         return update('delete', { id: r.id }, '记录已删除')
@@ -163,8 +159,6 @@ async function submit(form, submitter) {
   if (financialForm(form)) return ledgerSubmit(form, submitter)
   const v = Object.fromEntries(new FormData(form))
   switch (form.id) {
-    case 'writer':
-      return writing.persist(true)
     case 'jump':
       modal.close()
       return action('day:' + v.date)
@@ -211,8 +205,7 @@ document.addEventListener('submit', (e) => {
 document.addEventListener('click', (e) => {
   if (!e.target.closest('.book-more')) $('.book-more[open]')?.removeAttribute('open')
   const button = e.target.closest('[data-act]')
-  // 写作页自行管理保存按钮和字号上下限。
-  if (button) run(button.closest('#writer') ? null : button, () => action(button.dataset.act))
+  if (button) run(button, () => action(button.dataset.act))
 })
 document.addEventListener('keydown', (e) => {
   if (s.page === 'ledger' && !modal.open && !e.isComposing && e.key === 'n' && !e.ctrlKey && !e.altKey && !e.metaKey && !e.target.matches('input,select,textarea')) {
@@ -223,22 +216,24 @@ document.addEventListener('keydown', (e) => {
     e.preventDefault()
     if (!e.isComposing && !e.repeat) modal.querySelector('#editor .primary').click()
   }
-  if (writing && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+  const session = writing || (!modal.open && activeNotebook()?.writing())
+  if (session && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
     e.preventDefault()
-    if (!e.isComposing && !e.repeat) writing.persist(false).catch(error)
+    if (!e.isComposing && !e.repeat) session.flush().catch(error)
     return
   }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
     e.preventDefault()
     if (!modal.open) show(search())
   }
-  if (e.key === 'Escape') {
+  if (e.key === 'Escape' && !e.isComposing) {
+    if (!modal.open && !document.body.classList.contains('open') && e.target.type !== 'search') activeNotebook()?.escape()
     document.body.classList.remove('open')
     $('.book-more[open]')?.removeAttribute('open')
   }
 })
 window.addEventListener('hashchange', (event) => {
-  if (!canLeave()) return history.replaceState(null, '', event.oldURL)
+  if (writing || !canLeave()) return history.replaceState(null, '', event.oldURL)
   if (modal.open && financialForm(modal.querySelector('form'))) modal.close()
   closeBinding()
   navigate(location.hash.slice(1)).catch(error)
@@ -252,10 +247,15 @@ modal.addEventListener('cancel', (e) => {
   if (modal.querySelector('#pairing')) e.preventDefault()
 })
 window.addEventListener('beforeunload', (e) => {
-  if (!writing?.changed() && !dirty()) return
+  if (!writing?.changed() && !activeNotebook()?.writing()?.changed() && !dirty()) return
   e.preventDefault()
   e.returnValue = true
 })
+document.addEventListener('visibilitychange', () => {
+  const session = writing || activeNotebook()?.writing()
+  if (document.hidden && session?.changed()) session.flush().catch(error)
+})
+
 async function refresh() {
   if ($('#assistant-models[aria-busy], #model-service')) return
   if (document.hidden || modal.open || !s.today || $('input:focus, textarea:focus, select:focus, .book input:checked, .book form[data-dirty]') || $('#quick input')?.value) return

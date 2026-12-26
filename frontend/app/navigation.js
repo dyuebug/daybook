@@ -11,13 +11,21 @@ import { renderSettings } from '../pages/settings/channels.js'
 import { shell } from './shell.js'
 import { ledger, setLedgerPage } from '../pages/ledger/ledger.js'
 
-let closeAssistant, knowledge, models, sequence = 0
+let closeAssistant, knowledge, models, notes, sequence = 0
+export const activeNotebook = () => notes
 
 // 先并行取数，等确认本次导航仍然有效后再更新共享状态和 DOM。
 export async function render() {
   const id = ++sequence
   const page = s.page
   let rows = [], view
+  if (page === 'note') {
+    if (notes) return notes.refresh()
+    shell()
+    s.rows = []
+    notes = notebook($('#view'))
+    return
+  }
   if (page === 'knowledge') {
     if (knowledge) return
     const { openKnowledge } = await import('../pages/knowledge/knowledge.js')
@@ -71,7 +79,7 @@ export async function render() {
     const data = await records(s.day, search ? 'all' : page, s.offset, search ? s.q : '')
     // API 多取一条来判断是否存在下一页。
     rows = data.slice(0, pageSize)
-    view = () => (page === 'note' ? notebook : list)(data.length > pageSize)
+    view = () => list(data.length > pageSize)
   }
   if (id !== sequence) return
   s.rows = rows
@@ -88,7 +96,19 @@ export async function render() {
   }
 }
 
-export function navigate(page) {
+export async function navigate(page) {
+  if (notes) {
+    const current = notes
+    const leave = await current.leave()
+    if (current !== notes) return
+    if (!leave) {
+      history.replaceState(null, '', '#note')
+      document.body.classList.remove('open')
+      return
+    }
+    notes = null
+    $('#view').replaceChildren()
+  }
   if (knowledge && !knowledge.canLeave()) {
     history.replaceState(null, '', knowledge.hash)
     return Promise.resolve()

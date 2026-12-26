@@ -24,6 +24,12 @@ type Record struct {
 	Done      bool    `json:"done"`
 	Remind    bool    `json:"remind"`
 	Updated   int64   `json:"updated"`
+	Created   int64   `json:"created,omitempty"`
+	Version   int64   `json:"version,omitempty"`
+	// 旧客户端省略这两项时保留原值，显式 false / 0 才会取消置顶或移出文件夹。
+	Pinned    *bool  `json:"pinned,omitempty"`
+	FolderID  *int64 `json:"folderId,omitempty"`
+	RequestID string `json:"requestId,omitempty"`
 }
 
 var kinds = map[string]string{"task": "待办", "habit": "习惯", "med": "用药", "water": "喝水", "weight": "体重", "sport": "运动", "count": "倒数日", "note": "记事", "expense": "支出", "income": "收入"}
@@ -61,9 +67,15 @@ func (r *Record) validate() error {
 	if r.Remind && r.Time == "" {
 		return errors.New("开启提醒需要选择时间")
 	}
-	if r.Title == "" || utf8.RuneCountInString(r.Title) > 120 ||
+	if r.Kind != "note" && (r.Created != 0 || r.Version != 0 || r.Pinned != nil || r.FolderID != nil || r.RequestID != "") {
+		return errors.New("仅备忘录支持这些字段")
+	}
+	if r.Title == "" && r.Kind != "note" || utf8.RuneCountInString(r.Title) > 120 ||
 		len(r.Body) > 60000 || len(r.Tag) > 160 ||
 		strings.IndexFunc(r.Title, func(c rune) bool { return c < 32 || c == 127 }) >= 0 {
+		if r.Kind == "note" {
+			return errors.New("标题最多 120 字且不能含控制符，正文最多 60000 字节，请检查标签长度")
+		}
 		return errors.New("请填写 1–120 字的名称，并检查备注长度")
 	}
 	if r.Kind == "expense" || r.Kind == "income" {

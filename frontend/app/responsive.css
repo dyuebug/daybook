@@ -139,7 +139,7 @@
     width: 20px;
     height: 20px;
   }
-  .hero, .notebook-cover {
+  .hero {
     background:
       linear-gradient(90deg, #e6f5ec 16%, #e6f5eced 46%, #e6f5ec00 82%),
       url(/landscape.svg) 89% center / 880px 100% no-repeat;

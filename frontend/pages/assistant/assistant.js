@@ -28,8 +28,8 @@ async function attachment({ name, text, file }, model) {
 
 const success = {
   configure: '助手设置已保存',
-  import: '文档已导入记事本',
-  image: '已将图片识别结果保存到记事本',
+  import: '文档已导入备忘录',
+  image: '已将图片识别结果保存到备忘录',
   task: '待办已添加',
   done: '任务状态已更新',
   disconnect: '已断开微信',

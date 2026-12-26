@@ -38,7 +38,8 @@ export function show(html, setup) {
 export function error(e) {
   if (e.message === 'PAIR') {
     if (modal.open && modal.querySelector('#writer')) {
-      $('#writer output').textContent = '配对已失效，请先复制正文再重新配对。'
+      modal.querySelector('.writer-error').hidden = false
+      modal.querySelector('#writer output').textContent = '配对已失效，请先复制正文再重新配对。'
       return
     }
     const retry = modal.querySelector('#pairing')

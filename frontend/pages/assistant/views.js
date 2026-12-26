@@ -143,7 +143,7 @@ function docs({ docs, document: doc }) {
       <label>标题（可选）<input name="name" maxlength="120" placeholder="例如：线性代数复习"></label>
       <label>文本或链接<textarea name="text" rows="3" placeholder="粘贴内容，链接仅作为网址收藏"></textarea></label>
       <label>或选择本机文件<input type="file" name="file" accept=".md,.txt,.png,.jpg,.jpeg"></label>
-      <small>支持 UTF-8 文本或 Markdown（60 KB 内）。PNG、JPEG 图片（2 MiB 内）需本机视觉模型识别。导入结果同步到日序记事本。</small>
+      <small>支持 UTF-8 文本或 Markdown（60 KB 内）。PNG、JPEG 图片（2 MiB 内）需本机视觉模型识别。导入结果同步到日序备忘录。</small>
       <div class="wx-actions">${send('导入文档')}</div></form>
     <h3>最近的助手文档</h3>${(docs || []).map((v) => action('document', `<span>${esc(v.title)}<small>${esc(v.body)}</small></span>${icon('chevron-right', 16)}`, 'wx-row', v.id)).join('') || empty('导入后可以在这里查看资料。')}`
 }

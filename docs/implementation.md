@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | `home` | [home](../frontend/pages/home/) | 当天概览、快捷输入、习惯模板、饮水进度 |
 | `task`、`habit`、`med`、`water`、`weight`、`sport`、`count`、`search` | [records](../frontend/pages/records/) | 共用列表、搜索与按类别显示的表单 |
-| `note` | [notebook](../frontend/pages/notebook/) | 笔记列表、编辑器、保存快照与退出确认 |
+| `note` | [notebook](../frontend/pages/notebook/) | 备忘录文件夹、列表搜索、编辑器与自动保存 |
 | `calendar` | [calendar](../frontend/pages/calendar/) | 月历、节气、假期与离线数据，更新方式见 [日历维护](calendar.md) |
 | `stats` | [stats](../frontend/pages/stats/) | 时间范围、分类摘要和趋势 |
 | `settings` | [settings](../frontend/pages/settings/) | 本机渠道、测试状态、QQ 绑定与配对设置 |
@@ -28,7 +28,7 @@
 2. [routes.go](../backend/routes.go) 区分本机和配对入口。[access.go](../backend/internal/webapi/access.go) 检查来源与配对码，[json.go](../backend/internal/webapi/json.go) 拒绝未知字段、多段 JSON 和过大请求。普通请求上限 128 KiB，助手 POST 上限 3 MiB，供图片编码使用。
 3. [records/http.go](../backend/internal/records/http.go) 解码具体请求。[record.go](../backend/internal/records/record.go) 验证类别、时间、标题与数值。[write.go](../backend/internal/records/write.go) 新增时返回 ID，更新时限制原类别，避免把习惯开始日推到历史打卡之后。
 4. `POST /api/check` 在一次事务内检查类型并写入。待办和用药更新记录状态，习惯增删指定日期的打卡行。[query.go](../backend/internal/records/query.go) 按所选日期计算习惯是否完成。列表空结果为 `[]`，分类查询最多返回 51 行，界面显示 50 行。
-5. 成功后刷新当前页面。笔记原地保存走 [writer.js](../frontend/pages/notebook/writer.js) 的独立流程，保存提交时的快照与服务器返回的 ID。保存期间继续输入的内容保留为未保存状态。
+5. 备忘录在 [writer.js](../frontend/pages/notebook/writer.js) 中防抖后串行提交。成功时只确认发出时的快照，用返回的 ID 和版本接着提交后续输入。网络中断时重放未确认的快照。切换前等待保存，失败时保留编辑器。[notes.go](../backend/internal/records/notes.go) 在事务中同步正文和元数据，旧库迁移和重试见[接口回归测试](../backend/notes_test.go)。
 
 ### 提醒与订阅
 

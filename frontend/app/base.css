@@ -237,7 +237,7 @@ output {
   display: block;
   margin: 10px 0 0;
 }
-.hero, .notebook-cover {
+.hero {
   background: #e6f5ec url(/landscape.svg) 78% center / max(100%, 960px) 100% no-repeat;
   box-shadow: inset 0 0 0 1px #2262470a;
 }

@@ -3,11 +3,11 @@ package records
 import (
 	"database/sql"
 	"errors"
+	"strconv"
 	"time"
 
 	"daybook/backend/internal/finance"
 	"daybook/backend/internal/storage"
-	"strconv"
 )
 
 // 共用投影让旧首页和搜索读取新账库。手续费、利息和退款只按其收支影响展示。
@@ -30,6 +30,7 @@ func recordSource(db *sql.DB) string {
 type Filter struct {
 	Day, Kind, Search string
 	Offset            int
+	FolderID          *int64
 }
 
 // List 按天查询返回全部记录，分类与搜索多读一条供页面判断是否还有下一页。
@@ -41,8 +42,14 @@ func list(db *sql.DB, f Filter, direction, tag string) ([]Record, error) {
 	if !ValidDate(f.Day) || f.Offset < 0 || f.Kind != "" && kinds[f.Kind] == "" && f.Kind != "all" && f.Kind != "ledger" {
 		return nil, errors.New("筛选条件无效")
 	}
+	source := "(SELECT *,0 AS financeID FROM records)"
+	if f.Kind != "note" {
+		source = recordSource(db)
+	}
 	q := `SELECT id,kind,title,date,time,body,tag,amount,distance,kcal,
- CASE WHEN kind='habit' THEN EXISTS(SELECT 1 FROM checks WHERE record=id AND date=?) ELSE done END,remind,updated,financeID FROM ` + recordSource(db) + ` WHERE `
+ CASE WHEN kind='habit' THEN EXISTS(SELECT 1 FROM checks WHERE record=id AND date=?) ELSE done END,remind,updated,financeID,
+ coalesce(m.created,0),coalesce(m.version,0),m.pinned,CASE WHEN kind='note' THEN coalesce(m.folder_id,0) END
+ FROM ` + source + ` LEFT JOIN note_meta m ON m.record_id=id AND kind='note' WHERE `
 	args := []any{f.Day}
 	switch f.Kind {
 	case "":
@@ -69,6 +76,13 @@ func list(db *sql.DB, f Filter, direction, tag string) ([]Record, error) {
 		q += "kind=?"
 		args = append(args, f.Kind)
 	}
+	if f.FolderID != nil {
+		if f.Kind != "note" || *f.FolderID < 0 {
+			return nil, errors.New("文件夹筛选条件无效")
+		}
+		q += " AND coalesce(m.folder_id,0)=?"
+		args = append(args, *f.FolderID)
+	}
 	if f.Search != "" {
 		q += " AND (instr(lower(title),lower(?)) OR instr(lower(body),lower(?)) OR instr(lower(tag),lower(?)))"
 		args = append(args, f.Search, f.Search, f.Search)
@@ -78,6 +92,8 @@ func list(db *sql.DB, f Filter, direction, tag string) ([]Record, error) {
 		q += " ORDER BY time='',time,id"
 	case "task", "med":
 		q += " ORDER BY done,CASE WHEN done THEN date END DESC,date,time='',time,id"
+	case "note":
+		q += " ORDER BY m.pinned DESC,updated DESC,m.subsecond DESC,id DESC"
 	case "count":
 		q += " ORDER BY date<?,CASE WHEN date<? THEN date END DESC,date,id"
 		args = append(args, f.Day, f.Day)
@@ -90,7 +106,7 @@ func list(db *sql.DB, f Filter, direction, tag string) ([]Record, error) {
 	}
 	return storage.Query(db, q, func(rows *sql.Rows, r *Record) error {
 		return rows.Scan(&r.ID, &r.Kind, &r.Title, &r.Date, &r.Time, &r.Body, &r.Tag, &r.Amount,
-			&r.Distance, &r.Kcal, &r.Done, &r.Remind, &r.Updated, &r.FinanceID)
+			&r.Distance, &r.Kcal, &r.Done, &r.Remind, &r.Updated, &r.FinanceID, &r.Created, &r.Version, &r.Pinned, &r.FolderID)
 	}, args...)
 }
 

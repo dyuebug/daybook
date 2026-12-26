@@ -2,6 +2,7 @@ package records
 
 import (
 	"database/sql"
+	"errors"
 	"net/http"
 	"strconv"
 	"time"
@@ -17,19 +18,61 @@ func ServeHTTP(db *sql.DB, w http.ResponseWriter, r *http.Request) {
 	var err error
 	switch r.Method + " " + r.URL.Path {
 	case "GET /api/list":
-		offset, _ := strconv.Atoi(q.Get("offset"))
-		result, err = list(db, Filter{q.Get("day"), q.Get("kind"), q.Get("q"), offset}, q.Get("direction"), q.Get("tag"))
+		f := Filter{Day: q.Get("day"), Kind: q.Get("kind"), Search: q.Get("q")}
+		if q.Has("offset") {
+			if f.Offset, err = strconv.Atoi(q.Get("offset")); err != nil {
+				webapi.Fail(w, 400, "分页参数无效")
+				return
+			}
+		}
+		if q.Has("folderId") {
+			folder, e := strconv.ParseInt(q.Get("folderId"), 10, 64)
+			if e != nil || len(q["folderId"]) != 1 {
+				webapi.Fail(w, 400, "文件夹编号无效")
+				return
+			}
+			f.FolderID = &folder
+		}
+		result, err = list(db, f, q.Get("direction"), q.Get("tag"))
+	case "GET /api/note-folders":
+		result, err = folders(db)
+	case "POST /api/note-folders/save":
+		var folder noteFolder
+		if err = webapi.Decode(w, r, &folder); err == nil {
+			err = saveFolder(db, &folder)
+			result = folder
+		}
+	case "POST /api/note-folders/delete":
+		var p struct{ ID int64 }
+		if err = webapi.Decode(w, r, &p); err == nil {
+			err = deleteFolder(db, p.ID)
+		}
 	case "GET /api/metrics":
 		result, err = Metrics(db, q.Get("from"), q.Get("to"))
 	case "GET /api/ledger":
 		result, err = Summary(db, q.Get("from"), q.Get("to"))
 	case "POST /api/save":
-		var rec Record
-		if err = webapi.Decode(w, r, &rec); err == nil {
+		var p struct {
+			Record
+			Tag     *string `json:"tag"`
+			Version *int64  `json:"version"`
+		}
+		if err = webapi.Decode(w, r, &p); err == nil {
+			rec := p.Record
+			if p.Tag != nil {
+				rec.Tag = *p.Tag
+			}
+			if p.Version != nil {
+				if rec.ID != 0 && *p.Version <= 0 {
+					webapi.Fail(w, 400, "记录版本无效")
+					return
+				}
+				rec.Version = *p.Version
+			}
 			if rec.Kind == "water" && rec.ID == 0 && rec.Time == "" {
 				rec.Time = time.Now().Format("15:04")
 			}
-			err = Save(db, &rec)
+			err = save(db, &rec, p.Tag == nil)
 			result = rec
 		}
 	case "POST /api/check":
@@ -42,13 +85,29 @@ func ServeHTTP(db *sql.DB, w http.ResponseWriter, r *http.Request) {
 			err = Mark(db, p.ID, p.Date, p.Done)
 		}
 	case "POST /api/delete":
-		var p struct{ ID int64 }
+		var p struct {
+			ID      int64
+			Version *int64
+		}
 		if err = webapi.Decode(w, r, &p); err == nil {
-			err = finance.DeleteRecord(db, p.ID)
+			if p.Version != nil {
+				err = deleteNote(db, p.ID, *p.Version)
+			} else {
+				err = finance.DeleteRecord(db, p.ID)
+			}
 		}
 
 	default:
 		webapi.Fail(w, 404, "接口不存在")
+		return
+	}
+	if errors.Is(err, errNoteConflict) {
+		webapi.Fail(w, http.StatusConflict, err.Error())
+		return
+	}
+	var dbErr interface{ Code() int }
+	if errors.As(err, &dbErr) {
+		webapi.Fail(w, http.StatusInternalServerError, "数据库操作失败，请稍后重试")
 		return
 	}
 	webapi.Result(w, result, err)

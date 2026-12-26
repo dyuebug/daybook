@@ -78,7 +78,7 @@ export function home(upcoming) {
  ${panel(
    'note',
    '随手记',
-   btn('new:note', icon('plus'), 'plain', '新建笔记'),
+   btn('new:note', icon('plus'), 'plain', '新建备忘录'),
    compactRows(items('note')) || btn('new:note', icon('pencil-line', 17) + '写点什么，留住这一刻…', 'write'),
  )}
  </div><div>

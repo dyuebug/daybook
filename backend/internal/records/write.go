@@ -2,16 +2,24 @@ package records
 
 import (
 	"database/sql"
-	"daybook/backend/internal/finance"
 	"errors"
 	"strconv"
 	"time"
+
+	"daybook/backend/internal/finance"
 )
 
 // Save 在新增时回填 ID。更新须匹配原类别，习惯开始日不能晚于已有打卡。
 func Save(db *sql.DB, r *Record) error {
+	return save(db, r, false)
+}
+
+func save(db *sql.DB, r *Record, keepTag bool) error {
 	if e := r.validate(); e != nil {
 		return e
+	}
+	if r.Kind == "note" {
+		return saveNote(db, r, keepTag)
 	}
 	r.Updated = time.Now().Unix()
 	if r.Kind == "income" || r.Kind == "expense" {
@@ -22,6 +30,15 @@ func Save(db *sql.DB, r *Record) error {
 		}
 		return e
 	}
+	return writeRecord(db, r)
+}
+
+type recordWriter interface {
+	QueryRow(string, ...any) *sql.Row
+	Exec(string, ...any) (sql.Result, error)
+}
+
+func writeRecord(db recordWriter, r *Record) error {
 	args := []any{r.Title, r.Date, r.Time, r.Body, r.Tag, r.Amount, r.Distance, r.Kcal, r.Done, r.Remind, r.Updated, r.Kind}
 	if r.ID == 0 {
 		return db.QueryRow(`INSERT INTO records(title,date,time,body,tag,amount,distance,kcal,done,remind,updated,kind)

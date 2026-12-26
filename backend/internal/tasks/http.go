@@ -14,9 +14,10 @@ import (
 
 type taskView struct {
 	Task
-	DueUnix *int64 `json:"dueUnix"`
-	DueNow  bool   `json:"dueNow"`
-	Overdue bool   `json:"overdue"`
+	DueUnix   *int64 `json:"dueUnix"`
+	DueNow    bool   `json:"dueNow"`
+	Overdue   bool   `json:"overdue"`
+	UndoToken string `json:"undoToken,omitempty"`
 }
 
 func view(t Task, now time.Time) taskView {
@@ -61,6 +62,9 @@ func route(path string) (string, int64, error) {
 	}
 	if path == "/api/tasks/lists" {
 		return "lists", 0, nil
+	}
+	if path == "/api/tasks/batch" {
+		return "batch", 0, nil
 	}
 	raw, op, hasOp := strings.Cut(strings.TrimPrefix(path, "/api/tasks/"), "/")
 	id, err := strconv.ParseInt(raw, 10, 64)
@@ -110,6 +114,13 @@ func handle(db *sql.DB, w http.ResponseWriter, r *http.Request) (any, error) {
 	if r.Method != http.MethodPost {
 		return nil, ErrNotFound
 	}
+	if op == "batch" {
+		var input batchRequest
+		if err := webapi.Decode(w, r, &input); err != nil {
+			return nil, fmt.Errorf("%w：%s", ErrInvalid, err)
+		}
+		return batch(db, input, loc)
+	}
 	var input mutation
 	if err := webapi.Decode(w, r, &input); err != nil {
 		return nil, fmt.Errorf("%w：%s", ErrInvalid, err)
@@ -121,7 +132,9 @@ func handle(db *sql.DB, w http.ResponseWriter, r *http.Request) (any, error) {
 	if op == "lists" {
 		return result.list, nil
 	}
-	return view(result.task, time.Now().In(loc)), nil
+	out := view(result.task, time.Now().In(loc))
+	out.UndoToken = result.undoToken
+	return out, nil
 }
 
 func collection(db *sql.DB, r *http.Request, now time.Time) (any, error) {
@@ -133,7 +146,7 @@ func collection(db *sql.DB, r *http.Request, now time.Time) (any, error) {
 		}
 		switch name {
 		case "scope":
-			if f.Scope != "active" && f.Scope != "trash" {
+			if f.Scope != "active" && f.Scope != "trash" && f.Scope != "archived" {
 				return nil, ErrInvalid
 			}
 		case "limit", "offset":

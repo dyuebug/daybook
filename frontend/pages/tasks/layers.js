@@ -60,7 +60,7 @@ export function layers(root, signal, onClose) {
     shade.hidden = false
     el.setAttribute('role','dialog')
     el.setAttribute('aria-modal','true')
-    for (const item of document.querySelectorAll('#side,#bottom,#task-nav,.tk-heading,.tk-compose,.tk-filter,.tk-scroll,#task-add,#task-detail')) {
+    for (const item of document.querySelectorAll('#side,#bottom,#task-nav,.tk-heading,.tk-compose,.tk-filter,.tk-scroll,#task-add,#task-detail,#task-batch,#task-empty')) {
       if (item !== el && !item.inert) {
         item.inert = true
         item.dataset.tkInert = ''

@@ -188,7 +188,7 @@ export function createDrafts({ instance, save, change }) {
     const e = entries.get(id)
     clearTimeout(e?.timer)
     entries.delete(id)
-    if (e) persist({ base:e.base, patch:{} })
+    if (e || cache[id]) persist({ base:{id}, patch:{} })
   }
 
   function discard(task) {

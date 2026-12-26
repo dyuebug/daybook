@@ -32,6 +32,7 @@ func TestTaskInitialization(t *testing.T) {
 	taskCount(t, db, "SELECT count(*) FROM task_lists WHERE id=1 AND system_key='inbox'", 1)
 	taskCount(t, db, "SELECT count(*) FROM task_migrations WHERE version=1", 1)
 	taskCount(t, db, "SELECT count(*) FROM task_migrations WHERE version=2", 1)
+	taskCount(t, db, "SELECT count(*) FROM task_migrations WHERE version=3", 1)
 	if Pref(db, "tasks.timezone") != "Local" || db.Stats().MaxOpenConnections != 1 {
 		t.Fatal("默认时区或连接上限不正确")
 	}
@@ -95,7 +96,7 @@ func TestTaskLegacyMigration(t *testing.T) {
 		t.Cleanup(func() { db.Close() })
 		taskCount(t, db, "SELECT count(*) FROM (SELECT * FROM expected_records EXCEPT SELECT * FROM records)", 0)
 		taskCount(t, db, "SELECT count(*) FROM (SELECT * FROM records EXCEPT SELECT * FROM expected_records)", 0)
-		taskCount(t, db, "SELECT count(*) FROM task_migrations", 2)
+		taskCount(t, db, "SELECT count(*) FROM task_migrations", 3)
 		taskCount(t, db, "SELECT count(*) FROM task_meta", 5)
 		taskCount(t, db, `SELECT count(*) FROM records r JOIN task_meta m ON m.record_id=r.id
 			WHERE r.kind='task' AND m.list_id=1 AND m.created_at IS NULL AND m.completed_at IS NULL
@@ -141,11 +142,11 @@ func TestTaskMigrationRollback(t *testing.T) {
 		t.Fatal(err)
 	}
 	taskCount(t, db, "SELECT count(*) FROM task_meta WHERE record_id=42", 1)
-	taskSQL(t, db, "INSERT INTO task_migrations VALUES(3,unixepoch())")
+	taskSQL(t, db, "INSERT INTO task_migrations VALUES(4,unixepoch())")
 	if err := initRecordMetadata(db); err == nil {
 		t.Fatal("不应接受未来版本")
 	}
-	taskCount(t, db, "SELECT max(version) FROM task_migrations", 3)
+	taskCount(t, db, "SELECT max(version) FROM task_migrations", 4)
 }
 
 func TestTaskV2Upgrade(t *testing.T) {
@@ -172,7 +173,7 @@ func TestTaskV2Upgrade(t *testing.T) {
 		if err := initRecordMetadata(db); err != nil {
 			t.Fatal(err)
 		}
-		taskCount(t, db, "SELECT count(*) FROM task_migrations", 2)
+		taskCount(t, db, "SELECT count(*) FROM task_migrations", 3)
 		taskCount(t, db, "SELECT count(*) FROM task_meta WHERE record_id=91 AND version=7 AND status='doing' AND due_time='12:00'", 1)
 		taskCount(t, db, "SELECT count(*) FROM task_tag_links WHERE record_id=91", 1)
 		got := Pref(db, "tasks.instance")
@@ -183,20 +184,59 @@ func TestTaskV2Upgrade(t *testing.T) {
 	}
 }
 
-func TestTaskIncompleteSchema(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "incomplete.db")
-	db, err := Open(path)
+func TestTaskV3Upgrade(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
-	taskSQL(t, db, "DROP TRIGGER task_created")
-	if err = db.Close(); err != nil {
+	defer db.Close()
+	taskSQL(t, db, schema+recordTasks+taskRequests+`
+		CREATE TABLE task_migrations(version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL);
+		INSERT INTO task_migrations VALUES(1,123),(2,456);
+		INSERT INTO records VALUES(55,'task','已有任务','2026-12-02','10:00','正文','书签',0,0,0,0,0,789);
+		UPDATE task_meta SET version=4,deleted_at=789 WHERE record_id=55;
+		INSERT INTO task_requests VALUES('saved',x'01',55,4);
+		CREATE TEMP TRIGGER block_v3 BEFORE INSERT ON task_migrations WHEN NEW.version=3
+		BEGIN SELECT RAISE(ABORT,'stop v3'); END;`)
+	instance := Pref(db, "tasks.instance")
+	if err := initRecordMetadata(db); err == nil || !strings.Contains(err.Error(), "stop v3") {
 		t.Fatal(err)
 	}
-	if reopened, err := Open(path); err == nil {
-		reopened.Close()
-		t.Fatal("版本已登记但缺失创建触发器时不可继续写入")
-	} else if !strings.Contains(err.Error(), "任务") {
-		t.Fatal(err)
+	taskCount(t, db, "SELECT count(*) FROM sqlite_schema WHERE name IN ('task_batches','task_cascades','task_undo')", 0)
+	taskCount(t, db, "SELECT count(*) FROM task_migrations", 2)
+	taskSQL(t, db, "DROP TRIGGER block_v3")
+	for range 2 {
+		if err = initRecordMetadata(db); err != nil {
+			t.Fatal(err)
+		}
+		taskCount(t, db, "SELECT count(*) FROM task_migrations", 3)
+		taskCount(t, db, "SELECT count(*) FROM task_requests WHERE request_id='saved' AND result_id=55 AND result_version=4", 1)
+		taskCount(t, db, "SELECT count(*) FROM task_meta WHERE record_id=55 AND deleted_at=789 AND version=4", 1)
+		taskCount(t, db, "SELECT count(*) FROM task_tag_links WHERE record_id=55", 1)
+		if instance != Pref(db, "tasks.instance") {
+			t.Fatal("实例标识被意外重置")
+		}
+	}
+}
+
+func TestTaskIncompleteSchema(t *testing.T) {
+	for _, damage := range []string{"DROP TRIGGER task_created", "DROP INDEX task_by_parent"} {
+		t.Run(damage, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "incomplete.db")
+			db, err := Open(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			taskSQL(t, db, damage)
+			if err = db.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if reopened, err := Open(path); err == nil {
+				reopened.Close()
+				t.Fatal("版本已登记但缺失必需的触发器或索引时不可继续写入")
+			} else if !strings.Contains(err.Error(), "任务") {
+				t.Fatal(err)
+			}
+		})
 	}
 }

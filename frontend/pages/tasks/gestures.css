@@ -1,0 +1,20 @@
+#tasks .tk-grip {
+  width: 25px;
+  height: 44px;
+  flex: none;
+  color: var(--tk-dim);
+  cursor: grab;
+  touch-action: none;
+}
+#tasks .tk-grip:is(:hover,:focus-visible) { background: var(--light); color: var(--green); }
+#tasks .tk-dragging { opacity: .6; background: var(--light); }
+#tasks .tk-dragging .tk-grip { cursor: grabbing; }
+#tasks .tk-drop-before { box-shadow: inset 0 2px var(--green); }
+#tasks .tk-drop-after { box-shadow: inset 0 -2px var(--green); }
+#tasks :is(.tk-grip,.tk-open) { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+@media (pointer: coarse), (max-width: 980px) {
+  #tasks .tk-grip { width: 44px; }
+}
+@media (min-width:981px) and (hover: hover) and (pointer: fine) {
+  #tasks :is(.tk-row,.tk-child):not(:hover,:focus-within,.tk-selected,.tk-dragging) .tk-grip { opacity: 0; }
+}

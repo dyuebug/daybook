@@ -7,13 +7,16 @@ import (
 )
 
 func TestDecode(t *testing.T) {
-	// 助手图片允许更大的请求体，其他接口仍须限制为 128 KiB。
+	// 助手图片和待办批量操作有独立上限。
 	large := `{"text":"` + strings.Repeat("x", 128<<10) + `"}`
 	for _, tc := range []struct {
 		path, body string
 		ok         bool
 	}{
 		{"/api/save", large, false},
+		{"/api/tasks", large, false},
+		{"/api/tasks/batch", large, true},
+		{"/api/tasks/batch", strings.Repeat(" ", 1<<20) + "{}", false},
 		{"/api/assistant", large, true},
 		{"/api/assistant", strings.Repeat(" ", 3<<20) + "{}", false},
 		{"/api/save", "{} {}", false},

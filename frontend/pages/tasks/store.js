@@ -12,6 +12,11 @@ export function preference(key, value) {
   } catch { /* 允许禁用本地存储 */ }
 }
 
+export const scopeOf = t => t.deletedAt ? 'trash' : t.archivedAt ? 'archived' : 'active'
+export const viewScope = view => ['trash','archived'].includes(view) ? view : 'active'
+export const groupOf = t => t.parentId ? 'p'+t.parentId : t.listId+'-'+t.sectionId
+export const manualOrder = (a,b) => a.sortOrder-b.sortOrder || a.id-b.id
+
 export function createStore(changed, signal, editing = () => false) {
   const model = {
     items: new Map(), names:new Map(), tags:new Map(), lists:[], views:[],
@@ -53,16 +58,16 @@ export function createStore(changed, signal, editing = () => false) {
   }
   let reading
   function refresh() {
-    const trash = model.view === 'trash'
-    if (reading && reading.trash === trash) return reading.promise
-    const current = {trash}
+    const scope = viewScope(model.view)
+    if (reading && reading.scope === scope) return reading.promise
+    const current = {scope}
     reading = current
-    current.promise = loadScope(trash).finally(() => {
+    current.promise = loadScope(scope).finally(() => {
       if (reading === current) reading = null
     })
     return current.promise
   }
-  async function loadScope(trash) {
+  async function loadScope(scope) {
     if (signal.aborted) return
     load?.abort()
     const controller = load = new AbortController()
@@ -74,7 +79,7 @@ export function createStore(changed, signal, editing = () => false) {
       const items = []
       let result
       do {
-        result = await request(`?limit=200&scope=${trash ? 'trash':'active'}&offset=${items.length}`, undefined, controller.signal)
+        result = await request(`?limit=200&scope=${scope}&offset=${items.length}`, undefined, controller.signal)
         if (controller !== load || signal.aborted) return
         if (!result.instance || (model.instance && model.instance !== result.instance)) {
           model.error = '数据目录已切换，请先保留输入并重新加载页面'
@@ -85,7 +90,7 @@ export function createStore(changed, signal, editing = () => false) {
       } while (result.more && result.items.length)
       if (started !== revision) {
         // 仅已提交写入使查询过期，键入草稿由 sync 合并。
-        return loadScope(trash)
+        return loadScope(scope)
       }
       model.today = result.today
       model.zone = result.timezone
@@ -104,14 +109,15 @@ export function createStore(changed, signal, editing = () => false) {
         })
       }
       // 请求发出后才获得焦点的编辑器仍显示旧值，不能替它升级提交版本。
-      const focused = editing() ? model.selected : 0
+      const field = editing()
+      const focused = field === true ? model.selected : Number(field) || 0
       for (const [id,t] of model.items) {
-        if (id !== focused && !locked.has(id) && !!t.deletedAt === trash && model.drafts.state(id).status === 'saved') model.items.delete(id)
+        if (id !== focused && !locked.has(id) && scopeOf(t) === scope && model.drafts.state(id).status === 'saved') model.items.delete(id)
       }
       for (const t of items) {
         if (t.id === focused || locked.has(t.id)) continue
-        if (trash && model.drafts.state(t.id).status !== 'saved') continue
-        model.items.set(t.id, trash ? t : model.drafts.sync(t))
+        if (scope !== 'active' && model.drafts.state(t.id).status !== 'saved') continue
+        model.items.set(t.id, scope === 'active' ? model.drafts.sync(t) : t)
       }
       model.missing = new Set(model.drafts.missing())
       if (!model.views.some(v => v[0] === model.view)) model.view = 'all'
@@ -137,6 +143,7 @@ export function createStore(changed, signal, editing = () => false) {
   }
   async function operate(id, op) {
     if (locked.has(id)) return
+    let conflict = false
     locked.add(id)
     changed(id)
     try {
@@ -145,9 +152,52 @@ export function createStore(changed, signal, editing = () => false) {
       if (signal.aborted) return
       put(result.deletedAt ? result : model.drafts.sync(result))
       return result
+    } catch (err) {
+      conflict = err.status === 409
+      throw err
     } finally {
       locked.delete(id)
-      changed(id)
+      if (conflict && !signal.aborted) refresh()
+      else changed(id)
+    }
+  }
+  async function batch(action, ids, options = {}) {
+    const fail = text => { throw Object.assign(new Error(text),{status:409}) }
+    if (ids.length > 10000) fail('一次最多操作 10000 项，请缩小范围')
+    if (ids.some(id => locked.has(id))) fail('正在保存，请稍后重试')
+    if (ids.some(id => !model.items.has(id))) fail('任务列表已变化，请刷新')
+    if (action === 'undo' && ids.some(id => model.drafts.state(id).status !== 'saved')) fail('任务已有新修改，无法撤销')
+    let conflict = false
+    ids.forEach(id => locked.add(id))
+    changed()
+    try {
+      for (const id of ids) {
+        if (model.drafts.state(id).status !== 'saved') await model.drafts.flush(id)
+      }
+      const body = {action,...options}
+      if (action !== 'undo') body.items = ids.map(id => ({id,version:model.items.get(id).version}))
+      const result = await write('/batch',body,'batch:'+action)
+      if (signal.aborted) return
+      revision++
+      for (const id of result.removed || []) {
+        model.items.delete(id)
+        model.drafts.forget(id)
+        model.missing.delete(id)
+      }
+      for (const t of result.items || []) {
+        if (scopeOf(t) === 'active') {
+          model.items.set(t.id,model.drafts.sync(t))
+          model.missing.delete(t.id)
+        } else model.items.set(t.id,t)
+      }
+      return result
+    } catch (err) {
+      conflict = err.status === 409
+      throw err
+    } finally {
+      ids.forEach(id => locked.delete(id))
+      if (conflict && !signal.aborted) refresh()
+      else changed()
     }
   }
   async function create(input) {
@@ -191,12 +241,12 @@ export function createStore(changed, signal, editing = () => false) {
   }
   function tick(t) {
     const now = (Date.now()+timeOffset)/1000
-    const active = !!t.dueDate && t.status !== 'done' && !t.deletedAt
+    const active = !!t.dueDate && t.status !== 'done' && scopeOf(t) === 'active'
     const instant = active && !!t.dueTime && t.dueUnix != null
     const overdue = instant ? now >= t.dueUnix+60 : active && t.dueDate < model.today
     const dueNow = instant && now >= t.dueUnix && !overdue
     return overdue === t.overdue && dueNow === t.dueNow ? t : {...t, overdue, dueNow}
   }
   signal.addEventListener('abort', () => { load?.abort(); model.drafts?.destroy() })
-  return { model, refresh, create, newList, operate, discard, tick, locked:id => locked.has(id), busy:() => locked.size > 0 }
+  return { model, refresh, create, newList, operate, batch, discard, tick, locked:id => locked.has(id), busy:() => locked.size > 0 }
 }

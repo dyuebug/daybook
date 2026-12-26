@@ -1,13 +1,16 @@
 import { esc, icon } from '../../shared/ui.js'
-import { createStore, preference, message } from './store.js'
-import { workspace, row, navButton, menu, empty } from './views.js'
+import { createStore, preference, message, scopeOf, viewScope, groupOf, manualOrder } from './store.js'
+import { workspace, row, navButton, menu, empty, snapshot } from './views.js'
 import { createQuick } from './quick.js'
 import { createDetail } from './detail.js'
+import { actions } from './actions.js'
+import { createChildren } from './children.js'
+import { bindGestures } from './gestures.js'
 import { layers } from './layers.js'
 
 const sorters = {
   new: (a,b) => b.id-a.id,
-  manual: (a,b) => a.sortOrder-b.sortOrder,
+  manual: (a,b) => groupOf(a).localeCompare(groupOf(b)) || manualOrder(a,b),
   due: (a,b) => ((a.dueDate || 'z')+(a.dueTime || 'z')).localeCompare((b.dueDate || 'z')+(b.dueTime || 'z')),
   priority: (a,b) => b.priority-a.priority,
 }
@@ -32,10 +35,11 @@ export function mountTasks(view) {
   const panel = find('#task-detail'), popup = find('#task-menu'), sort = find('#task-sort')
   const listForm = find('#task-list-create')
   const store = createStore(draw,signal,() => panel.contains(document.activeElement) &&
-    document.activeElement.matches('input,textarea,select'))
+    document.activeElement.matches('input,textarea,select') &&
+    (+document.activeElement.closest('.tk-child')?.dataset.id || true))
   const {model:m} = store
   let showDone = preference('completed') === 'true'
-  let toastTimer, undo, menuId, menuOwner, listBusy = false, lastLists
+  let toastTimer, undo, menuId, menuOwner, menuScroll, listBusy = false, lastLists
   const layer = layers(root, signal, name => {
     if (name === 'menu') {
       closeMenu()
@@ -49,6 +53,17 @@ export function mountTasks(view) {
     if (m.drafts.state(id).status === 'dirty') m.drafts.flush(id).catch(() => {})
   }
   const editor = createDetail(panel, {edit,flush,selected,signal})
+  const children = createChildren(panel,{
+    signal,edit,toast,menu:openMenu,
+    remove:id => operate(id,'delete').catch(e => toast(message(e))),
+    instance:() => m.instance,
+    async add(parentId,title,requestId) {
+      await m.drafts.flush(parentId)
+      await store.create({parentId,title,requestId})
+    },
+  })
+  const ops = actions(root,{store,signal,draw,toast,closeDetail,childDrafts:children})
+  bindGestures(root,{signal,move:ops.move,select:ops.select})
   const quick = createQuick(find('#task-quick'), {
     store, signal, close:() => layer.dismiss(),
     created(t) {
@@ -77,11 +92,22 @@ export function mountTasks(view) {
   }
   function drawDetail(reset = false) {
     const t = selected()
-    if (!t || t.deletedAt) return
+    if (!t) return
     panel.hidden = false
     panel.inert = store.locked(t.id) || panel.hasAttribute('data-tk-inert')
     panel.dataset.today = m.today
-    editor.paint(t,m.drafts.state(t.id),m.lists,m.zone,reset)
+    if (scopeOf(t) !== 'active') {
+      if (reset || panel._snapshot !== t) panel.innerHTML = snapshot(t,m)
+      panel._snapshot = t
+      return
+    }
+    const state = m.drafts.state(t.id)
+    const locked = store.locked(t.id)
+    const saving = locked && state.status === 'saved'
+    editor.paint(t,saving ? {status:'saving',message:'保存中…'} : state,m.lists,m.zone,reset || !!panel._snapshot)
+    panel.querySelector('.tk-fields').disabled = locked
+    panel._snapshot = null
+    children.paint(t,ops.children(t.id),store.locked)
   }
   function clearDetail() {
     const id = m.selected
@@ -97,7 +123,7 @@ export function mountTasks(view) {
     else clearDetail()
   }
   function openDetail(id) {
-    if (!m.items.has(id) || m.items.get(id).deletedAt) return
+    if (!m.items.has(id)) return
     if (m.selected && m.selected !== id) flush(m.selected)
     find('.tk-selected')?.classList.remove('tk-selected')
     m.selected = id
@@ -108,11 +134,12 @@ export function mountTasks(view) {
   }
 
   function notice() {
-    const error = [...m.items.keys()].find(id => id !== m.selected && ['error','conflict'].includes(m.drafts?.state(id).status))
+    const error = viewScope(m.view) === 'active' && [...m.items.keys()].find(id => id !== m.selected && ['error','conflict'].includes(m.drafts?.state(id).status))
     const html = m.error ? `${esc(m.error)}<button id="task-reload">重试</button>` :
       error ? `有任务尚未保存<button data-review="${error}">查看草稿</button>` :
-      m.missing.size && m.view !== 'trash' ? '有草稿对应的任务已不在列表中<button data-view="trash">查看回收站</button>' :
-      m.missing.size ? '恢复带草稿的任务后即可查看本地修改' :
+      m.missing.size ? '恢复带草稿的任务后可查看本地修改' +
+        (m.view === 'trash' ? '' : '<button data-view="trash">查看回收站</button>') +
+        (m.view === 'archived' ? '' : '<button data-view="archived">查看已归档</button>') :
       m.loading && !m.today ? '正在读取任务…' : ''
     const el = find('#task-notice')
     setHTML(el,html)
@@ -126,16 +153,31 @@ export function mountTasks(view) {
     find('#task-quick').inert = !ready
     for (const sel of ['#task-add','#task-new-list']) find(sel).disabled = !ready
     if (!ready) return
-    if (m.selected && (!selected() || selected().deletedAt)) closeDetail()
+    const scope = viewScope(m.view)
+    if (m.selected && (!selected() || scopeOf(selected()) !== scope)) closeDetail()
     const current = m.views.find(v => v[0] === m.view)
-    const trash = m.view === 'trash'
+    const trash = scope === 'trash', history = scope !== 'active'
     const items = [...m.items.values()].map(store.tick)
-    const visible = items.filter(t => !t.deletedAt)
+    const visible = items.filter(t => scopeOf(t) === 'active')
+    // 子任务写入不改变父任务的版本，直接按当前活动数据聚合。
+    const progress = new Map()
+    for (const t of visible) {
+      if (!t.parentId) continue
+      const count = progress.get(t.parentId) || {total:0,done:0}
+      count.total++
+      if (t.status === 'done') count.done++
+      progress.set(t.parentId,count)
+    }
+    for (const t of visible) {
+      const count = progress.get(t.id)
+      t.childCount = count?.total || 0
+      t.childDone = count?.done || 0
+    }
     const counts = new Map()
     for (const t of visible) {
       if (t.status !== 'done') counts.set(t.listId,(counts.get(t.listId) || 0)+1)
     }
-    const filtered = (trash ? items : visible).filter(t => current[3](t) &&
+    const filtered = (history ? items : visible).filter(t => scopeOf(t) === scope && current[3](t) &&
       (!m.keyword || (t.title+'\n'+t.body).toLowerCase().includes(m.keyword)))
     filtered.sort((a,b) => sorters[m.sort](a,b) || b.id-a.id)
     function nav(v) {
@@ -144,14 +186,15 @@ export function mountTasks(view) {
       return navButton(v,count,m.view)
     }
     setHTML(find('#task-views'),m.views.slice(0,6).map(nav).join(''))
-    setHTML(find('#task-lists'),m.views.slice(6,-2).map(nav).join('') || '<small>暂无自定义清单</small>')
-    setHTML(find('#task-archive'),m.views.slice(-2).map(nav).join(''))
+    setHTML(find('#task-lists'),m.views.slice(6,-3).map(nav).join('') || '<small>暂无自定义清单</small>')
+    setHTML(find('#task-archive'),m.views.slice(-3).map(nav).join(''))
     find('#task-heading').textContent = current[1]
-    find('#task-total').textContent = trash || m.view === 'done' ? filtered.length : filtered.filter(t => t.status !== 'done').length
+    find('#task-total').textContent = history || m.view === 'done' ? filtered.length : filtered.filter(t => t.status !== 'done').length
     find('.tk-sort span').textContent = sort.selectedOptions[0].textContent
-    root.classList.toggle('tk-readonly',trash || m.view === 'done')
+    root.classList.toggle('tk-readonly',history || m.selecting || m.view === 'done')
+    ops.paint(filtered)
     quick.sync()
-    const separate = !trash && m.view !== 'done'
+    const separate = !history && m.view !== 'done'
     const active = separate ? filtered.filter(t => t.status !== 'done') : filtered
     const done = separate ? filtered.filter(t => t.status === 'done') : []
     const count = done.length
@@ -161,9 +204,9 @@ export function mountTasks(view) {
     setHTML(toggle,icon(showDone ? 'chevron-down' : 'chevron-right',16)+'已完成 · '+count)
     // 只替换变化的行，保留滚动容器、快速输入和详情。
     reconcile(find('#task-rows'),active,!filtered.length && !m.loading && !m.error ?
-      empty(m.keyword ? '没有匹配的任务' : trash ? '回收站是空的' : m.view === 'done' ? '还没有完成的任务' : m.view === 'late' ? '没有逾期任务' : '这里还没有任务') : '')
+      empty(m.keyword ? '没有匹配的任务' : trash ? '回收站是空的' : history ? '暂无归档任务' : m.view === 'done' ? '还没有完成的任务' : m.view === 'late' ? '没有逾期任务' : '这里还没有任务') : '')
     reconcile(find('#task-done'),showDone ? done : [],'')
-    if (!changedId || changedId === m.selected) drawDetail()
+    if (!changedId || changedId === m.selected || m.items.get(changedId)?.parentId === m.selected) drawDetail()
     lastLists = m.lists
   }
 
@@ -181,17 +224,24 @@ export function mountTasks(view) {
     for (const task of tasks.slice(0,limit)) {
       let el = existing.get(task.id)
       existing.delete(task.id)
-      if (!el || el._task !== task || lastLists !== m.lists) {
+      const mode = [m.selecting,m.sort,task.childCount,task.childDone].join('/')
+      if (!el || el._task !== task || lastLists !== m.lists || el._mode !== mode) {
         const html = row(task,m)
         const template = document.createElement('template')
         template.innerHTML = html
         const next = template.content.firstElementChild
         next._task = task
+        next._mode = mode
+        next.dataset.group = groupOf(task)
         const focus = el?.contains(document.activeElement) ? document.activeElement.classList[0] : ''
         if (el === before) before = next
         if (el) el.replaceWith(next)
         el = next
         if (focus) el.querySelector('.'+focus)?.focus({preventScroll:true})
+      }
+      if (m.selecting) {
+        el.classList.toggle('tk-chosen',ops.chosen.has(task.id))
+        el.querySelector('.tk-pick-row').setAttribute('aria-checked',String(ops.chosen.has(task.id)))
       }
       el.inert = store.locked(task.id)
       if (el !== before) container.insertBefore(el,before)
@@ -204,7 +254,8 @@ export function mountTasks(view) {
   function switchView(view) {
     if (layer.active() === 'nav') layer.dismiss()
     if (m.selected) closeDetail()
-    const reload = (m.view === 'trash') !== (view === 'trash')
+    ops.cancel()
+    const reload = viewScope(m.view) !== viewScope(view)
     m.view = view
     limit = 100
     m.keyword = find('#task-keyword').value = ''
@@ -216,49 +267,75 @@ export function mountTasks(view) {
   function edit(id,patch) {
     if (store.locked(id)) return
     const old = m.items.get(id)
-    m.drafts.edit(id,patch)
-    if (patch.status && patch.status !== old.status) {
-      m.drafts.flush(id).then(saved => {
-        if (signal.aborted || saved.status !== patch.status) return
-        if (patch.status === 'done') {
-          toast('任务已完成',() => {
-            if (m.items.get(id)?.status === 'done') edit(id,{status:old.status})
-          })
-          if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
-            toastEl.animate?.([{opacity:0,translate:'0 6px'},{opacity:1,translate:'0 0'}], {duration:160})
-          }
-        }
-      }).catch(() => {})
+    if (patch.status === 'done' && !ops.completedPrompt([id])) return drawDetail()
+    if (patch.listId) {
+      drawDetail()
+      return ops.run('move',[id],patch).catch(e => toast(message(e)))
     }
+    m.drafts.edit(id,patch)
+    const key = ['status','priority'].find(k => k in patch && old[k] !== patch[k])
+    if (!key) return
+    m.drafts.flush(id).then(saved => {
+      if (signal.aborted || saved[key] !== patch[key]) return
+      const done = patch.status === 'done'
+      const text = done ? '任务已完成' : key === 'status' ? '已更新状态' : '已修改优先级'
+      ops.feedback(text,saved.undoToken,[id])
+      if (done && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        toastEl.animate?.([{opacity:0,translate:'0 6px'},{opacity:1,translate:'0 0'}], {duration:160})
+      }
+      const parent = m.items.get(saved.parentId)
+      if (done && parent && parent.status !== 'done' && scopeOf(parent) === 'active' &&
+          ops.children(parent.id).every(t => t.status === 'done' && m.drafts.state(t.id).status === 'saved') &&
+          confirm('全部子任务已完成。也完成父任务吗？')) edit(parent.id,{status:'done'})
+    }).catch(e => { if (id !== m.selected) toast(message(e)) })
   }
 
   function closeMenu() {
     popup.hidden = true
     menuId = 0
+    menuScroll = null
     layer.menuOpen(false)
   }
+  function closeOnScroll(e) {
+    // 浏览器可能在菜单打开后才派发此前的滚动事件。
+    if (menuScroll?.el === e.target && menuScroll.top !== e.target.scrollTop) closeMenu()
+  }
   function openMenu(btn,id) {
-    if (menuId === id) return closeMenu()
+    if (menuOwner === btn && menuId === id) return closeMenu()
     menuId = id
     menuOwner = btn
+    const el = panel.contains(btn) ? panel.querySelector('.tk-detail-scroll') : find('.tk-scroll')
+    menuScroll = {el,top:el.scrollTop}
     const rect = btn.getBoundingClientRect()
-    popup.innerHTML = menu()
+    popup.innerHTML = menu(m.items.get(id),ops.neighbors(id,!!btn.closest('.tk-child')),btn.matches('.tk-grip'),ops.matches(id))
     popup.hidden = false
     layer.menuOpen(true)
     popup.style.left = Math.max(8, Math.min(innerWidth-popup.offsetWidth-8,rect.right-popup.offsetWidth))+'px'
     popup.style.top = (rect.bottom+popup.offsetHeight+8 < innerHeight ? rect.bottom+4 : Math.max(4,rect.top-popup.offsetHeight-4))+'px'
-    popup.querySelector('button').focus({preventScroll:true})
+    popup.querySelector('button:enabled').focus({preventScroll:true})
   }
   async function operate(id,op) {
+    if (op === 'select') return ops.select(id)
+    if (op === 'up' || op === 'down') {
+      const target = ops.neighbors(id,!!menuOwner?.closest('.tk-child'))?.[op]
+      if (target) return ops.move(id,target,op === 'down',!!menuOwner?.closest('.tk-child'))
+      return
+    }
+    if (['archive','unarchive','purge'].includes(op) ||
+        (op === 'delete' && ops.children(id).length) ||
+        (op === 'restore' && [...m.items.values()].some(t => t.parentId === id && t.deletedAt))) {
+      return ops.run(op,[id])
+    }
     const result = await store.operate(id,op)
     if (!result || signal.aborted) return
     if (op === 'copy') toast('已复制任务')
-    if (op === 'delete') toast('已移入回收站',() => operate(id,'restore'))
+    if (op === 'delete') ops.feedback('已移入回收站',result.undoToken,[id])
     if (op === 'restore') toast('已恢复任务')
   }
   function create() {
     if (!m.drafts) return
-    if (['done','trash'].includes(m.view)) switchView('all')
+    if (m.selecting) { ops.cancel(); draw() }
+    if (['done','trash','archived'].includes(m.view)) switchView('all')
     layer.open('quick')
     quick.focus()
   }
@@ -280,12 +357,21 @@ export function mountTasks(view) {
       closeMenu()
       return btn.dataset.action === 'edit' ? openDetail(actionId) : operate(actionId,btn.dataset.action)
     }
-    if (btn.matches('.tk-more')) return openMenu(btn,id)
+    if (btn.matches('.tk-pick-row') || (m.selecting && btn.matches('.tk-open'))) return ops.select(id)
+    if (btn.matches('.tk-more,.tk-grip')) return openMenu(btn,id)
     if (btn.matches('.tk-open')) return openDetail(id)
     if (btn.matches('.tk-check')) return edit(id,{status:m.items.get(id).status === 'done' ? 'todo':'done'})
-    if (btn.matches('.tk-restore')) return operate(id,'restore')
+    if (btn.matches('.tk-restore')) return operate(id,m.items.get(id).deletedAt ? 'restore' : 'unarchive')
     if (btn.matches('.tk-load')) { limit += 100; return draw() }
     switch (btn.id) {
+      case 'task-select':
+      case 'task-cancel':
+        if (!m.selecting) return ops.select()
+        ops.cancel()
+        return draw()
+      case 'task-all': return ops.all()
+      case 'task-apply': return ops.apply()
+      case 'task-empty': return ops.empty()
       case 'task-nav-toggle':
         if (layer.navMode.matches) layer.open('nav')
         else {
@@ -327,9 +413,13 @@ export function mountTasks(view) {
     if (btn) click(btn).catch(err => toast(message(err)))
   })
   listen(document,'pointerdown',e => { if (!popup.contains(e.target) && !e.target.closest('.tk-more')) closeMenu() })
-  listen(find('.tk-scroll'),'scroll',closeMenu)
-  listen(panel,'scroll',closeMenu)
+  listen(find('.tk-scroll'),'scroll',closeOnScroll)
+  panel.addEventListener('scroll',closeOnScroll,{capture:true,signal})
+  listen(popup,'focusout',e => {
+    if (e.relatedTarget && !popup.contains(e.relatedTarget)) closeMenu()
+  })
   listen(layer.mobile,'change',closeMenu)
+  listen(layer.navMode,'change',closeMenu)
   listen(sort,'change',() => {
     m.sort = sort.value
     preference('sort',m.sort)
@@ -368,6 +458,7 @@ export function mountTasks(view) {
       else if (listForm.contains(e.target)) listForm.hidden = true
       else if (find('#task-quick').contains(e.target)) quick.cancel()
       else if (layer.active()) layer.dismiss()
+      else if (m.selecting) { ops.cancel(); draw() }
       else if (!find('.tk-filter').hidden) search(false)
       else if (m.selected) closeDetail()
       return
@@ -380,20 +471,21 @@ export function mountTasks(view) {
     }
   })
   listen(window,'beforeunload',e => {
-    if (quick.pending() || store.busy() || listBusy) { e.preventDefault(); e.returnValue = true }
+    if (children.pending() || children.busy() || quick.pending() || store.busy() || listBusy) { e.preventDefault(); e.returnValue = true }
   })
   const timer = setInterval(() => { if (!document.hidden && m.today) draw() },30000)
   return {
     refresh:store.refresh,
     async leave() {
-      if (store.busy() || quick.busy() || listBusy) { toast('正在写入，请稍后再离开'); return false }
+      if (store.busy() || children.busy() || quick.busy() || listBusy) { toast('正在写入，请稍后再离开'); return false }
       if (m.drafts?.pending()) {
         try { await m.drafts.flushAll() }
         catch { toast('仍有未保存的修改，请重试或载入最新内容'); return false }
       }
       // 等待保存时，用户仍可能开始新输入或写入，必须以此刻的内容为准。
-      if (m.drafts?.pending() || store.busy() || quick.busy() || listBusy) return false
-      if (quick.pending() && !confirm('放弃尚未添加的任务标题并离开？')) return false
+      if (m.drafts?.pending() || store.busy() || children.busy() || quick.busy() || listBusy) return false
+      if ((children.pending() || quick.pending()) && !confirm('放弃尚未添加的任务标题并离开？')) return false
+      children.cancel()
       if (quick.pending()) quick.cancel()
       return true
     },

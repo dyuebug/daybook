@@ -42,6 +42,20 @@ function fixture(t) {
   return { start, fire, tick, browser, store, clock, calls, events }
 }
 
+test('永久删除尚未加载的任务只清理对应草稿，刷新后不再出现', t => {
+  const { start } = fixture(t)
+  const first = start()
+  for (const id of [1,2]) {
+    first.sync(item(id))
+    first.edit(id,{ title:'未保存' })
+  }
+  first.destroy()
+  const second = start()
+  assert.deepEqual(second.missing(),[1,2])
+  second.forget(1)
+  assert.deepEqual(start().missing(),[2])
+})
+
 test('同一范围的并发刷新共用读取，连续输入不重复查询或回退草稿', async t => {
   const controller = new AbortController()
   t.after(() => controller.abort())

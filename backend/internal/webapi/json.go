@@ -28,6 +28,9 @@ func Decode(w http.ResponseWriter, r *http.Request, v any) error {
 	if r.URL.Path == "/api/assistant" && r.Method == "POST" {
 		limit = 3 << 20 // 2 MiB 图片的 base64 与 JSON 包装
 	}
+	if r.URL.Path == "/api/tasks/batch" && r.Method == "POST" {
+		limit = 1 << 20 // 批量提交仅允许任务编号与版本，最多一万项。
+	}
 	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
 	d.DisallowUnknownFields()
 	if d.Decode(v) != nil || d.Decode(&struct{}{}) != io.EOF {

@@ -1,3 +1,6 @@
+@import './gestures.css';
+@import './children.css';
+
 /* 只在待办工作区收窄全局导航。其他页面继续使用日序原有外壳。 */
 .tk-page { overflow: hidden; }
 .tk-page main { padding: 0; }
@@ -146,6 +149,7 @@
 #task-save-state { margin-left:auto; color:var(--sub); font-size:12px; }
 #task-save-state:is([data-status=error],[data-status=conflict]) { color:var(--tk-red); }
 .tk-detail-scroll { flex:1; padding:0 22px 24px; }
+.tk-fields { min-width:0; padding:0; margin:0; border:0; }
 .tk-save-error { padding:10px; border-radius:9px; background:var(--canvas); font-size:13px; margin-bottom:12px; }
 .tk-save-error button { display:inline-flex; margin-right:14px; padding:6px 0; }
 .tk-detail-title { align-items:flex-start; margin-left:-9px; }
@@ -235,6 +239,44 @@
   .tk-row { gap:0; }
   .tk-row .tk-check { align-self:flex-start; margin-top:2px; }
   #task-heading { font-size:19px; margin-right:6px; }
+}
+#task-menu { max-height:calc(100dvh - 16px); overflow-y:auto; }
+#task-menu [data-action=purge], #task-empty { color:var(--tk-red); }
+#task-empty { align-self:flex-end; min-height:44px; font-size:14px; }
+#task-batch { background:var(--canvas); border-radius:12px; padding:6px 12px; margin-bottom:10px; font-size:14px; max-height:42dvh; overflow:auto; }
+#task-batch > div { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
+#task-batch small { font-size:12px; display:block; margin-bottom:6px; }
+#task-batch strong { margin-right:auto; font-variant-numeric:tabular-nums; }
+#tasks #task-batch :is(button,input,select) { min-height:44px; padding:6px; max-width:100%; width:auto; }
+#tasks #task-batch :is(input,select) { color:var(--ink); background:var(--paper); min-width:0; flex:1 1 94px; }
+#tasks #task-batch #task-batch-date { flex-basis:138px; }
+#task-batch #task-apply { min-width:52px; margin-left:auto; }
+#task-all, #tasks #task-select[aria-pressed=true] { color:var(--green); }
+#tasks .tk-pick-row { min-width:44px; height:44px; }
+.tk-pick-row span { border:1px solid var(--tk-dim); border-radius:5px; padding:2px; color:transparent; display:grid; }
+.tk-chosen .tk-pick-row span { color:var(--paper); background:var(--green); border-color:var(--green); }
+#tasks .tk-row.tk-chosen { background:var(--light); }
+.tk-meta .tk-stamp { max-width:100%; flex:none; }
+.tk-meta:has(.tk-stamp) { flex-wrap:wrap; gap:4px; }
+.tk-detail-top .tk-restore { margin-left:auto; }
+.tk-snapshot { overflow-wrap:anywhere; }
+.tk-snapshot p { white-space:pre-wrap; margin-block:14px; }
+.tk-snapshot dl { display:grid; grid-template-columns:auto 1fr; gap:16px; font-size:14px; }
+.tk-snapshot dt { color:var(--sub); }
+.tk-snapshot dd { text-align:right; margin:0; }
+@container (max-width:380px) {
+  .tk-heading { gap:0; }
+  #task-heading { font-size:17px; }
+  #task-total { font-size:11px; margin-left:4px; }
+  #tasks .tk-row > svg { margin-inline:4px; }
+}
+#task-notice { flex-wrap:wrap; }
+@media (pointer:coarse) {
+  #tasks :is(.tk-icon,.tk-check,.tk-sort,.tk-restore,#task-menu button,#task-all,#task-cancel) {
+    min-width:44px;
+    min-height:44px;
+  }
+  #tasks .tk-row .tk-more, #tasks :is(.tk-row,.tk-child) .tk-grip, #tasks .tk-child-delete { opacity:1; }
 }
 @media (prefers-color-scheme:dark) {
   #tasks { --tk-red:#ff9e96; --tk-orange:#ffb472; --tk-blue:#8fc9ff; --tk-dim:#a3b7af; }

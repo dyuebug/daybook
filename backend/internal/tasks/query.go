@@ -23,13 +23,14 @@ type Filter struct {
 }
 
 // 固定由 task_meta 驱动查询，避免默认分页从其他业务共用的 records 全表开始排序。
+// 无统计信息的新库可能按状态重复遍历全部已完成项。进度始终按父项索引定位。
 const projection = `SELECT r.id,r.title,r.body,r.remind,r.updated,
  m.list_id,coalesce(m.section_id,0),coalesce(m.parent_id,0),m.priority,m.status,
  m.start_date,m.start_time,m.due_date,m.due_time,m.all_day,m.sort_order,m.estimate_minutes,
  coalesce(m.series_id,0),m.created_at,m.completed_at,m.archived_at,m.deleted_at,m.version,
  (SELECT json_group_array(l.tag_id) FROM task_tag_links l WHERE l.record_id=m.record_id),
- (SELECT count(*) FROM task_meta c WHERE c.parent_id=m.record_id AND c.deleted_at IS NULL AND c.archived_at IS NULL),
- (SELECT count(*) FROM task_meta c WHERE c.parent_id=m.record_id AND c.deleted_at IS NULL AND c.archived_at IS NULL AND c.status='done')
+ (SELECT count(*) FROM task_meta c INDEXED BY task_by_parent WHERE c.parent_id=m.record_id AND c.deleted_at IS NULL AND c.archived_at IS NULL),
+ (SELECT count(*) FROM task_meta c INDEXED BY task_by_parent WHERE c.parent_id=m.record_id AND c.deleted_at IS NULL AND c.archived_at IS NULL AND c.status='done')
  FROM task_meta m CROSS JOIN records r ON r.id=m.record_id AND r.kind='task' WHERE `
 
 type scanner interface{ Scan(...any) error }

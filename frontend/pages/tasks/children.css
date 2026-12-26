@@ -1,0 +1,66 @@
+#task-children {
+  font-size: 14px;
+  margin: 0 0 10px;
+  padding-block: 4px;
+  border-block: 1px solid var(--line);
+}
+#task-children .tk-child-toggle {
+  justify-content: flex-start;
+  width: 100%;
+  min-height: 44px;
+  color: var(--sub);
+}
+.tk-child-toggle[aria-expanded=true] svg { transform: rotate(90deg); }
+.tk-child-toggle span { font-size: 12px; font-variant-numeric: tabular-nums; }
+.tk-child-toggle progress {
+  width: 34%;
+  height: 5px;
+  margin-left: auto;
+  border-radius: 5px;
+  border: none;
+  overflow: hidden;
+  background: var(--line);
+  accent-color: var(--green);
+}
+.tk-child-toggle progress::-webkit-progress-bar { background: var(--line); }
+.tk-child-toggle progress::-webkit-progress-value { background: var(--green); }
+.tk-child-toggle progress::-moz-progress-bar { background: var(--green); }
+.tk-child, .tk-child-add { display: flex; align-items: center; min-height: 44px; }
+#task-children :is(.tk-child-check,.tk-child-delete,.tk-child-add button) {
+  flex: none;
+  width: 34px;
+  height: 44px;
+  color: var(--sub);
+}
+#task-children .tk-child-add button { color: var(--green); }
+#task-children .tk-child-add button:disabled { cursor: default; }
+.tk-child-check span {
+  display: grid;
+  place-items: center;
+  width: 17px;
+  height: 17px;
+  color: var(--paper);
+  border: 1.5px solid var(--pc);
+  border-radius: 50%;
+}
+.tk-child-check[aria-checked=false] svg { visibility: hidden; }
+.tk-child-check[aria-checked=true] span { background: var(--green); border-color: var(--green); }
+.tk-child-check[aria-checked=true] + textarea:not(:focus) { color: var(--muted); text-decoration: line-through; }
+#tasks #task-children :is(textarea,input) {
+  flex: 1;
+  min-height: 44px;
+  padding: 11px 5px;
+  line-height: 22px;
+  resize: none;
+  overflow-wrap: anywhere;
+  field-sizing: content;
+  max-height: 33vh;
+}
+@media (min-width:981px) and (hover:hover) and (pointer:fine) {
+  .tk-child:not(:hover,:focus-within) .tk-child-delete { opacity: 0; }
+  #task-children .tk-child-delete:hover { color: var(--tk-red); background: var(--canvas); }
+  .tk-child-check:hover, .tk-child-toggle:hover, .tk-child-add button:enabled:hover { background: var(--canvas); }
+}
+@media (max-width: 768px), (pointer:coarse) {
+  #task-children :is(.tk-child-check,.tk-child-delete,.tk-child-add button) { width: 44px; }
+}

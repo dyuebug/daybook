@@ -107,6 +107,17 @@ func create(tx *sql.Tx, t Task) (Task, error) {
 	if t.ID != 0 || t.SeriesID != 0 || t.Version != 0 || t.CreatedAt != nil || t.CompletedAt != nil || t.DeletedAt != nil || t.ArchivedAt != nil || t.UpdatedAt != 0 {
 		return Task{}, ErrInvalid
 	}
+	if t.ParentID > 0 {
+		var listID int64
+		err := tx.QueryRow("SELECT list_id FROM task_meta WHERE record_id=?", t.ParentID).Scan(&listID)
+		if err == sql.ErrNoRows || err == nil && t.ListID != 0 && t.ListID != listID {
+			return Task{}, ErrInvalid
+		}
+		if err != nil {
+			return Task{}, err
+		}
+		t.ListID = listID
+	}
 	if t.ListID == 0 {
 		t.ListID = InboxID
 	}
@@ -213,18 +224,24 @@ func setDeleted(db *sql.DB, id, version int64, deleting bool) (Task, error) {
 }
 
 func changeDeleted(tx *sql.Tx, id, version int64, deleting bool) (Task, error) {
-	now := time.Now().Unix()
-	var stamp *int64
 	if deleting {
-		stamp = &now
-	}
-	result, err := tx.Exec(`UPDATE task_meta SET deleted_at=?,version=version+1
-  WHERE record_id=? AND version=? AND (deleted_at IS NULL)=?`, stamp, id, version, deleting)
-	if err = checkChange(result, err); err != nil {
-		return Task{}, err
-	}
-	if _, err = tx.Exec("UPDATE records SET updated=? WHERE id=? AND kind='task'", now, id); err != nil {
-		return Task{}, err
+		result, err := tx.Exec(`UPDATE task_meta SET deleted_at=unixepoch(),version=version+1
+			WHERE record_id=? AND version=? AND deleted_at IS NULL`, id, version)
+		if err = checkChange(result, err); err != nil {
+			return Task{}, err
+		}
+		if _, err = tx.Exec("UPDATE records SET updated=unixepoch() WHERE id=? AND kind='task'", id); err != nil {
+			return Task{}, err
+		}
+	} else {
+		b := batchRequest{Action: "restore", Items: []taskRef{{id, version}}}
+		ids, err := b.checkTargets(tx)
+		if err != nil {
+			return Task{}, err
+		}
+		if _, err = restoreDeleted(tx, ids); err != nil {
+			return Task{}, err
+		}
 	}
 	return scanTask(tx.QueryRow(projection+"m.record_id=?", id))
 }

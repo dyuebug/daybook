@@ -1,5 +1,6 @@
 import { esc, icon } from '../../shared/ui.js'
 import { add } from '../../shared/dates.js'
+import { grip } from './gestures.js'
 
 const priorities = ['无优先级', '低优先级', '中优先级', '高优先级']
 const options = entries => entries.map(([value, text]) => `<option value="${value}">${esc(text)}</option>`).join('')
@@ -27,11 +28,24 @@ export const workspace = `
       ${button('task-nav-toggle','panel-left','切换清单导航','aria-controls="task-nav"')}
       <h1 id="task-heading">全部任务</h1><span id="task-total" title="当前任务数量，已完成单独计数"></span>
       ${button('task-search','search','搜索当前清单')}
+      ${button('task-select','check-check','多选任务','aria-pressed="false"')}
       <label class="tk-sort" title="任务排序">${icon('list-ordered',19)}<span></span>
         <select id="task-sort" aria-label="任务排序">${options([['new','最新创建'],['due','截止日期'],['priority','优先级'],['manual','手动顺序']])}</select>
       </label>
     </div>
     <div class="tk-filter" hidden>${icon('search',16)}<input type="search" id="task-keyword" placeholder="搜索标题或描述" aria-label="搜索标题或描述">${button('task-search-close','x','关闭搜索')}</div>
+    <div id="task-batch" hidden>
+      <div><strong role="status"></strong><button id="task-all">全选</button><button id="task-cancel">退出多选</button></div>
+      <small>全选当前搜索与清单的所有分页，含折叠的已完成任务</small>
+      <div>
+        <select id="task-operation" aria-label="批量操作"></select>
+        <input type="date" id="task-batch-date" aria-label="批量截止日期" ${dates} hidden>
+        <select id="task-batch-priority" aria-label="批量优先级" hidden>${priorityOptions}</select>
+        <select id="task-batch-list" aria-label="批量移动至清单" hidden></select>
+        <button id="task-apply" class="primary">应用</button>
+      </div>
+    </div>
+    <button id="task-empty" hidden>清空回收站</button>
     <div class="tk-compose">
       <form id="task-quick" aria-label="快速添加任务">
         <div class="tk-quick-line">${icon('plus',21)}<input name="title" maxlength="120" autocomplete="off" required placeholder="添加任务，按 Enter 保存" aria-label="任务标题">
@@ -68,6 +82,7 @@ export function views(lists, today) {
     ['late', '已逾期', 'clock-3', t => t.overdue && t.status !== 'done'],
     ...lists.filter(l => l.id !== 1 && !l.archivedAt).map(l => ['list:' + l.id, l.name, 'list', t => t.listId === l.id]),
     ['done', '已完成', 'circle-check', t => t.status === 'done'],
+    ['archived', '已归档', 'library', t => !!t.archivedAt && !t.deletedAt],
     ['trash', '回收站', 'trash-2', t => !!t.deletedAt],
   ]
 }
@@ -97,9 +112,12 @@ export function row(t, ctx) {
   const done = t.status === 'done', trash = !!t.deletedAt
   const when = t.dueDate || t.startDate
   const clock = t.dueDate ? t.dueTime : t.startTime
-  const due = !done && !trash && (t.overdue ? '已逾期' : t.dueNow ? '到期' : '')
+  const history = trash || !!t.archivedAt
+  const due = !done && !history && (t.overdue ? '已逾期' : t.dueNow ? '到期' : '')
   const summary = [
-    trash && ctx.missing.has(t.id) && '<b class="tk-doing">本地草稿</b>',
+    history && ctx.missing.has(t.id) && '<b class="tk-doing">本地草稿</b>',
+    history && `<span class="tk-stamp">${trash ? '删除':'归档'} · ${esc(stamp(t.deletedAt || t.archivedAt,ctx.zone))}</span>`,
+    t.parentId && `<span>${icon('list-tree',13)}子任务</span>`,
     t.status === 'doing' && '<b class="tk-doing">进行中</b>',
     t.childCount > 0 && `<span>${icon('list-tree',13)}${t.childDone}/${t.childCount}</span>`,
     ...(t.tagIds || []).map(id => ctx.tags.has(id) && `<span class="tk-tag">#${esc(ctx.tags.get(id))}</span>`),
@@ -107,8 +125,9 @@ export function row(t, ctx) {
     t.body && `<span class="tk-summary">${esc(t.body.slice(0,100))}</span>`,
   ].filter(Boolean).join('')
   return `<div class="tk-row${done ? ' tk-complete' : ''}${ctx.selected === t.id ? ' tk-selected' : ''}" data-id="${t.id}" data-p="${t.priority}">
-    ${trash ? icon('trash-2',17) : checkbox(t)}
-    <button class="tk-open" ${trash ? 'disabled' : ''}>
+    ${ctx.selecting ? '<button class="tk-pick-row" role="checkbox" aria-label="选择任务"><span>'+icon('check',14)+'</span></button>' :
+      history ? icon(trash ? 'trash-2':'library',17) : (ctx.sort === 'manual' ? grip() : '') + checkbox(t)}
+    <button class="tk-open">
       <span class="tk-copy"><span class="tk-title">${esc(t.title || '未命名任务')}</span>
         <span class="tk-meta">${summary}</span>
       </span>
@@ -118,14 +137,44 @@ export function row(t, ctx) {
         ${when ? `<span class="tk-date ${due ? 'tk-late' : ''}">${due ? due+' · ' : ''}${dateLabel(when,ctx.today)} ${esc(clock)}</span>` : ''}
       </span>
     </button>
-    ${trash ? '<button class="tk-restore">恢复</button>' : more()}
+    ${ctx.selecting ? '' : (history ? '<button class="tk-restore">恢复</button>' : '') + more()}
   </div>`
 }
 
-export function menu() {
-  return `<button data-action="edit">${icon('pencil-line',16)}编辑详情</button>
-    <button data-action="copy">${icon('copy',16)}复制任务</button>
-    <button data-action="delete">${icon('trash-2',16)}移入回收站</button>`
+export function menu(t, movement, handle, canSelect) {
+  const action = (op,glyph,text,disabled = false) =>
+    `<button data-action="${op}" ${disabled ? 'disabled' : ''}>${icon(glyph,16)}${text}</button>`
+  const moves = movement ? action('up','chevron-up','上移',!movement.up) + action('down','chevron-down','下移',!movement.down) : ''
+  if (handle) return moves + action('edit','eye','查看详情')
+  const select = canSelect ? action('select','check-check','多选任务') : ''
+  if (t.deletedAt) return action('restore','undo-2','恢复任务') + select + action('purge','trash-2','永久删除')
+  if (t.archivedAt) return action('unarchive','undo-2','取消归档') + select
+  return action('edit','pencil-line','编辑详情') + action('copy','copy','复制任务') +
+    select + moves + action('archive','library','归档任务') + action('delete','trash-2','移入回收站')
+}
+
+function stamp(value,zone) {
+  if (!value) return '未知'
+  const date = new Date(value*1000)
+  try { return date.toLocaleString('zh-CN',{timeZone:zone === 'Local' ? undefined : zone,hour12:false}) }
+  catch { return date.toLocaleString('zh-CN') }
+}
+
+export function snapshot(t,m) {
+  const fields = [
+    ['清单',m.names.get(t.listId) || '原清单不可用'],['状态',{todo:'待处理',doing:'进行中',done:'已完成'}[t.status]],
+    ['优先级',priorities[t.priority]],['父任务', t.parentId && (m.items.get(t.parentId)?.title || '#'+t.parentId)],
+    ['标签',(t.tagIds || []).map(id => m.tags.get(id)).join('、')],
+    ['开始',[t.startDate,t.startTime].join(' ').trim()],['截止',[t.dueDate,t.dueTime].join(' ').trim()],
+    ['全天',t.allDay && '是'],['预计耗时',t.estimateMinutes && t.estimateMinutes+' 分钟'],
+    ['提醒',t.remind && '已设置'],['创建时间',stamp(t.createdAt,m.zone)],['更新时间',stamp(t.updatedAt,m.zone)],
+    ['完成时间',t.status === 'done' && stamp(t.completedAt,m.zone)],
+    ['归档时间',t.archivedAt && stamp(t.archivedAt,m.zone)],['删除时间',t.deletedAt && stamp(t.deletedAt,m.zone)]
+  ]
+  return `<div class="tk-detail-top">${button('task-close','panel-right','关闭详情')}<strong>${t.deletedAt ? '回收站':'已归档'}</strong>
+    <button class="tk-restore">恢复</button>${more()}</div>
+    <div class="tk-detail-scroll tk-snapshot"><h2>${esc(t.title)}</h2><p>${esc(t.body)}</p>
+    <dl>${fields.filter(([,v]) => v).map(([k,v]) => '<dt>'+k+'</dt><dd>'+esc(v)+'</dd>').join('')}</dl></div>`
 }
 
 export function detail(t, lists) {
@@ -135,11 +184,12 @@ export function detail(t, lists) {
     <input type="time" name="${key}Time" aria-label="${label}时间"></div>`)
   return `<div class="tk-detail-top">${button('task-close','panel-right','关闭详情')}<strong>任务详情</strong>
     <span role="status" id="task-save-state"></span>${more()}</div>
-    <div class="tk-detail-scroll">
+    <div class="tk-detail-scroll"><fieldset class="tk-fields" aria-label="任务属性">
       <div class="tk-save-error" hidden><span></span>
         <button id="task-retry">重试</button><button id="task-discard">载入最新</button></div>
       <div class="tk-detail-title">${checkbox(t)}<textarea name="title" maxlength="120" rows="1" placeholder="任务标题" aria-label="任务标题"></textarea></div>
       <textarea name="body" rows="4" aria-label="任务描述" placeholder="添加描述…"></textarea>
+      <div id="task-children" role="group" aria-label="子任务"></div>
       ${line('circle-check','状态', `<select name="status" aria-label="任务状态">${options([['todo','待处理'],['doing','进行中'],['done','已完成']])}</select>`)}
       ${line('flag','优先级', `<select name="priority" aria-label="优先级">${priorityOptions}</select>`)}
       ${line('list','清单', `<select name="listId" aria-label="所属清单">${listsHTML(lists)}</select>`)}
@@ -152,7 +202,7 @@ export function detail(t, lists) {
       ${line('timer','预计耗时','<div class="tk-duration"><input name="estimateMinutes" aria-label="预计耗时（分钟）" aria-describedby="task-estimate-error" type="number" min="0" step="1" inputmode="numeric"> 分钟</div>')}
       <small id="task-estimate-error" role="alert" hidden>请输入非负整数分钟，无效输入不会保存</small>
       <div class="tk-stamps"></div>
-    </div>`
+    </fieldset></div>`
 }
 
 export function empty(text) {

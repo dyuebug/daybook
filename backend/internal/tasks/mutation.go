@@ -33,6 +33,7 @@ type mutation struct {
 	Instance  string  `json:"instance"`
 	Version   int64   `json:"version"`
 	Name      *string `json:"name"`
+	ParentID  *int64  `json:"parentId,omitempty"`
 }
 
 func (e edits) patch(s Schedule) Patch {
@@ -53,6 +54,9 @@ func (e edits) patch(s Schedule) Patch {
 var requestKey = regexp.MustCompile(`^[a-zA-Z0-9_.:-]{1,128}$`)
 
 func (m mutation) validate(op string, id int64) error {
+	if m.ParentID != nil && (op != "collection" || *m.ParentID < 0) {
+		return ErrInvalid
+	}
 	if m.RequestID != "" && !requestKey.MatchString(m.RequestID) {
 		return ErrInvalid
 	}
@@ -88,8 +92,9 @@ func (m mutation) validate(op string, id int64) error {
 }
 
 type result struct {
-	task Task
-	list TaskList
+	task      Task
+	list      TaskList
+	undoToken string
 }
 
 // 凭证与业务写入同事务提交。重试时仅回读原结果，绝不重新执行已提交的请求。
@@ -118,7 +123,11 @@ func mutate(db *sql.DB, op string, id int64, m mutation) (result, error) {
 			if !bytes.Equal(fingerprint, sum[:]) {
 				return result{}, ErrConflict
 			}
-			return replay(tx, op, target, version)
+			out, err := replay(tx, op, target, version)
+			if err == nil && (op == "item" || op == "delete") {
+				out.undoToken, err = replayToken(tx, m.RequestID)
+			}
+			return out, err
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
 			return result{}, err
@@ -163,11 +172,26 @@ func applyMutation(tx *sql.Tx, op string, id int64, m mutation) (result, error) 
 	case "collection":
 		var t Task
 		m.patch(Schedule{}).apply(&t)
+		assign(&t.ParentID, m.ParentID)
 		created, err := create(tx, t)
 		return result{task: created}, err
-	case "delete", "restore":
-		changed, err := changeDeleted(tx, id, m.Version, op == "delete")
+	case "restore":
+		changed, err := changeDeleted(tx, id, m.Version, false)
 		return result{task: changed}, err
+	case "delete":
+		var hasChildren bool
+		if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM task_meta WHERE parent_id=? AND deleted_at IS NULL AND archived_at IS NULL)", id).Scan(&hasChildren); err != nil {
+			return result{}, err
+		}
+		if hasChildren {
+			return result{}, fmt.Errorf("%w：请一起确认关联的子任务", ErrConflict)
+		}
+		token, err := saveUndo(tx, m.RequestID, []int64{id})
+		if err != nil {
+			return result{}, err
+		}
+		changed, err := changeDeleted(tx, id, m.Version, true)
+		return result{task: changed, undoToken: token}, err
 	}
 	current, err := Get(tx, id)
 	if err != nil {
@@ -186,6 +210,13 @@ func applyMutation(tx *sql.Tx, op string, id int64, m mutation) (result, error) 
 		})
 		return result{task: copyTask}, err
 	}
+	var token string
+	if m.Status != nil && *m.Status != current.Status || m.ListID != nil && *m.ListID != current.ListID || m.Priority != nil && *m.Priority != current.Priority {
+		token, err = saveUndo(tx, m.RequestID, []int64{id})
+		if err != nil {
+			return result{}, err
+		}
+	}
 	changed, err := update(tx, current, m.patch(current.Schedule))
-	return result{task: changed}, err
+	return result{task: changed, undoToken: token}, err
 }

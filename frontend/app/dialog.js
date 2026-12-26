@@ -42,10 +42,15 @@ export function error(e) {
       modal.querySelector('#writer output').textContent = '配对已失效，请先复制正文再重新配对。'
       return
     }
-    const retry = modal.querySelector('#pairing')
-    show(pairing())
-    if (!retry) return
-    e = new Error('配对码无效，请重新输入')
+    if (modal.open && modal.querySelector('#editor[data-task]')) {
+      e = new Error('配对已失效，请先复制待办内容，再刷新页面重新配对。')
+    } else {
+      if (!modal.open && $('#quick input')?.value) return toast('配对已失效，请先复制待办内容，再刷新页面重新配对。')
+      const retry = modal.querySelector('#pairing')
+      show(pairing())
+      if (!retry) return
+      e = new Error('配对码无效，请重新输入')
+    }
   }
   const target = modal.querySelector('form')
   if (!modal.open || !target) {

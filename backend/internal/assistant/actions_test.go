@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"daybook/backend/internal/notify"
+	"daybook/backend/internal/tasks"
 )
 
 func TestLooksLikeAgentAction(t *testing.T) {
@@ -172,6 +173,9 @@ func TestHandleAgentActionStructuredTaskFields(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a := testApp(t)
+			if err := tasks.SetTimezone(a.DB, "Asia/Shanghai"); err != nil {
+				t.Fatal(err)
+			}
 			intent := agentAction{Action: "task", Date: tc.date, Time: tc.clock, Title: tc.title}
 			b, _ := json.Marshal(intent)
 			a.modelTransport = assistantTransport(func(r *http.Request) (*http.Response, error) {
@@ -195,6 +199,70 @@ func TestHandleAgentActionStructuredTaskFields(t *testing.T) {
 				t.Fatalf("字段被重新解释或回执无效，title=%q date=%q time=%q remind=%t reply=%q", title, date, clock, remind, reply)
 			}
 		})
+	}
+}
+
+func TestAssistantTaskTimezone(t *testing.T) {
+	a := testApp(t)
+	if err := tasks.SetTimezone(a.DB, "America/Los_Angeles"); err != nil {
+		t.Fatal(err)
+	}
+	// 服务器已进入 3 月 2 日，个人时区仍为 3 月 1 日 16:05。
+	now := time.Date(2026, 3, 2, 0, 5, 0, 0, time.UTC)
+	for _, tc := range []struct{ text, want string }{
+		{"/task 2026-03-01 17:00 取件", "2026-03-01 17:00"},
+		{"今天下午六点提醒我回家", "2026-03-01 18:00"},
+		{"明天晚上十二点提醒我关灯", "2026-03-03 00:00"},
+		{"/task 明天 07:00 出发", "2026-03-02 07:00"},
+	} {
+		got, ok, err := a.executeCommand(tc.text, now)
+		if !ok || err != nil || !strings.HasSuffix(got, tc.want) {
+			t.Fatalf("%s 返回 %q, %v", tc.text, got, err)
+		}
+	}
+	a.modelTransport = assistantTransport(func(r *http.Request) (*http.Response, error) {
+		defer r.Body.Close()
+		return actionResponse(`{"action":"task","date":"今天","time":"19:00","title":"晚餐"}`), nil
+	})
+	reply, _, err := a.handleAgentAction(context.Background(), "action-test", "帮我添加待办", now)
+	if err != nil || !strings.HasSuffix(reply, "2026-03-01 19:00") {
+		t.Fatalf("模型任务日期不正确 %q %v", reply, err)
+	}
+	today, _, err := a.executeCommand("/today", now)
+	if err != nil || !strings.Contains(today, "取件") || !strings.Contains(today, "晚餐") || strings.Contains(today, "出发") {
+		t.Fatalf("今日待办日期不正确 %q %v", today, err)
+	}
+	if _, _, err := a.executeCommand("/task 今天 16:00 已迟", now); err == nil {
+		t.Fatal("不应接受已经过去的提醒")
+	}
+	if got, _, err := a.executeCommand("/expense 5 #餐饮 早餐", now); err != nil || !strings.Contains(got, "2026-03-02") {
+		t.Fatalf("任务时区不能改动账本日期 %q %v", got, err)
+	}
+	// 回拨后的第二个 01:30，调度器选用的第一个 01:45 已过去。
+	now = time.Date(2026, 11, 1, 9, 30, 0, 0, time.UTC)
+	if _, _, err := a.executeCommand("/task 今天 01:45 已过", now); err == nil {
+		t.Fatal("不应接受回拨前已过去的提醒")
+	}
+}
+
+func TestAssistantWebTaskTimezone(t *testing.T) {
+	a := testApp(t)
+	for _, zone := range []string{"Pacific/Honolulu", "Pacific/Kiritimati"} {
+		if err := tasks.SetTimezone(a.DB, zone); err != nil {
+			t.Fatal(err)
+		}
+		loc, err := time.LoadLocation(zone)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, delta := range []time.Duration{-time.Hour, time.Hour} {
+			due := time.Now().Add(delta).In(loc)
+			in := input{Action: "task", Title: "跨区提醒", Date: due.Format(time.DateOnly), Time: due.Format("15:04")}
+			err := a.applyAction(context.Background(), in, &workspace{})
+			if (err != nil) != (delta < 0) {
+				t.Fatalf("%s 偏移 %s 提醒判断有误 %v", zone, delta, err)
+			}
+		}
 	}
 }
 

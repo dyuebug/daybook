@@ -14,6 +14,7 @@ type Event struct {
 	ID, Title, Date, Time string
 	Updated               time.Time
 	Daily                 bool
+	instant               time.Time // 已按个人时区解析的具体任务时刻
 }
 
 const stamp = "20060102T150405Z"
@@ -82,6 +83,9 @@ func (e Event) write(out *bufio.Writer, loc *time.Location) error {
 }
 
 func (e Event) start(loc *time.Location) (string, error) {
+	if !e.instant.IsZero() {
+		return "DTSTART:" + e.instant.UTC().Format(stamp), nil
+	}
 	if e.Time == "" {
 		date, err := time.Parse(time.DateOnly, e.Date)
 		if err != nil {

@@ -265,6 +265,25 @@
   }
   .chips svg { width: 14px; }
 }
+/* 与倒数日共用日序的深色配色，仅限待办页和从其他页面打开的待办编辑器。 */
+@media (prefers-color-scheme: dark) {
+  :root:has(#side .selected[data-act="go:task"]), dialog:has(#editor[data-task]) {
+    color-scheme: dark;
+    --canvas: #141c1b;
+    --paper: #1d2826;
+    --ink: #e3eee9;
+    --sub: #abc1b8;
+    --muted: #a2b9af;
+    --green: #86d9b6;
+    --light: #25463b;
+    --line: #33443e;
+  }
+  :root:has(#side .selected[data-act="go:task"]) #side button:not(.selected) { color: var(--sub); }
+  :root:has(#side .selected[data-act="go:task"]) #toast { color: var(--ink); }
+  :is(:root:has(#side .selected[data-act="go:task"]), dialog:has(#editor[data-task])) :is(output, .danger) { color: #ff9c92; }
+  :is(:root:has(#side .selected[data-act="go:task"]), dialog:has(#editor[data-task])) :is(.line, .plain, .soft, .search, #side button:not(.selected)):hover { background: var(--light); }
+  #editor[data-task] :is(input:not([type="checkbox"]), textarea, select) { border-color: #667f75; }
+}
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }
 }

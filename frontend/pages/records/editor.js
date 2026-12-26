@@ -1,7 +1,9 @@
-import { kinds, label, s, selectDay } from '../../shared/state.js'
+import { kinds, label, s } from '../../shared/state.js'
 import { badge, btn, esc, icon } from '../../shared/ui.js'
 import { check, choose, dialog, field } from '../../shared/forms.js'
 import { api } from '../../shared/api.js'
+
+const priorities = ['普通', '重要', '中优先级', '低优先级']
 
 export const chooser = () =>
   dialog(
@@ -9,7 +11,7 @@ export const chooser = () =>
     `<div class="chooser">${kinds.map((k) => btn('new:' + k, badge(k) + label(k))).join('')}</div>`,
   )
 export function editor(k, r = {}) {
-  const when = r.date || s.day,
+  const when = r.date ?? s.day,
     at = r.time ?? (['med', 'water', 'sport', 'weight'].includes(k) ? s.clock : '')
   let contents = ''
   if (!['weight', 'water'].includes(k)) {
@@ -36,7 +38,7 @@ export function editor(k, r = {}) {
           .join('') +
         '</datalist>'
   }
-  if (k === 'task') contents += choose('tag', '优先级', r.tag, ['普通', '重要', '低优先级'])
+  if (k === 'task') contents += choose('tag', '优先级', r.tag, priorities)
   if (k === 'expense' || k === 'income') {
     const tags = k === 'expense'
       ? ['餐饮', '交通', '购物', '居住', '医疗', '学习', '娱乐', '其他']
@@ -59,7 +61,8 @@ export function editor(k, r = {}) {
     )
   if (k === 'sport')
     contents += `<div class="pair">${field('distance', '距离（km）', r.distance, 'number', 'min="0" step="0.01"')}${field('kcal', '消耗（kcal）', r.kcal, 'number', 'min="0" step="0.01"')}</div>`
-  contents += `<div class="pair">${field('date', k === 'habit' ? '开始日期 · 每日重复' : '日期', when, 'date', 'required min="1900-01-01" max="9998-12-31"')}${field('time', '时间', at, 'time')}</div>`
+  const dateAttrs = (k === 'task' ? '' : 'required ') + 'min="1900-01-01" max="9998-12-31"'
+  contents += `<div class="pair">${field('date', k === 'habit' ? '开始日期 · 每日重复' : '日期', when, 'date', dateAttrs)}${field('time', '时间', at, 'time')}</div>`
   contents += `<label>备注<textarea rows="2" name="body" maxlength="18000">${esc(r.body)}</textarea></label>`
   if (['task', 'habit', 'med'].includes(k))
     contents +=
@@ -74,7 +77,7 @@ export function editor(k, r = {}) {
   )
 }
 
-export async function saveRecord(editing, v, update) {
+export async function saveRecord(editing, v, update, active = () => true) {
   const k = editing.kind
   const rec = {
     title: label(k),
@@ -84,15 +87,15 @@ export async function saveRecord(editing, v, update) {
     done: k === 'med' ? !!v.done : !!editing.done,
   }
   for (const key of ['amount', 'distance', 'kcal']) rec[key] = Number(rec[key] || 0)
-  if (
-    rec.remind &&
-    s.local &&
-    !Object.keys((await api('settings')).channels).length &&
-    !confirm('尚未连接通知渠道。先保存记录，稍后去设置中连接？')
-  )
-    return
+  // 旧自定义标签不在优先级下拉框中。默认选项不能覆盖它。
+  if (k === 'task' && rec.id && !priorities.includes(editing.tag) && rec.tag === '普通') delete rec.tag
+  if (k === 'task' && !rec.date && (rec.time || rec.remind)) throw new Error('请先选择任务日期')
   if (rec.remind && !rec.time) throw new Error('请为提醒选择时间')
   if (rec.remind && rec.done && k === 'med') throw new Error('项目已完成，请取消提醒或取消完成状态')
-  if (!rec.id && s.page === 'calendar') selectDay(rec.date)
+  if (rec.remind && s.local) {
+    const { channels } = await api('settings')
+    if (!active()) return
+    if (!Object.keys(channels).length && !confirm('尚未连接通知渠道。先保存记录，稍后去设置中连接？')) return
+  }
   return update('save', rec, '已保存' + label(k))
 }

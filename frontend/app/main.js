@@ -20,17 +20,41 @@ async function init(code) {
   modal.close()
   await navigate(location.hash.slice(1))
 }
+
+// 首页刷新会替换整个列表，保留等待请求期间键入的下一条待办。
+async function refreshRecords() {
+  const input = $('#quick input')
+  const day = s.day
+  await render()
+  const next = $('#quick input')
+  if (input?.value && next && !next.value && day === s.day) next.value = input.value
+}
+
 async function update(path, body, msg) {
+  const owner = modal.open ? modal.firstElementChild : null
+  const quick = $('#quick input')
+  const initialTitle = owner ? editing?.title : body.title
   await api(path, body)
+  const current = owner && modal.open && owner === modal.firstElementChild
+  if (path === 'save' && !body.id) {
+    if (current && body.date && s.page === 'calendar') selectDay(body.date)
+    if (body.kind === 'task' && quick && quick.value === initialTitle) quick.value = ''
+  }
   if (s.page === 'ledger' && path === 'save' && ['expense', 'income'].includes(body.kind)) {
     selectDay(body.date)
     s.offset = 0
     changeMonth()
   }
   if (path === 'settings' && body.kind) delete tests[body.kind]
-  modal.close()
+  if (current) modal.close()
   if (path === 'settings') Object.assign(s, await api('info'))
-  await render()
+  try {
+    await refreshRecords()
+  } catch (e) {
+    if (e.message === 'PAIR' || (path !== 'save' && path !== 'check' && path !== 'delete')) throw e
+    toast(msg + '，列表刷新失败，请重新加载页面')
+    return
+  }
   toast(msg)
 }
 
@@ -62,6 +86,7 @@ function openEditor(k, r = {}) {
     return
   }
   show(editor(k, r))
+  if (k === 'task') modal.querySelector('#editor').dataset.task = ''
 }
 async function action(act) {
   if (bookAction(act)) return ledgerAction(act)
@@ -90,12 +115,12 @@ async function action(act) {
       break
     case 'remove':
       if (confirm(r.kind === 'habit' ? '确定删除习惯及其全部打卡历史？' : '确定删除这条记录？'))
-        return update('delete', { id: r.id }, '记录已删除')
+        return update('delete', { id: r.id, taskVersion: r.taskVersion }, '记录已删除')
       break
     case 'mark':
       return update(
         'check',
-        { id: r.id, date: s.day, done: !r.done },
+        { id: r.id, date: s.day, done: !r.done, taskVersion: r.taskVersion },
         r.done ? '已撤销' : r.kind === 'habit' ? '打卡成功' : '已完成',
       )
     case 'drink':
@@ -176,14 +201,22 @@ async function submit(form, submitter) {
       return init(v.code)
     case 'quick':
       await update('save', { title: v.title, kind: 'task', date: s.day }, '待办已添加')
-      $('#quick input').focus()
+      if (!modal.open) $('#quick input')?.focus()
       break
     case 'find':
       modal.close()
       s.q = v.q
       return go('search')
-    case 'editor':
-      return saveRecord(editing, v, update)
+    case 'editor': {
+      if (form.inert) return
+      const active = () => modal.open && form.isConnected
+      if (editing.kind === 'task') form.inert = true
+      try {
+        return await saveRecord(editing, v, update, active)
+      } finally {
+        form.inert = false
+      }
+    }
     default:
       return saveSettings(form, v, update)
   }
@@ -197,11 +230,13 @@ modal.addEventListener('change', (e) => {
 
 async function run(button, handle) {
   if (button?.disabled) return
+  const owner = modal.open ? modal.firstElementChild : null
   if (button) button.disabled = true
   try {
     await handle()
   } catch (err) {
-    error(err)
+    if (modal.open && owner !== modal.firstElementChild) toast(err.message === 'PAIR' ? '配对已失效' : err.message)
+    else error(err)
   } finally {
     if (button) button.disabled = false
   }
@@ -275,10 +310,10 @@ async function refresh() {
   if (counts) refreshingCounts = counts
   try {
     const info = await api('info')
-    if (counts !== activeCounts()) return
+    if (counts !== activeCounts() || modal.open || $('#quick input')?.value) return
     if (s.day === s.today && info.today !== s.today) selectDay(info.today)
     Object.assign(s, info)
-    await render()
+    await refreshRecords()
   } finally {
     if (counts && refreshingCounts === counts) refreshingCounts = null
   }

@@ -8,14 +8,16 @@ import (
 
 	"daybook/backend/internal/finance"
 	"daybook/backend/internal/storage"
+	"daybook/backend/internal/tasks"
 )
 
 // 共用投影让旧首页和搜索读取新账库。手续费、利息和退款只按其收支影响展示。
 func recordSource(db *sql.DB) string {
+	const visible = "(kind!='task' OR " + tasks.VisibleRecordsSQL + ")"
 	if !finance.Ready(db) {
-		return "(SELECT *,0 AS financeID,CAST(round(amount*100) AS INTEGER) AS minor FROM records)"
+		return "(SELECT *,0 AS financeID,CAST(round(amount*100) AS INTEGER) AS minor FROM records WHERE " + visible + ")"
 	}
-	return `(SELECT *,0 AS financeID,0 AS minor FROM records WHERE kind NOT IN ('expense','income')
+	return `(SELECT *,0 AS financeID,0 AS minor FROM records WHERE kind NOT IN ('expense','income') AND ` + visible + `
  UNION ALL SELECT ` + strconv.FormatInt(finance.RecordOffset, 10) + `+t.id,
  CASE WHEN t.kind IN ('income','collect') THEN 'income' ELSE 'expense' END,
  json_extract(t.info,'$.title'),t.day,t.clock,json_extract(t.info,'$.note'),
@@ -48,8 +50,10 @@ func list(db *sql.DB, f Filter, direction, tag string) ([]Record, error) {
 	}
 	q := `SELECT id,kind,title,date,time,body,tag,amount,distance,kcal,
  CASE WHEN kind='habit' THEN EXISTS(SELECT 1 FROM checks WHERE record=id AND date=?) ELSE done END,remind,updated,financeID,
- coalesce(m.created,0),coalesce(m.version,0),m.pinned,CASE WHEN kind='note' THEN coalesce(m.folder_id,0) END
- FROM ` + source + ` LEFT JOIN note_meta m ON m.record_id=id AND kind='note' WHERE `
+ coalesce(m.created,0),coalesce(m.version,0),m.pinned,CASE WHEN kind='note' THEN coalesce(m.folder_id,0) END,
+ coalesce(tm.version,0)
+ FROM ` + source + ` LEFT JOIN note_meta m ON m.record_id=id AND kind='note'
+ LEFT JOIN task_meta tm ON tm.record_id=id AND kind='task' WHERE `
 	args := []any{f.Day}
 	switch f.Kind {
 	case "":
@@ -109,7 +113,7 @@ func list(db *sql.DB, f Filter, direction, tag string) ([]Record, error) {
 	}
 	return storage.Query(db, q, func(rows *sql.Rows, r *Record) error {
 		return rows.Scan(&r.ID, &r.Kind, &r.Title, &r.Date, &r.Time, &r.Body, &r.Tag, &r.Amount,
-			&r.Distance, &r.Kcal, &r.Done, &r.Remind, &r.Updated, &r.FinanceID, &r.Created, &r.Version, &r.Pinned, &r.FolderID)
+			&r.Distance, &r.Kcal, &r.Done, &r.Remind, &r.Updated, &r.FinanceID, &r.Created, &r.Version, &r.Pinned, &r.FolderID, &r.TaskVersion)
 	}, args...)
 }
 

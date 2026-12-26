@@ -10,22 +10,23 @@ import (
 )
 
 type Record struct {
-	FinanceID int64   `json:"financeId,omitempty"`
-	ID        int64   `json:"id"`
-	Kind      string  `json:"kind"`
-	Title     string  `json:"title"`
-	Date      string  `json:"date"`
-	Time      string  `json:"time"`
-	Body      string  `json:"body"`
-	Tag       string  `json:"tag"`
-	Amount    float64 `json:"amount"`
-	Distance  float64 `json:"distance"`
-	Kcal      float64 `json:"kcal"`
-	Done      bool    `json:"done"`
-	Remind    bool    `json:"remind"`
-	Updated   int64   `json:"updated"`
-	Created   int64   `json:"created,omitempty"`
-	Version   int64   `json:"version,omitempty"`
+	FinanceID   int64   `json:"financeId,omitempty"`
+	ID          int64   `json:"id"`
+	Kind        string  `json:"kind"`
+	Title       string  `json:"title"`
+	Date        string  `json:"date"`
+	Time        string  `json:"time"`
+	Body        string  `json:"body"`
+	Tag         string  `json:"tag"`
+	Amount      float64 `json:"amount"`
+	Distance    float64 `json:"distance"`
+	Kcal        float64 `json:"kcal"`
+	Done        bool    `json:"done"`
+	Remind      bool    `json:"remind"`
+	Updated     int64   `json:"updated"`
+	Created     int64   `json:"created,omitempty"`
+	Version     int64   `json:"version,omitempty"`
+	TaskVersion int64   `json:"taskVersion,omitempty"`
 	// 旧客户端省略这两项时保留原值，显式 false / 0 才会取消置顶或移出文件夹。
 	Pinned    *bool  `json:"pinned,omitempty"`
 	FolderID  *int64 `json:"folderId,omitempty"`
@@ -55,10 +56,12 @@ func ValidDate(s string) bool {
 
 func (r *Record) validateAt(clockDay string, location *time.Location) error {
 	r.Title = strings.TrimSpace(r.Title)
-	if kinds[r.Kind] == "" || !ValidDate(r.Date) {
+	undatedTask := r.Kind == "task" && r.Date == "" && r.Time == "" && !r.Remind
+	if kinds[r.Kind] == "" || (!undatedTask && !ValidDate(r.Date)) {
 		return errors.New("类别或日期无效")
 	}
-	if r.Time != "" {
+	// 任务在 SaveLegacy 事务中读取个人时区并验证时刻，避免受电脑时区的夏令时影响。
+	if r.Time != "" && r.Kind != "task" {
 		t, e := time.ParseInLocation("2006-01-02 15:04", clockDay+" "+r.Time, location)
 		if e != nil || t.Format("2006-01-02 15:04") != clockDay+" "+r.Time {
 			return errors.New("时间无效")

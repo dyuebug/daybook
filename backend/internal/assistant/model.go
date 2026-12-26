@@ -62,7 +62,7 @@ func (a *Service) modelReply(ctx context.Context, s state, text string) (string,
 			fmt.Fprintf(&reference, "\n资料《%s》节选：%s", doc.Title, doc.Body)
 		}
 	} else {
-		tasks, err := a.todayTasks(time.Now().Format(time.DateOnly))
+		tasks, err := a.todayTasks(time.Now())
 		if err != nil {
 			return "", err
 		}

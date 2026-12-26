@@ -10,6 +10,7 @@ import (
 
 	"daybook/backend/internal/notify"
 	"daybook/backend/internal/records"
+	"daybook/backend/internal/tasks"
 	"daybook/backend/internal/testutil"
 	"daybook/backend/internal/webapi"
 )
@@ -103,4 +104,65 @@ func TestDispatchRetryAfterCompletion(t *testing.T) {
 	}
 }
 
-// 30 天共 10,000 条饮水记录，仅测量统计查询，不含数据生成和 HTTP 传输。
+func TestTaskRetryAfterTimezoneChanges(t *testing.T) {
+	a := testService(t)
+	if _, err := a.DB.Exec("INSERT INTO channels VALUES ('wecom','{}')"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tasks.SetTimezone(a.DB, "UTC"); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
+	testutil.Save(t, a.DB, records.Record{Kind: "task", Title: "跨区重试", Date: "2026-03-01", Time: "12:00", Remind: true})
+	calls := 0
+	send := func(context.Context, string, notify.Config, string) error {
+		calls++
+		if calls == 1 {
+			return errors.New("首次失败")
+		}
+		return nil
+	}
+	for _, step := range []struct {
+		zone      string
+		sec, want int
+	}{
+		{"UTC", 0, 1}, {"UTC", 40, 1}, {"America/Los_Angeles", 60, 1},
+		{"UTC", 80, 2}, {"UTC", 100, 2},
+	} {
+		if err := tasks.SetTimezone(a.DB, step.zone); err != nil {
+			t.Fatal(err)
+		}
+		if err := a.Dispatch(now.Add(time.Duration(step.sec)*time.Second), send); err != nil || calls != step.want {
+			t.Fatalf("第 %d 秒 %s，已发送 %d 次，预期 %d 次，err=%v", step.sec, step.zone, calls, step.want, err)
+		}
+	}
+}
+
+func TestFutureTaskBatchDoesNotBlockMedication(t *testing.T) {
+	a := testService(t)
+	if err := tasks.SetTimezone(a.DB, "America/Los_Angeles"); err != nil {
+		t.Fatal(err)
+	}
+	// 这批任务原本已入队，切换时区后要等到 UTC 20:00 才能发。
+	if _, err := a.DB.Exec(`INSERT INTO channels VALUES ('wecom','{}');
+	 WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i<32)
+	 INSERT INTO records(kind,title,date,time,body,tag,amount,distance,kcal,done,remind,updated)
+	 SELECT 'task','改区','2026-03-01','12:00','','',0,0,0,0,1,1 FROM seq;
+	 INSERT INTO deliveries(record,date,time,channel,state)
+	 SELECT id,date,time,'wecom','queued' FROM records WHERE kind='task'`); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Local
+	time.Local = time.UTC
+	defer func() { time.Local = old }()
+	now := time.Date(2026, 3, 1, 12, 1, 0, 0, time.UTC)
+	testutil.Save(t, a.DB, records.Record{Kind: "med", Title: "用药", Date: "2026-03-01", Time: "12:01", Remind: true})
+	var sent []string
+	err := a.Dispatch(now, func(_ context.Context, _ string, _ notify.Config, text string) error {
+		sent = append(sent, text)
+		return nil
+	})
+	if err != nil || len(sent) != 1 || !strings.Contains(sent[0], "用药") {
+		t.Fatalf("未到期的待办影响了用药提醒: %v, %v", sent, err)
+	}
+}

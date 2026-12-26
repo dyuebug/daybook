@@ -742,6 +742,7 @@ async function main() {
     await require('./assistant-smoke.cjs')(page, snap)
     await require('./ledger-smoke.cjs')(page, snap)
     assert.deepEqual(issues, [])
+    await require('./tasks-smoke.cjs')(browser, url)
     reportMemory('After desktop and mobile smoke')
     console.log(
       'Smoke passed: desktop + mobile, CRUD, all ten kinds, writer, built-in and custom QQ binding, 5 mocked notification channels, calendar, settings, stats, search, reload',

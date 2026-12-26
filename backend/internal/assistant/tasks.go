@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"daybook/backend/internal/records"
+	"daybook/backend/internal/tasks"
 )
 
 func (a *Service) tasks() ([]records.Record, error) {
@@ -21,19 +22,42 @@ func (a *Service) tasks() ([]records.Record, error) {
 	return items, err
 }
 
-// 网页和微信都只能更新待办。一次写入同时取回标题，避免读写之间记录被删除。
+// 网页和聊天共用带生命周期检查的待办事务。
 func (a *Service) setTaskDone(id int64, done bool) (string, error) {
-	var title string
-	err := a.DB.QueryRow("UPDATE records SET done=?,updated=? WHERE id=? AND kind='task' RETURNING title", done, time.Now().Unix(), id).Scan(&title)
+	title, err := tasks.MarkByID(a.DB, id, done)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return "", errors.New("更新待办失败")
 	}
 	return title, err
 }
 
-func (a *Service) todayTasks(day string) (string, error) {
-	rows, err := a.DB.Query(`SELECT id,title,time FROM records WHERE kind='task'
- AND date=? AND done=0 ORDER BY time='',time,id LIMIT 13`, day)
+// 仅转换待办使用的时钟，账本、笔记和会话仍沿用原时间。
+func (a *Service) taskTime(now time.Time) (time.Time, error) {
+	loc, err := tasks.Location(a.DB)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return now.In(loc), nil
+}
+
+func checkTaskReminder(day, clock string, now time.Time) error {
+	due, err := tasks.TimePoint(day, clock, now.Location())
+	if err != nil {
+		return err
+	}
+	if !due.After(now) {
+		return errors.New("提醒时间已过")
+	}
+	return nil
+}
+
+func (a *Service) todayTasks(now time.Time) (string, error) {
+	now, err := a.taskTime(now)
+	if err != nil {
+		return "", err
+	}
+	rows, err := a.DB.Query(`SELECT id,title,time FROM records WHERE kind='task' AND `+tasks.VisibleRecordsSQL+`
+ AND date=? AND done=0 ORDER BY time='',time,id LIMIT 13`, now.Format(time.DateOnly))
 	if err != nil {
 		return "", err
 	}
@@ -140,8 +164,13 @@ func (a *Service) saveTask(r records.Record, now time.Time) (string, bool, error
 	if r.Title == "" {
 		return "", true, errors.New("请填写待办标题，例如 /task 明天 09:00 复习英语")
 	}
-	if !records.ValidDate(r.Date) || r.Date < today || (r.Date == today && r.Remind && r.Time <= now.Format("15:04")) {
+	if !records.ValidDate(r.Date) || r.Date < today {
 		return "", true, errors.New("日期或时间无效，请选择未来的提醒时间")
+	}
+	if r.Remind {
+		if err := checkTaskReminder(r.Date, r.Time, now); err != nil {
+			return "", true, err
+		}
 	}
 	if err := records.Save(a.DB, &r); err != nil {
 		return "", true, err

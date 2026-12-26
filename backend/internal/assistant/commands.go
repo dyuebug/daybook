@@ -146,14 +146,17 @@ func (a *Service) executeCommand(text string, now time.Time) (string, bool, erro
 func (a *Service) basicCommand(text string, now time.Time) (string, bool, error) {
 	command, args, _ := strings.Cut(text, " ")
 	args = strings.TrimSpace(args)
-	day := now.Format(time.DateOnly)
 	switch command {
 	case "/today", "今日待办", "今天的待办":
 		if args == "" {
-			reply, err := a.todayTasks(day)
+			reply, err := a.todayTasks(now)
 			return reply, true, err
 		}
 	case "/task":
+		now, err := a.taskTime(now)
+		if err != nil {
+			return "", true, err
+		}
 		return a.createTask(args, now)
 	case "/done":
 		id, err := strconv.ParseInt(strings.TrimPrefix(args, "#"), 10, 64)
@@ -187,6 +190,10 @@ func (a *Service) basicCommand(text string, now time.Time) (string, bool, error)
 		return "已收藏链接，仅保存网址。", true, nil
 	}
 	if parts := reminderPattern.FindStringSubmatch(text); parts != nil && !strings.HasSuffix(text, "吗") {
+		now, err := a.taskTime(now)
+		if err != nil {
+			return "", true, err
+		}
 		return a.createReminder(parts, now)
 	}
 	return "", false, nil

@@ -5,6 +5,8 @@ import (
 	"crypto/rand"
 	"database/sql"
 	_ "embed"
+	"fmt"
+	"strings"
 
 	"daybook/backend/internal/finance"
 
@@ -44,6 +46,47 @@ var recordNotes string
 //go:embed migrations/002_record_countdowns.sql
 var recordCountdowns string
 
+//go:embed migrations/003_record_tasks.sql
+var recordTasks string
+
+// 任务独立编号，不占用全库 user_version。脚本与版本记录随外层事务一起提交。
+func migrateTasks(tx *sql.Tx) error {
+	if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS task_migrations(
+		version INTEGER PRIMARY KEY CHECK(version>0), applied_at INTEGER NOT NULL)`); err != nil {
+		return err
+	}
+	var version, count int
+	if err := tx.QueryRow("SELECT coalesce(max(version),0),count(*) FROM task_migrations").Scan(&version, &count); err != nil {
+		return err
+	}
+	scripts := []string{recordTasks}
+	if version != count || version > len(scripts) {
+		return fmt.Errorf("不支持或不连续的任务数据库版本 %d", version)
+	}
+	for i := version; i < len(scripts); i++ {
+		if _, err := tx.Exec(scripts[i]); err != nil {
+			return fmt.Errorf("任务数据库升级到版本 %d 失败: %w", i+1, err)
+		}
+		if _, err := tx.Exec("INSERT INTO task_migrations(version,applied_at) VALUES(?,unixepoch())", i+1); err != nil {
+			return err
+		}
+	}
+	// 版本号不能证明库文件完整。缺少创建触发器会让旧入口静默写出没有元数据的任务。
+	var complete bool
+	if err := tx.QueryRow(`SELECT
+		(SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN
+		 ('task_folders','task_lists','task_sections','task_tags','task_tag_links','task_meta'))=6
+		AND EXISTS(SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name='task_created' AND tbl_name='records')
+		AND EXISTS(SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name='task_keep_inbox' AND tbl_name='task_lists')
+		AND EXISTS(SELECT 1 FROM task_lists WHERE id=1 AND system_key='inbox')`).Scan(&complete); err != nil {
+		return fmt.Errorf("检查任务数据库结构失败: %w", err)
+	}
+	if !complete {
+		return fmt.Errorf("任务数据库结构不完整，请检查备份与迁移记录")
+	}
+	return nil
+}
+
 func initRecordMetadata(db *sql.DB) error {
 	tx, err := db.Begin()
 	if err != nil {
@@ -56,12 +99,20 @@ func initRecordMetadata(db *sql.DB) error {
 	if _, err := tx.Exec(recordCountdowns); err != nil {
 		return err
 	}
+	if err := migrateTasks(tx); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 
 // Open 创建或复用库。PRAGMA 作用于当前连接，查询结束后须先关闭游标再执行其他 SQL。
 func Open(path string) (*sql.DB, error) {
-	db, err := sql.Open("sqlite", path)
+	// 连接池即使只有一个槽位，也可能因坏连接被替换。每个新连接都需启用外键和忙等待。
+	sep := "?"
+	if strings.Contains(path, "?") {
+		sep = "&"
+	}
+	db, err := sql.Open("sqlite", path+sep+"_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=cache_size(-2048)")
 	if err != nil {
 		return nil, err
 	}

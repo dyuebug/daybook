@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"daybook/backend/internal/finance"
+	"daybook/backend/internal/tasks"
 	"daybook/backend/internal/webapi"
 )
 
@@ -59,11 +60,19 @@ func ServeHTTP(db *sql.DB, w http.ResponseWriter, r *http.Request) {
 	case "POST /api/save":
 		var p struct {
 			Record
-			Tag     *string `json:"tag"`
-			Version *int64  `json:"version"`
+			Tag         *string `json:"tag"`
+			Version     *int64  `json:"version"`
+			TaskVersion *int64  `json:"taskVersion"`
 		}
 		if err = webapi.Decode(w, r, &p); err == nil {
 			rec := p.Record
+			if p.TaskVersion != nil {
+				if rec.Kind != "task" || rec.ID <= 0 || *p.TaskVersion <= 0 {
+					webapi.Fail(w, 400, "待办版本无效")
+					return
+				}
+				rec.TaskVersion = *p.TaskVersion
+			}
 			if p.Tag != nil {
 				rec.Tag = *p.Tag
 			}
@@ -82,29 +91,35 @@ func ServeHTTP(db *sql.DB, w http.ResponseWriter, r *http.Request) {
 		}
 	case "POST /api/check":
 		var p struct {
-			ID   int64
-			Date string
-			Done bool
+			ID          int64
+			Date        string
+			Done        bool
+			TaskVersion *int64
 		}
 		if err = webapi.Decode(w, r, &p); err == nil {
-			err = Mark(db, p.ID, p.Date, p.Done)
+			if p.TaskVersion == nil {
+				err = Mark(db, p.ID, p.Date, p.Done)
+			} else if *p.TaskVersion < 1 || (p.Date != "" && !ValidDate(p.Date)) {
+				err = tasks.ErrInvalid
+			} else {
+				err = tasks.MarkVersion(db, p.ID, *p.TaskVersion, p.Done)
+			}
 		}
 	case "POST /api/delete":
 		var p struct {
-			ID      int64
-			Version *int64
+			ID          int64
+			Version     *int64
+			TaskVersion *int64
 		}
 		if err = webapi.Decode(w, r, &p); err == nil {
-			if p.Version != nil {
+			if p.TaskVersion != nil && p.Version != nil {
+				err = tasks.ErrInvalid
+			} else if p.TaskVersion != nil {
+				_, err = tasks.SoftDelete(db, p.ID, *p.TaskVersion)
+			} else if p.Version != nil {
 				err = deleteNote(db, p.ID, *p.Version)
-			} else if p.ID > 0 && p.ID <= finance.RecordOffset {
-				// 倒数日需与其偏好一并删除，其他记录沿用旧接口。
-				err = deleteCountdown(db, p.ID, false)
-				if errors.Is(err, errCountdownMissing) {
-					err = finance.DeleteRecord(db, p.ID)
-				}
 			} else {
-				err = finance.DeleteRecord(db, p.ID)
+				err = deleteLegacyRecord(db, p.ID)
 			}
 		}
 
@@ -112,7 +127,7 @@ func ServeHTTP(db *sql.DB, w http.ResponseWriter, r *http.Request) {
 		webapi.Fail(w, 404, "接口不存在")
 		return
 	}
-	if errors.Is(err, errNoteConflict) {
+	if errors.Is(err, errNoteConflict) || errors.Is(err, tasks.ErrConflict) {
 		webapi.Fail(w, http.StatusConflict, err.Error())
 		return
 	}
@@ -122,4 +137,17 @@ func ServeHTTP(db *sql.DB, w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	webapi.Result(w, result, err)
+}
+
+func deleteLegacyRecord(db *sql.DB, id int64) error {
+	if id > 0 && id <= finance.RecordOffset {
+		// 已软删除的待办也由任务模块处理，禁止再次删除时落入物理删除分支。
+		if handled, err := tasks.DeleteLegacy(db, id); handled || err != nil {
+			return err
+		}
+		if err := deleteCountdown(db, id, false); !errors.Is(err, errCountdownMissing) {
+			return err
+		}
+	}
+	return finance.DeleteRecord(db, id)
 }

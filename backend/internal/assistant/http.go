@@ -139,8 +139,14 @@ func (a *Service) applyAction(ctx context.Context, in input, out *workspace) err
 		})
 		return err
 	case "task":
-		if in.Time != "" && in.Date+" "+in.Time <= time.Now().Format("2006-01-02 15:04") {
-			return errors.New("提醒时间已过")
+		if in.Time != "" {
+			now, err := a.taskTime(time.Now())
+			if err != nil {
+				return err
+			}
+			if err := checkTaskReminder(in.Date, in.Time, now); err != nil {
+				return err
+			}
 		}
 		return records.Save(a.DB, &records.Record{Kind: "task", Title: in.Title, Date: in.Date, Time: in.Time, Remind: in.Time != ""})
 	case "done":

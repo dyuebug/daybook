@@ -97,6 +97,12 @@ func ServeHTTP(db *sql.DB, w http.ResponseWriter, r *http.Request) {
 		if err = webapi.Decode(w, r, &p); err == nil {
 			if p.Version != nil {
 				err = deleteNote(db, p.ID, *p.Version)
+			} else if p.ID > 0 && p.ID <= finance.RecordOffset {
+				// 倒数日需与其偏好一并删除，其他记录沿用旧接口。
+				err = deleteCountdown(db, p.ID, false)
+				if errors.Is(err, errCountdownMissing) {
+					err = finance.DeleteRecord(db, p.ID)
+				}
 			} else {
 				err = finance.DeleteRecord(db, p.ID)
 			}

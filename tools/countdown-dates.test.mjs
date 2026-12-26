@@ -25,7 +25,8 @@ test('六周日历仅投影发生日，月末回退不会污染原始日期', ()
   )
   assert.equal(event.date, '2024-01-31')
 })
-const next = (date, repeatType, day, repeatInterval) => describe({ date, repeatType, repeatInterval }, day).next
+const next = (date, repeatType, day, repeatInterval) =>
+  describe({ date, repeatType, repeatInterval }, day).next
 
 test('本地跨年午夜和夏令时分别按设备日期计算', () => {
   assert.equal(localDay(new Date(2026, 11, 31, 23, 59, 59)), today)
@@ -134,16 +135,89 @@ test('农历年按普通同名月重复，小月截断，超出表范围不外�
   assert.equal(missing.reminderDate, '')
 })
 
-test('纪念日和生日保留累计信息，区分农历年与公历年', () => {
+test('纪念日按原始日期累计，闰日周年回退后仍锚定 29 日', () => {
   const event = { date: '2024-02-29', eventType: 'anniversary' }
-  assert.match(describe(event, '2025-02-27').anniversary, /累计 364 天.*1 天后.*1 周年/)
-  assert.match(describe(event, '2025-02-28').anniversary, /今天.*1 周年/)
-  assert.match(describe({ ...event, eventType: 'birthday' }, '2027-03-01').anniversary, /满 4 岁/)
+  assert.deepEqual(describe(event, '2025-02-27').milestone, {
+    age: null,
+    elapsedDays: 364,
+    elapsedSpan: '0 年 11 个月 29 天',
+    nextDate: '2025-02-28',
+    remainingDays: 1,
+    ordinal: 1,
+  })
+  const first = describe(event, '2025-02-28').milestone
+  assert.equal(first.ordinal, 1)
+  assert.equal(first.remainingDays, 0)
+  assert.equal(first.elapsedSpan, '1 年 0 个月 0 天')
+  const after = describe({ ...event, eventType: 'birthday' }, '2027-03-01').milestone
+  assert.equal(after.age, 3)
+  assert.equal(after.ordinal, 4)
+  assert.equal(after.nextDate, '2028-02-29')
+  assert.equal(describe({ ...event, eventType: 'birthday' }, '2025-02-28').milestone.age, 1)
+})
+
+test('农历按实际发生次数计周年，周岁按公历，资料结束后保留已知信息', () => {
   const lunar = { date: '2024-12-31', repeatType: 'lunar', eventType: 'birthday' }
   // 2035 年 1 月仍属农历 2034 年，12 月才到农历 2035 年腊月。
-  assert.match(describe(lunar, '2035-01-09').anniversary, /今天.*满 10 岁/)
-  assert.match(describe(lunar, '2035-12-29').anniversary, /今天.*满 11 岁/)
-  assert.equal(describe(event, '2023-12-30').anniversary, '')
+  for (const [day, ordinal] of [
+    ['2035-01-09', 10],
+    ['2035-12-29', 11],
+  ]) {
+    const m = describe(lunar, day).milestone
+    assert.equal(m.remainingDays, 0)
+    assert.equal(m.ordinal, ordinal)
+    assert.equal(m.age, 10)
+  }
+  const missing = describe(lunar, '2036-01-01').milestone
+  assert.equal(missing.age, 11)
+  assert.equal(missing.remainingDays, null)
+  assert.equal(missing.nextDate, '')
+  assert.equal(missing.ordinal, null)
+})
+
+test('未来日期隐藏累计信息，起始当天显示 0 和下一年的首次周年', () => {
+  for (const eventType of ['birthday', 'anniversary']) {
+    const event = Object.freeze({ eventType, date: '2024-02-29', repeatType: 'yearly' })
+    assert.equal(describe(event, '2023-12-30').milestone, null)
+    const now = describe(event, event.date)
+    assert.equal(now.days, 0)
+    assert.deepEqual(now.milestone, {
+      age: eventType === 'birthday' ? 0 : null,
+      elapsedDays: 0,
+      elapsedSpan: '0 年 0 个月 0 天',
+      nextDate: '2025-02-28',
+      remainingDays: 365,
+      ordinal: 1,
+    })
+  }
+  assert.equal(describe({ eventType: 'normal', date: today }, today).milestone, null)
+  assert.equal(describe({ eventType: 'birthday', date: '2025-02-29' }, today).milestone, null)
+})
+
+test('年龄与累计天数独立于重复、含起始日和时间进度', () => {
+  const birthday = Object.freeze({
+    date: '2000-01-01',
+    eventType: 'birthday',
+    includeStartDay: true,
+    startDate: '1999-12-01',
+    showProgress: true,
+  })
+  for (const repeatType of ['none', 'weekly', 'monthly', 'yearly']) {
+    const event = { ...birthday, repeatType }
+    const before = describe(event, today)
+    assert.deepEqual(before.milestone, {
+      age: 26,
+      elapsedDays: 9861,
+      elapsedSpan: '26 年 11 个月 30 天',
+      nextDate: '2027-01-01',
+      remainingDays: 1,
+      ordinal: 27,
+    })
+    if (repeatType === 'none') assert.equal(before.next, birthday.date)
+    if (repeatType === 'yearly') assert.equal(before.days, 2)
+    assert.equal(describe(event, '2027-01-01').milestone.age, 27)
+    assert.equal(describe(event, '2027-01-02').milestone.remainingDays, 364)
+  }
 })
 
 test('提前提醒支持长于周期、跨年、闰日、归档和关闭提醒', () => {

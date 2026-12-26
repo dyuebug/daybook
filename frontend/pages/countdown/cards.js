@@ -1,7 +1,8 @@
 import { esc, icon } from '../../shared/ui.js'
 import { cn } from '../../shared/dates.js'
 import { almanac } from '../calendar/almanac.js'
-import { describe, reminderOn } from './dates.js'
+import { describe } from './dates.js'
+import { specialDates } from './milestones.js'
 
 export const types = {
   normal: '普通事件',
@@ -58,11 +59,43 @@ function marks(e) {
       : '')
   )
 }
+function milestoneName(e) {
+  const calendar = e.repeatType === 'lunar' ? '农历' : ''
+  return calendar + (e.eventType === 'birthday' ? '生日' : `第 ${e.milestone.ordinal} 周年`)
+}
+
+// 不重复的历史事件已经用主数字显示累计天数。
+const showsElapsed = (e) => e.milestone && e.delta < 0 && e.days === e.milestone.elapsedDays
+
+function milestoneInfo(e) {
+  const m = e.milestone
+  if (!m) return ''
+  const total = showsElapsed(e) ? '' : `<span>累计 ${m.elapsedDays} 天</span>`
+  const history =
+    m.age === null ? total + `<span>${m.elapsedSpan}</span>` : `<span>${m.age} 周岁</span>` + total
+  let extra = ''
+  if (!m.nextDate) {
+    extra = e.repeatType === 'lunar' ? '下次日期超出农历资料范围' : '下次日期超出可计算范围'
+  } else if (m.nextDate !== e.next) {
+    const name = milestoneName(e)
+    const when = m.remainingDays ? `距${name}还有 ${m.remainingDays} 天` : `${name}就是今天`
+    extra = `<span>${when}</span><time>${m.nextDate}</time>`
+  } else if (m.remainingDays !== e.days) {
+    extra = `实际相隔 ${m.remainingDays} 天`
+  }
+  return `<span class="cd-milestone">${history}${extra ? '<span class="cd-next">' + extra + '</span>' : ''}</span>`
+}
+
 function number(e) {
   if (e.delta === null) return '<span class="cd-missing">' + esc(e.label) + '</span>'
   const state = e.delta === 0 ? 'now' : e.delta < 0 ? 'past' : e.delta <= 7 ? 'near' : 'later'
+  let label = showsElapsed(e) ? '累计' : e.label
+  if (e.milestone && e.milestone.nextDate === e.next) {
+    const name = milestoneName(e)
+    label = e.delta === 0 ? `${name}就是今天` : `距${name}还有`
+  }
   return `<span class="cd-number ${state}" style="--digits:${String(e.days).length}">
-    <span class="cd-state">${e.label}${e.includeStartDay && e.delta ? '<small>含起始日</small>' : ''}</span>
+    <span class="cd-state">${label}${e.includeStartDay && e.delta ? '<small>含起始日</small>' : ''}</span>
     <span class="cd-value"><strong>${e.days}</strong><span class="cd-unit">天</span></span></span>`
 }
 function progress(p, detail) {
@@ -80,12 +113,12 @@ export function feature(e, categories, detail = false) {
     <span class="cd-info"><span>${symbol(e)}</span><b>${esc(e.title)}</b></span>
     ${number(e)}
     <span class="cd-meta">${cn(e.next || e.date).replace(/\s+/, ' · ')}<span> · ${esc(categoryName(categories, e.categoryId))}</span></span>
+    ${milestoneInfo(e)}
     ${progress(e.progress, detail)}
   </${tag}>`
 }
 
-export function card(e, categories, manual, today) {
-  const due = e.remind && reminderOn(e, today)
+export function card(e, categories, manual, due) {
   const up = manual && control('up:' + e.id, '上移', 'chevron-up', 'plain', true)
   const down = manual && control('down:' + e.id, '下移', 'chevron-down', 'plain', true)
   return `<article class="cd-card cd-${e.background}" style="--tone:${color(e.color)}">
@@ -94,17 +127,39 @@ export function card(e, categories, manual, today) {
       <span class="cd-name"><span>${symbol(e)}</span><b>${esc(e.title)}</b></span>
       <span class="cd-date">${e.next || e.date}<span> · ${esc(categoryName(categories, e.categoryId))}</span></span>
       ${number(e)}
+      ${milestoneInfo(e)}
       <span class="cd-marks">${due ? '<span>今日提醒</span>' : ''}${marks(e)}</span>
     </button>
     <div class="cd-more">${up || ''}${down || ''}${control('more:' + e.id, '更多操作', 'ellipsis', 'plain', true)}</div>
   </article>`
 }
 
-export function detailHTML(event, categories, today) {
+function specialHTML(e, today) {
+  if (e.milestones?.enabled === false)
+    return control('milestones', '特殊里程碑已关闭 · 设置', 'flag', 'cd-tool')
+  const { reached, upcoming } = specialDates(e, today)
+  function row(item, past) {
+    const name = past ? '最近达成' : '下一次'
+    const empty = past ? '尚未达成' : '暂无后续里程碑'
+    const status = !item ? '' : !item.days ? '今天达成' : past ? `${item.days} 天前` : `还有 ${item.days} 天`
+    return `<div class="${past ? 'cd-reached' : 'cd-upcoming'}">
+      <span>${name}</span>
+      <span>${item ? `<b>${item.labels.map((label) => `<span>${esc(label)}</span>`).join(' ')}</b><time>${item.date}</time>` : empty}</span>
+      <strong>${status}</strong></div>`
+  }
+  const reminder = e.milestones?.remind
+    ? `<small>${icon('bell', 14)} 里程碑当天 ${esc(e.milestones.time)} 提醒${e.archived ? '（归档暂停）' : ''}</small>`
+    : ''
+  return `<section class="cd-special" aria-label="特殊里程碑">
+    <div><h3>特殊里程碑</h3>${control('milestones', '设置', 'settings', 'cd-tool')}</div>
+    ${row(reached, true)}${row(upcoming, false)}${reminder}</section>`
+}
+
+export function detailHTML(event, categories, today, milestonesEnabled) {
   const e = { ...event, ...describe(event, today) }
   const lunar = e.repeatType === 'lunar' ? ' · 农历' + (almanac(e.date).moon?.date || '资料不足') : ''
   const fields = [
-    ['原始日期', cn(e.date) + lunar],
+    [e.eventType === 'birthday' ? '出生日期' : '原始日期', cn(e.date) + lunar],
     ['类型与分类', types[e.eventType] + ' · ' + categoryName(categories, e.categoryId)],
     ['重复', repeatText(e)],
     ['下次发生', e.repeatType !== 'none' && (e.next ? cn(e.next) : '超出可计算范围')],
@@ -119,16 +174,16 @@ export function detailHTML(event, categories, today) {
           ' 天' +
           (e.includeStartDay ? '（含起始日）' : ''),
     ],
-    ['自然间隔', e.span],
-    ['纪念信息', e.anniversary],
+    [e.milestone && e.next !== e.date ? '距下次发生' : '自然间隔', e.span],
     ['时间跨度', e.progress && e.startDate + ' 起，共 ' + e.progress.total + ' 天（仅表示时间消耗）'],
-    ['提醒', reminderText(e)],
+    [milestonesEnabled && e.milestones?.remind ? '事件提醒' : '提醒', reminderText(e)],
     ['提醒日期', e.reminderDate],
     ['创建时间', e.created ? new Date(e.created * 1000).toLocaleString('zh-CN') : '旧记录未保存创建时间'],
     ['备注', e.body],
   ]
   return (
     feature(e, categories, true) +
+    (milestonesEnabled ? specialHTML(e, today) : '') +
     '<dl class="cd-facts">' +
     fields
       .filter(([, v]) => v)

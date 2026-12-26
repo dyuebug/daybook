@@ -4,7 +4,8 @@ import { meta, pageSize, s, selectDay } from '../shared/state.js'
 import { $ } from '../shared/ui.js'
 import { home } from '../pages/home/overview.js'
 import { countEvents } from '../pages/countdown/api.js'
-import { calendarCounts, selectEvents, localDay, reminderOn } from '../pages/countdown/dates.js'
+import { calendarCounts, selectEvents, localDay } from '../pages/countdown/dates.js'
+import { todayReminders } from '../pages/countdown/milestones.js'
 import { list } from '../pages/records/list.js'
 import { notebook } from '../pages/notebook/notebook.js'
 import { stats } from '../pages/stats/statistics.js'
@@ -73,7 +74,7 @@ export async function render() {
     const [day, events] = await Promise.all([records(s.day), countEvents()])
     const today = localDay()
     const upcoming = selectEvents(events, {}, today)
-    const due = upcoming.filter(e => reminderOn(e, today))
+    const due = todayReminders(upcoming, today)
     rows = day
     view = () => home(upcoming, due.length)
   } else if (page === 'stats') {

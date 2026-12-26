@@ -18,7 +18,7 @@ export function validDay(day) {
 export function shiftDay(day, offset) {
   if (!validDay(day) || !Number.isInteger(offset) || Math.abs(offset) > 3000000) return ''
   const result = add(day, offset)
-  return inRange(result) ? result : ''
+  return validDay(result) ? result : ''
 }
 
 const monthOf = (day) => +day.slice(0, 4) * 12 + +day.slice(5, 7) - 1
@@ -30,6 +30,10 @@ function anchoredMonth(origin, monthIndex) {
   const month = (monthIndex % 12) + 1
   const last = new Date(Date.UTC(year, month, 0)).getUTCDate()
   return `${year}-${pad(month)}-${pad(Math.min(last, +origin.slice(8)))}`
+}
+
+export function anniversaryDate(origin, years) {
+  return anchoredMonth(origin, monthOf(origin) + years * 12)
 }
 
 function calendarRepeat(origin, today, step) {
@@ -111,13 +115,17 @@ export function reminderOn(event, today = localDay()) {
   return target && occurrence(event, target) === target ? target : ''
 }
 
-function calendarSpan(a, b) {
+function calendarInterval(a, b) {
   const [start, end] = a < b ? [a, b] : [b, a]
   let month = monthOf(end)
   if (anchoredMonth(start, month) > end) month--
   const months = month - monthOf(start)
   const days = diff(end, anchoredMonth(start, month))
-  return `${Math.floor(months / 12)} 年 ${months % 12} 个月 ${days} 天`
+  return { years: Math.floor(months / 12), months: months % 12, days }
+}
+
+function spanText({ years, months, days }) {
+  return `${years} 年 ${months} 个月 ${days} 天`
 }
 
 function timeProgress({ startDate, date, showProgress }, today) {
@@ -133,17 +141,29 @@ function timeProgress({ startDate, date, showProgress }, today) {
   }
 }
 
-function anniversaryText({ eventType, date, repeatType }, today) {
-  if (!['anniversary', 'birthday'].includes(eventType) || !validDay(date) || date >= today) return ''
-  const elapsed = `已累计 ${diff(today, date)} 天`
-  const lunar = repeatType === 'lunar'
-  const cycle = lunar && lunarRepeat(date, today)
-  const target = lunar ? cycle?.target : calendarRepeat(date, today, 12)
-  if (!target) return elapsed
-  const years = lunar ? cycle.years : +target.slice(0, 4) - +date.slice(0, 4)
-  const when = target === today ? '今天' : `${diff(target, today)} 天后`
-  const milestone = eventType === 'birthday' ? `满 ${years} 岁` : `是 ${years} 周年`
-  return `${elapsed} · ${when}${milestone}`
+// 周岁和累计时间始终从公历原日计算。年度纪念点独立于日历与提醒的重复设置。
+function milestone({ eventType, date, repeatType }, today) {
+  if (eventType !== 'birthday' && eventType !== 'anniversary') return null
+  if (!validDay(date) || !validDay(today) || date > today) return null
+  const elapsed = calendarInterval(date, today)
+  let nextDate, ordinal
+  if (repeatType === 'lunar') {
+    const cycle = lunarRepeat(date, today)
+    nextDate = cycle?.target || ''
+    ordinal = cycle?.years
+  } else {
+    // 原始日是起点，满一年才是第一个周年。以后的周年当天保留 0 天。
+    nextDate = date === today ? anniversaryDate(date, 1) : calendarRepeat(date, today, 12)
+    if (nextDate) ordinal = +nextDate.slice(0, 4) - +date.slice(0, 4)
+  }
+  return {
+    age: eventType === 'birthday' ? elapsed.years : null,
+    elapsedDays: diff(today, date),
+    elapsedSpan: spanText(elapsed),
+    nextDate,
+    remainingDays: nextDate ? diff(nextDate, today) : null,
+    ordinal: ordinal ?? null,
+  }
 }
 
 function dayLabel(delta) {
@@ -164,10 +184,10 @@ export function describe(event, today = localDay()) {
     delta,
     days,
     label: next ? dayLabel(delta) : missing,
-    span: next ? calendarSpan(next, today) : '—',
+    span: next ? spanText(calendarInterval(next, today)) : '—',
     progress: timeProgress(event, today),
     reminderDate: next && reminderEnabled(event) ? shiftDay(next, -(event.reminderDays ?? 0)) : '',
-    anniversary: anniversaryText(event, today),
+    milestone: milestone(event, today),
   }
 }
 

@@ -32,13 +32,14 @@ func init() {
 }
 
 // 调度与状态展示共用资格判断。已终结的发送仍作为历史保留。
-const reminderMeta = ` LEFT JOIN countdown_meta m ON r.kind='count' AND m.record_id=r.id `
+const countdownMeta = ` LEFT JOIN countdown_meta m ON r.kind='count' AND m.record_id=r.id `
+const reminderMeta = countdownMeta + ` LEFT JOIN prefs ms ON r.kind='count' AND ms.key='` + records.MilestonePrefix + `'||r.id `
 const dueOnDay = `CASE WHEN r.kind='count' THEN
  coalesce(m.archived,0)=0 AND daybook_count_due(r.date,d.date,coalesce(m.repeat_type,'none'),
  coalesce(m.repeat_interval,1),coalesce(m.reminder_days,0))
  ELSE r.date=d.date OR (r.kind='habit' AND r.date<=d.date) END`
-const eligibleReminder = `r.remind=1 AND r.done=0 AND r.time=d.time
- AND ` + dueOnDay + `
+const ordinaryDue = `r.remind=1 AND r.time=d.time AND ` + dueOnDay
+const eligibleReminder = `r.done=0 AND ((` + ordinaryDue + `) OR (` + milestoneLabel + `)!='')
  AND NOT EXISTS(SELECT 1 FROM checks WHERE record=d.record AND date=d.date)`
 
 // Run 启动时立即补发，之后每 20 秒检查一次。服务关闭后停止轮询。
@@ -85,16 +86,22 @@ func (a *Service) Dispatch(now time.Time, send sender) error {
 	if err := a.retireReminders(now); err != nil {
 		return err
 	}
+	slots := make(map[string]string, 11)
 	for n := 0; n <= 10; n++ {
 		tick := now.Add(-time.Duration(n) * time.Minute)
+		clock, day := tick.Format("15:04"), tick.Format(time.DateOnly)
+		slots[clock] = day
 		_, e := a.DB.Exec(`INSERT OR IGNORE INTO deliveries(record,date,time,channel,state)
-   SELECT r.id,?1,r.time,c.kind,'queued' FROM records r `+reminderMeta+`
+   SELECT r.id,?1,r.time,c.kind,'queued' FROM records r `+countdownMeta+`
    CROSS JOIN (SELECT ?1 AS date) d CROSS JOIN channels c
    WHERE r.remind=1 AND r.time=?2 AND r.done=0 AND `+dueOnDay+`
-    AND NOT EXISTS(SELECT 1 FROM checks WHERE record=r.id AND date=?1)`, tick.Format(time.DateOnly), tick.Format("15:04"))
+    AND NOT EXISTS(SELECT 1 FROM checks WHERE record=r.id AND date=?1)`, day, clock)
 		if e != nil {
 			return e
 		}
+	}
+	if err := a.enqueueMilestones(slots); err != nil {
+		return err
 	}
 	const query = `SELECT d.record,d.date,d.time,d.channel,d.attempts,c.config,r.kind,r.title FROM deliveries d
  JOIN records r ON r.id=d.record ` + reminderMeta + ` JOIN channels c ON c.kind=d.channel
@@ -125,15 +132,25 @@ func (a *Service) Dispatch(now time.Time, send sender) error {
 }
 
 func (a *Service) refreshCountdown(j *reminderJob) error {
-	const query = `SELECT r.title,coalesce(m.reminder_days,0) FROM deliveries d
+	const query = `SELECT r.title,coalesce(m.reminder_days,0),(` + ordinaryDue + `),` + milestoneLabel + ` FROM deliveries d
  JOIN records r ON r.id=d.record ` + reminderMeta + `
  WHERE d.record=? AND d.date=? AND d.time=? AND d.channel=? AND d.state='queued' AND ` + eligibleReminder
 	var advance int
-	err := a.DB.QueryRow(query, j.id, j.date, j.clock, j.channel).Scan(&j.title, &advance)
-	if err == nil && advance > 0 {
-		j.title += fmt.Sprintf("（还有 %d 天）", advance)
+	var ordinary bool
+	var label string
+	err := a.DB.QueryRow(query, j.id, j.date, j.clock, j.channel).Scan(&j.title, &advance, &ordinary, &label)
+	if err != nil {
+		return err
 	}
-	return err
+	if ordinary && advance > 0 {
+		j.title += fmt.Sprintf("（还有 %d 天）", advance)
+	} else if ordinary && label != "" {
+		j.title += "（就是今天）"
+	}
+	if label != "" {
+		j.title += " · " + label
+	}
+	return nil
 }
 
 func (a *Service) deliver(j reminderJob, now time.Time, send sender) (string, string) {

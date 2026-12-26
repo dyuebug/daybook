@@ -5,6 +5,7 @@ import { show, modal, error } from '../../app/dialog.js'
 import { pictures, change, saveCount } from './api.js'
 import { actions, backgrounds, color, control, detailHTML, options, repeats, types } from './cards.js'
 import { localDay, shiftDay, validDay } from './dates.js'
+import { customDays, dayOffset, defaultMilestones, presetDays } from './milestones.js'
 
 const dateField = (key, label, value) =>
   field(key, label, value, 'date', 'min="1900-01-01" max="9998-12-31" required')
@@ -70,7 +71,9 @@ function popup(html, handlers = {}) {
 }
 
 export function openDetail(ctx, event, more = false) {
-  const html = more ? `<h2>${esc(event.title)}</h2>` : detailHTML(event, ctx.categories, localDay())
+  const html = more
+    ? `<h2>${esc(event.title)}</h2>`
+    : detailHTML(event, ctx.categories, localDay(), ctx.milestonesEnabled)
   popup(
     dialog(
       more ? '更多操作' : '事件详情',
@@ -81,6 +84,7 @@ export function openDetail(ctx, event, more = false) {
       async click(action) {
         if (action === 'back') return modal.close()
         if (action === 'detail') return openDetail(ctx, event)
+        if (action === 'milestones') return editMilestones(ctx, event)
         if (action === 'edit' || action === 'copy') return openForm(ctx, event, action === 'copy')
         if (action === 'delete') return remove(ctx, event)
         const key = action === 'pin' ? 'pinned' : 'archived'
@@ -140,7 +144,7 @@ export function openForm(ctx, e = {}, copy = false) {
     .join('')
   const basic =
     field('title', '事件名称', e.title, 'text', 'required autofocus placeholder="想记住什么日子？"') +
-    dateField('date', '目标日期', e.date || ctx.day || localDay()) +
+    dateField('date', '<span class="cd-date-label">目标日期</span>', e.date || ctx.day || localDay()) +
     pair(
       select('eventType', '事件类型', types, e.eventType || 'normal'),
       `<label>分类<select name="categoryId"><option value="0">未分类</option>${categories}</select></label>`,
@@ -170,6 +174,9 @@ export function openForm(ctx, e = {}, copy = false) {
           if (!touchedRepeat)
             f.repeatType.value = ['birthday', 'anniversary'].includes(type) ? 'yearly' : 'none'
         }
+        const type = f.eventType.value
+        form.querySelector('.cd-date-label').textContent =
+          type === 'birthday' ? '出生日期' : type === 'anniversary' ? '纪念起始日期' : '目标日期'
         form.querySelector('.cd-type-hint').textContent =
           f.repeatType.value === 'none'
             ? ''
@@ -236,6 +243,102 @@ export function openForm(ctx, e = {}, copy = false) {
   )
 }
 
+export function milestoneSettings(ctx) {
+  const html =
+    check('enabled', '启用特殊里程碑', ctx.milestonesEnabled) +
+    '<small>在事件详情中查看最近达成和下一次里程碑。每个事件可以单独选择天数和开启提醒。</small>' +
+    '<p>关闭后，所有设备的里程碑展示和提醒都会暂停。再次开启会恢复各事件的选择，普通提醒不受影响。</p>'
+  popup(dialog('特殊里程碑', html, 'cd-milestone-settings'), {
+    async submit(form) {
+      const enabled = form.elements.enabled.checked
+      await change('milestones', { enabled })
+      await ctx.saved(enabled ? '已开启特殊里程碑' : '已暂停特殊里程碑')
+    },
+  })
+}
+
+const modes = { elapsed: '已满 N 天', ordinal: '第 N 天' }
+function editMilestones(ctx, event) {
+  const config = event.milestones || defaultMilestones
+  const selected = config.days || []
+  const custom = selected.filter((n) => !presetDays.includes(n)).join('，')
+  const choices = presetDays
+    .map(
+      (n) =>
+        `<label><input type="checkbox" name="days" value="${n}" ${selected.includes(n) ? 'checked' : ''}><span>${n} 天</span></label>`,
+    )
+    .join('')
+  const html =
+    check('enabled', '为此事件启用里程碑', config.enabled) +
+    `<fieldset class="cd-rules">
+      ${select('mode', '天数计算方式', modes, config.mode)}
+      <small class="cd-example"></small>
+      <div class="cd-choice-head">纪念天数 ${control('choose-days', '清空预设', '', 'cd-tool')}</div>
+      <div class="cd-choices">${choices}</div>
+      ${field('custom', '自定义天数', custom, 'text', 'placeholder="如 88，666，888" maxlength="1400"')}
+      <small>用逗号或空格分隔，含预设最多 128 项。</small>
+      ${check('annual', '每个整周年（公历）', config.annual)}
+      ${check('remind', '单独开启里程碑提醒', config.remind)}
+      <div class="cd-special-time">
+        ${field('time', '达成当天提醒时间', config.time || '09:00', 'time', 'required')}
+        <small>独立于普通提醒，通过已配置的渠道发送。归档期间暂停。</small>
+      </div>
+    </fieldset>`
+  function update(form) {
+    const f = form.elements
+    const rules = form.querySelector('.cd-rules')
+    rules.hidden = rules.disabled = !f.enabled.checked
+    form.querySelector('.cd-special-time').hidden = f.time.disabled = !f.remind.checked
+    const first = [...f.days].find((input) => input.checked)
+    const btn = form.querySelector('[data-cd=choose-days]')
+    btn.textContent = btn.title = first ? '清空预设' : '全选预设'
+    btn.setAttribute('aria-label', btn.title)
+    const ordinal = f.mode.value === 'ordinal'
+    const customDay = Number(f.custom.value.trim().split(/[\s,，、;；]/, 1)[0])
+    const n = first
+      ? +first.value
+      : Number.isInteger(customDay) && customDay > 0 && customDay <= 3000000
+        ? customDay
+        : 100
+    const sample = shiftDay(event.date, dayOffset(n, f.mode.value))
+    form.querySelector('.cd-example').textContent =
+      (ordinal ? '原始日算第 1 天，向后推 N−1 天。' : '原始日算 0 天，向后推 N 天。') +
+      (sample ? `以 ${event.date} 为例，${ordinal ? '第' : '已满'} ${n} 天是 ${sample}。` : '')
+  }
+  popup(dialog('特殊里程碑', html, 'cd-milestones'), {
+    input: update,
+    click(action, form) {
+      if (action !== 'choose-days') return
+      const choices = [...form.elements.days]
+      const checked = !choices.some((input) => input.checked)
+      for (const choice of choices) choice.checked = checked
+      update(form)
+    },
+    async submit(form) {
+      const f = form.elements
+      const milestones = { ...config, enabled: f.enabled.checked }
+      if (milestones.enabled) {
+        const preset = [...f.days].filter((input) => input.checked).map((input) => +input.value)
+        const days = [...new Set([...preset, ...customDays(f.custom.value)])].sort((a, b) => a - b)
+        if (!days.length && !f.annual.checked) throw new Error('请至少选择一个天数或整周年')
+        if (days.length > 128) throw new Error('含预设最多选择 128 个天数')
+        const mode = f.mode.value
+        if (days.some((n) => !shiftDay(event.date, dayOffset(n, mode))))
+          throw new Error('所选天数超出日期范围，请调整至 9998 年以内')
+        Object.assign(milestones, {
+          days,
+          mode,
+          annual: f.annual.checked,
+          remind: f.remind.checked,
+          time: f.time.value || '09:00',
+        })
+      }
+      await change('milestones/save', { id: event.id, milestones })
+      await ctx.saved('里程碑设置已保存', null, false, event.id)
+    },
+  })
+}
+
 export function manage(ctx, editing = {}) {
   const rows = ctx.categories
     .map(
@@ -289,9 +392,9 @@ export function manage(ctx, editing = {}) {
 
 export function calculate(ctx) {
   const today = localDay()
-  const modes = { diff: '两个日期相隔', after: '向后推算', before: '向前推算', ordinal: '纪念日的第 N 天' }
+  const calculations = { diff: '两个日期相隔', after: '向后推算', before: '向前推算', ...modes }
   const html =
-    select('mode', '计算方式', modes, 'diff') +
+    select('mode', '计算方式', calculations, 'diff') +
     dateField('from', '起始日期', today) +
     dateField('to', '结束日期', today) +
     field('days', '天数', 100, 'number', 'min="1" max="3000000" required') +
@@ -305,7 +408,7 @@ export function calculate(ctx) {
     to.disabled = to.parentElement.hidden = !between
     days.disabled = days.parentElement.hidden = between
     form.querySelector('.cd-presets').hidden = mode.value !== 'ordinal'
-    const offset = mode.value === 'before' ? -days.value : +days.value - (mode.value === 'ordinal' ? 1 : 0)
+    const offset = mode.value === 'before' ? -days.value : dayOffset(+days.value, mode.value)
     result = between ? to.value : shiftDay(from.value, offset)
     const valid = validDay(result) && validDay(from.value) && (between || days.validity.valid)
     form.querySelector('output').textContent = valid

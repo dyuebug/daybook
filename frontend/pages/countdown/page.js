@@ -4,8 +4,10 @@ import { s, selectDay } from '../../shared/state.js'
 import { error, toast, modal } from '../../app/dialog.js'
 import { change, loadCounts, pictures } from './api.js'
 import { card, control, feature, options, types } from './cards.js'
-import { localDay, reminderOn, selectEvents } from './dates.js'
-import { calculate, manage, openDetail, openForm } from './dialogs.js'
+import { localDay, selectEvents } from './dates.js'
+import { calculate, manage, milestoneSettings, openDetail, openForm } from './dialogs.js'
+import { todayReminders } from './milestones.js'
+export { todayReminders }
 
 const statuses = {
   all: '全部事件',
@@ -40,12 +42,6 @@ function remember(key, value) {
 }
 const defaults = { q: '', categoryId: '', eventType: '', status: 'all' }
 
-export function todayReminders(events, today = localDay()) {
-  return events
-    .filter((e) => reminderOn(e, today))
-    .sort((a, b) => a.time.localeCompare(b.time) || a.id - b.id)
-}
-
 // 从概览、日历和搜索打开时也从扩展接口读取，防止通用记录覆盖高级设置。
 export async function editCount(id, render) {
   const page = s.page
@@ -55,12 +51,14 @@ export async function editCount(id, render) {
   if (id && !event) throw new Error('找不到该倒数日，请刷新后重试')
   const ctx = {
     categories: data.categories,
+    milestonesEnabled: data.milestonesEnabled,
     day: page === 'calendar' ? s.day : localDay(),
-    async saved(message, date) {
+    async saved(message, date, keepOpen, detailId) {
       modal.close()
       toast(message)
       if (page === 'calendar' && date && !id) selectDay(date)
       if (s.page === page) await render()
+      if (detailId && s.page === page && !modal.open) await editCount(detailId, render)
     },
   }
   if (event) openDetail(ctx, event)
@@ -76,6 +74,7 @@ function header() {
       <div id="cd-menu" hidden>
         ${control('manage', '分类管理', 'tag')}
         ${control('calc', '日期计算', 'calendar-clock')}
+        ${control('milestone-settings', '特殊里程碑', 'flag')}
         ${control('theme', '切换明暗', 'moon')}
         ${btn('alerts', icon('bell', 18) + '提醒中心', 'plain')}
         ${btn('search', icon('search', 18) + '全局搜索', 'plain')}
@@ -115,6 +114,8 @@ export function mountCounts(root) {
   const tools = top.querySelector('[data-cd="tools"]')
   const menu = top.querySelector('#cd-menu')
   let events = [],
+    reminders = [],
+    dueIds = new Set(),
     rows = [],
     view = read('view', 'cards'),
     today = localDay()
@@ -126,12 +127,16 @@ export function mountCounts(root) {
   const filters = { ...defaults, sort: read('sort', 'smart') }
   const ctx = {
     categories: [],
-    async saved(message, date, keepOpen = false) {
+    async saved(message, date, keepOpen = false, detailId) {
       modal.close()
       toast(message)
-      if ((await refresh(true)) && keepOpen && !modal.open) {
+      if (!(await refresh(true)) || modal.open) return
+      if (keepOpen) {
         manage(ctx)
         modal.querySelector('output').textContent = message
+      } else if (detailId) {
+        const current = events.find((e) => e.id === detailId)
+        if (current) openDetail(ctx, current)
       }
     },
   }
@@ -160,10 +165,16 @@ export function mountCounts(root) {
     if (open) panel.querySelector('input').focus()
   }
 
+  function updateReminders() {
+    reminders = todayReminders(events, today, !!ctx.milestonesEnabled)
+    dueIds = new Set(reminders.map((e) => e.id))
+  }
+
   function build() {
     root.innerHTML = toolbar(filters, view, search.getAttribute('aria-expanded') === 'true')
     find('.cd-tabs').innerHTML = tabs(ctx.categories, filters.categoryId)
     theme()
+    updateReminders()
     draw()
     clock()
   }
@@ -192,7 +203,9 @@ export function mountCounts(root) {
     if (selected && rows.length)
       find('.cd-summary h2').insertAdjacentHTML('afterend', control('clear', '清除筛选', '', 'cd-tool'))
     search.classList.toggle('cd-active', Boolean(filters.q || filters.eventType || filters.status !== 'all'))
-    const list = rows.map((e) => card(e, ctx.categories, filters.sort === 'manual', today)).join('')
+    const list = rows
+      .map((e) => card(e, ctx.categories, filters.sort === 'manual', dueIds.has(e.id)))
+      .join('')
     find('.cd-results').innerHTML = rows.length
       ? `<div class="cd-grid ${view === 'list' ? 'cd-list' : ''}">${list}</div>`
       : selected
@@ -213,6 +226,7 @@ export function mountCounts(root) {
     const now = new Date()
     if (today !== localDay(now)) {
       today = localDay(now)
+      updateReminders()
       draw()
       const detail = modal.open && modal.querySelector('.cd-facts')
       if (detail) {
@@ -221,7 +235,7 @@ export function mountCounts(root) {
       }
     }
     let wake = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)
-    const html = todayReminders(events, today)
+    const html = reminders
       .map((e) => {
         const [hour, minute] = e.time.split(':').map(Number)
         const at = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hour, minute)
@@ -241,13 +255,16 @@ export function mountCounts(root) {
       const data = await loadCounts(signal)
       if (signal.aborted) return false
       const same =
-        loaded && JSON.stringify([events, ctx.categories]) === JSON.stringify([data.events, data.categories])
+        loaded &&
+        ctx.milestonesEnabled === data.milestonesEnabled &&
+        JSON.stringify([events, ctx.categories]) === JSON.stringify([data.events, data.categories])
       if (same) {
         clock()
         return true
       }
       events = data.events
       ctx.categories = data.categories
+      ctx.milestonesEnabled = data.milestonesEnabled
       if (+filters.categoryId && !ctx.categories.some((c) => c.id === +filters.categoryId))
         filters.categoryId = ''
       loaded = true
@@ -327,6 +344,9 @@ export function mountCounts(root) {
         return manage(ctx)
       case 'calc':
         return calculate(ctx)
+      case 'milestone-settings':
+        if (ctx.milestonesEnabled === undefined) return toast('请先更新并重启日序后端')
+        return milestoneSettings(ctx)
       case 'up':
       case 'down':
         return move(id, cmd === 'up' ? -1 : 1)

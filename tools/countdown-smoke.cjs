@@ -51,6 +51,12 @@ async function smoke(browser, url) {
   const edit = (name) => el('#modal [name="' + name + '"]')
   const close = () => el('#modal [data-act=close]').first().click()
   const find = (title) => el('.cd-card').filter({ hasText: title })
+  const detail = el('.cd-dialog .cd-feature')
+  const verifyMilestone = async (area, days, ...facts) => {
+    assert.equal(await area.locator('.cd-number strong').innerText(), String(days))
+    const text = (await area.innerText()).replace(/\s+/g, '')
+    for (const fact of facts) assert.ok(text.includes(fact), `缺少 ${fact}，实际为 ${text}`)
+  }
   const save = async () => {
     await el('#modal .primary').click()
     await el('dialog').waitFor({ state: 'hidden' })
@@ -71,7 +77,9 @@ async function smoke(browser, url) {
     const layout = await page.evaluate(() => [
       document.documentElement.scrollWidth - innerWidth,
       ...Array.from(
-        document.querySelectorAll('dialog[open],.cd-open,.cd-feature,.cd-tools,.cd-dialog,.cd-number'),
+        document.querySelectorAll(
+          'dialog[open],.cd-open,.cd-feature,.cd-tools,.cd-dialog,.cd-number,.cd-milestone',
+        ),
       ).map((e) => e.scrollWidth - e.clientWidth),
     ])
     assert.ok(Math.max(...layout) <= 1, label + ' overflow ' + layout)
@@ -135,6 +143,7 @@ async function smoke(browser, url) {
     await close()
     await open('书店周年', '2024-02-29')
     await edit('eventType').selectOption('anniversary')
+    assert.equal(await el('.cd-date-label').innerText(), '纪念起始日期')
     await edit('categoryId').selectOption({ label: '读书日' })
     await el('#modal summary').click()
     assert.equal(await edit('repeatType').inputValue(), 'yearly')
@@ -143,7 +152,10 @@ async function smoke(browser, url) {
     await edit('file').setInputFiles({ name: 'photo.png', mimeType: 'image/png', buffer })
     await save()
     await find('书店周年').locator('img[src^="blob:"]').waitFor()
+    const anniversary = ['累计1036天', '2年10个月2天', '第3周年']
+    await verifyMilestone(find('书店周年'), 59, ...anniversary, '2027-02-28')
     await find('书店周年').locator('.cd-open').click()
+    await verifyMilestone(detail, 59, ...anniversary, '2027年2月28日')
     await act('copy')
     await edit('title').fill('小书店')
     await save()
@@ -213,13 +225,25 @@ async function smoke(browser, url) {
     assert.equal(await el('[name=sort]').inputValue(), 'manual')
     await el('[name=sort]').selectOption('smart')
     await act('view')
-    await el('.cd-feature').click()
+    await open('元旦生日', '2000-01-01')
+    await edit('eventType').selectOption('birthday')
+    assert.equal(await el('.cd-date-label').innerText(), '出生日期')
+    await save()
+    const birthday = find('元旦生日')
+    await birthday.waitFor()
+    await verifyMilestone(birthday, 1, '26周岁', '累计9861天', '2027-01-01')
+    await birthday.locator('.cd-open').click()
+    await verifyMilestone(detail, 1, '26周岁', '累计9861天', '2027年1月1日')
     await page.clock.fastForward(14 * 3600000)
     await el('.cd-dialog .cd-number').filter({ hasText: '就是今天' }).waitFor()
+    await verifyMilestone(detail, 0, '27周岁', '累计9862天', '2027年1月1日')
     await close()
+    await verifyMilestone(birthday, 0, '27周岁', '累计9862天', '2027-01-01')
     assert.equal(await el('.cd-alerts button').count(), 0)
     await page.clock.fastForward(24 * 3600000)
     assert.equal(await el('dialog[open]').count(), 0)
+    await verifyMilestone(birthday, 364, '27周岁', '累计9863天', '2028-01-01')
+    console.log('birthday, anniversary and midnight rollover passed')
     await page.goto(url + '/#calendar')
     await el('[data-act=jump]').first().click()
     await edit('date').fill('2027-02-28')
@@ -248,8 +272,44 @@ async function smoke(browser, url) {
     await find('新年出发').waitFor()
     console.log('manual order, persistence, midnight, overview, retry')
     await post({ title: '很长的标题🌿'.repeat(15), date: '9998-12-31', pinned: true })
+    await post({ title: '不重复的纪念日', date: '2026-01-03', eventType: 'anniversary', repeatType: 'none' })
+    await post({
+      title: '含起点的生日',
+      date: '2000-01-03',
+      eventType: 'birthday',
+      repeatType: 'yearly',
+      includeStartDay: true,
+    })
+    await post({ title: '纪念起始日', date: '2027-01-02', eventType: 'anniversary', repeatType: 'yearly' })
+    for (const eventType of ['birthday', 'anniversary']) {
+      await post({ title: '未来-' + eventType, date: '2027-02-01', eventType, repeatType: 'yearly' })
+    }
     await page.reload()
+    for (const eventType of ['birthday', 'anniversary']) {
+      const future = find('未来-' + eventType)
+      await verifyMilestone(future, 30, '2027-02-01')
+      assert.doesNotMatch(await future.innerText(), /累计|周岁|周年/)
+    }
     await find('很长的标题').waitFor()
+    await verifyMilestone(
+      find('不重复的纪念日'),
+      364,
+      '累计',
+      '0年11个月30天',
+      '距第1周年还有1天',
+      '2027-01-03',
+    )
+    await verifyMilestone(
+      find('含起点的生日'),
+      2,
+      '含起始日',
+      '实际相隔1天',
+      '26周岁',
+      '累计9861天',
+      '2027-01-03',
+    )
+    await verifyMilestone(find('纪念起始日'), 0, '累计0天', '0年0个月0天', '距第1周年还有365天', '2028-01-02')
+    console.log('future origins, non-repeating, inclusive and first-day milestones passed')
     await tool('theme')
     await el('.cd-dark').waitFor()
     await page.clock.fastForward(300)
@@ -278,7 +338,7 @@ async function smoke(browser, url) {
         const bad = await mobile.evaluate(() =>
           Array.from(
             document.querySelectorAll(
-              'html,dialog[open],.cd-dialog,.cd-open,.cd-feature,.cd-tools,.cd-number,.cd-facts,.cd-card',
+              'html,dialog[open],.cd-dialog,.cd-open,.cd-feature,.cd-tools,.cd-number,.cd-facts,.cd-card,.cd-milestone',
             ),
           )
             .filter((e) => e.scrollWidth - e.clientWidth > 1)
@@ -309,6 +369,14 @@ async function smoke(browser, url) {
         assert.deepEqual(clipped, [], label + ' clipped digits at width ' + width)
       }
       await layout('cards')
+      if (width === 320) {
+        const birthdayCard = mobile.locator('.cd-card').filter({ hasText: '元旦生日' })
+        await verifyMilestone(birthdayCard, 1, '26周岁', '累计9861天', '2027-01-01')
+        await mobile.locator('.cd-card').filter({ hasText: '书店周年' }).locator('.cd-open').tap()
+        await layout('anniversary detail')
+        await verifyMilestone(mobile.locator('.cd-dialog .cd-feature'), 59, ...anniversary, '2027年2月28日')
+        await mobile.locator('#modal [data-act=close]').first().tap()
+      }
       if (width === 390) {
         const columns = await mobile.evaluate(() => {
           const cards = [...document.querySelectorAll('.cd-card')]

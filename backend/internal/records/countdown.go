@@ -2,6 +2,7 @@ package records
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"regexp"
 	"strings"
@@ -47,6 +48,8 @@ type countdown struct {
 	ReminderDays    int    `json:"reminderDays"`
 	HasImage        bool   `json:"hasImage"`
 	ImageFrom       int64  `json:"imageFrom,omitempty"`
+
+	Milestones *MilestoneOptions `json:"milestones,omitempty"`
 }
 
 type countdownCategory struct {
@@ -60,13 +63,22 @@ func countdowns(db *sql.DB) (any, error) {
 	events, err := storage.Query(db, `SELECT r.id,r.kind,r.title,r.date,r.body,r.tag,r.time,r.remind,m.created,r.updated,
 		m.pinned,m.archived,m.sort_order,coalesce(m.category_id,0),m.event_type,m.icon,m.color,m.background,
 		m.start_date,m.show_progress,m.include_start_day,m.repeat_type,m.repeat_interval,m.reminder_days,
-		EXISTS(SELECT 1 FROM countdown_images i WHERE i.record_id=r.id)
-		FROM countdown_meta m JOIN records r ON m.record_id=r.id WHERE r.kind='count' ORDER BY m.sort_order,r.id`,
+		EXISTS(SELECT 1 FROM countdown_images i WHERE i.record_id=r.id),p.value
+		FROM countdown_meta m JOIN records r ON m.record_id=r.id
+		LEFT JOIN prefs p ON p.key=?||r.id WHERE r.kind='count' ORDER BY m.sort_order,r.id`,
 		func(rows *sql.Rows, e *countdown) error {
-			return rows.Scan(&e.ID, &e.Kind, &e.Title, &e.Date, &e.Body, &e.Tag, &e.Time, &e.Remind, &e.Created, &e.Updated,
+			var config []byte
+			err := rows.Scan(&e.ID, &e.Kind, &e.Title, &e.Date, &e.Body, &e.Tag, &e.Time, &e.Remind, &e.Created, &e.Updated,
 				&e.Pinned, &e.Archived, &e.SortOrder, &e.CategoryID, &e.EventType, &e.Icon, &e.Color, &e.Background,
-				&e.StartDate, &e.ShowProgress, &e.IncludeStartDay, &e.RepeatType, &e.RepeatInterval, &e.ReminderDays, &e.HasImage)
-		})
+				&e.StartDate, &e.ShowProgress, &e.IncludeStartDay, &e.RepeatType, &e.RepeatInterval, &e.ReminderDays, &e.HasImage, &config)
+			if err == nil && config != nil {
+				// 单个偏好损坏时停用该事件的里程碑，不阻碍其他倒数日使用。
+				if json.Unmarshal(config, &e.Milestones) != nil || e.Milestones.Validate() != nil {
+					e.Milestones = &MilestoneOptions{Mode: "elapsed", Days: []int{}}
+				}
+			}
+			return err
+		}, MilestonePrefix)
 	if err != nil {
 		return nil, err
 	}
@@ -74,7 +86,12 @@ func countdowns(db *sql.DB) (any, error) {
 		func(rows *sql.Rows, c *countdownCategory) error {
 			return rows.Scan(&c.ID, &c.Name, &c.Color, &c.SortOrder)
 		})
-	return map[string]any{"events": events, "categories": categories}, err
+	if err != nil {
+		return nil, err
+	}
+	var enabled bool
+	err = db.QueryRow("SELECT coalesce((SELECT value FROM prefs WHERE key=?),'1')='1'", MilestoneSwitch).Scan(&enabled)
+	return map[string]any{"events": events, "categories": categories, "milestonesEnabled": enabled}, err
 }
 
 func validateCountdownAnchor(date, start, repeat string) error {
@@ -207,6 +224,11 @@ func saveCountdown(db *sql.DB, e *countdown, pic *countdownImage) error {
 	if err = storeCountdownImage(tx, r.ID, e, pic); err != nil {
 		return err
 	}
+	if e.Milestones != nil {
+		if err = saveMilestones(tx, r.ID, e.Milestones); err != nil {
+			return err
+		}
+	}
 	if err = tx.Commit(); err != nil {
 		return err
 	}
@@ -257,15 +279,28 @@ func deleteCountdown(db *sql.DB, id int64, category bool) error {
 	if category {
 		stmt = "DELETE FROM countdown_categories WHERE id=?"
 	}
-	res, err := db.Exec(stmt, id)
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	res, err := tx.Exec(stmt, id)
 	if err != nil {
 		return err
 	}
 	n, err := res.RowsAffected()
-	if err == nil && n == 0 {
+	if err != nil {
+		return err
+	}
+	if n == 0 {
 		return errCountdownMissing
 	}
-	return err
+	if !category {
+		if _, err = tx.Exec("DELETE FROM prefs WHERE key=?||?", MilestonePrefix, id); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // 要求完整排列。其他设备增删过记录或分类时回滚整个批次。

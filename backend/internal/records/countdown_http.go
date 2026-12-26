@@ -16,6 +16,21 @@ func serveCountdowns(db *sql.DB, w http.ResponseWriter, r *http.Request) {
 	switch r.Method + " " + r.URL.Path {
 	case "GET /api/countdowns":
 		result, err = countdowns(db)
+	case "POST /api/countdowns/milestones":
+		var req struct{ Enabled *bool }
+		if err = webapi.Decode(w, r, &req); err == nil {
+			err = setMilestoneSwitch(db, req.Enabled)
+			result = map[string]any{"milestonesEnabled": req.Enabled}
+		}
+	case "POST /api/countdowns/milestones/save":
+		var req struct {
+			ID         int64
+			Milestones *MilestoneOptions
+		}
+		if err = webapi.Decode(w, r, &req); err == nil {
+			err = saveMilestones(db, req.ID, req.Milestones)
+			result = map[string]any{"id": req.ID, "milestones": req.Milestones}
+		}
 	case "GET /api/countdowns/image":
 		if err = serveCountdownImage(db, w, r); err == nil {
 			return

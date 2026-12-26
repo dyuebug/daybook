@@ -14,7 +14,9 @@ export async function loadCounts(signal) {
 // 分离部署期间旧服务可能尚未更新。只对旧版缺少接口的情况使用原始记录。
 export async function countEvents() {
   try {
-    return (await loadCounts()).events
+    const { events, milestonesEnabled } = await loadCounts()
+    // 概览和提醒中心只消费可用的规则，关闭时保留服务端选项。
+    return milestonesEnabled ? events : events.map(({ milestones, ...event }) => event)
   } catch (e) {
     if (e.status !== 404) throw e
     const events = []
@@ -38,6 +40,11 @@ export async function change(action, body) {
 
 // 图片与事件一次提交，避免保存失败后留下孤立文件。
 export function saveCount(event, file) {
+  // 里程碑有独立保存入口，普通编辑不覆盖其他设备刚更新的规则。
+  if (event.id && event.milestones) {
+    event = { ...event }
+    delete event.milestones
+  }
   if (!file) return change('save', event)
   const data = new FormData()
   data.append('event', JSON.stringify(event))

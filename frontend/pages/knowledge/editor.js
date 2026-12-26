@@ -1,6 +1,7 @@
 import { icon } from '../../shared/ui.js'
 import { toast } from '../../app/dialog.js'
-import { download } from '../../shared/api.js'
+import { downloadPortable } from './portable.js'
+import { copy as copySource } from './viewer.js'
 import { draftStore } from './drafts.js'
 import { readLatest, recovery } from './recovery.js'
 import { showHistory } from './history.js'
@@ -54,6 +55,8 @@ function layout(id) {
         <div class="kb-title"><h2></h2>${button('more', 'ellipsis', '文档操作', id)}</div>
         <div class="kb-meta">${icon('clock-3', 14)}<time></time><span></span>
           <button type="button" data-links="copy" title="复制当前文档的内部链接">${icon('link-2', 16)}复制内链</button>
+          ${control('source-copy', 'copy', '复制源码')}
+          ${control('markdown', 'download', 'Markdown')}
           ${control('export', 'download', '导出 ZIP')}</div>
         <div class="kb-body"></div>
         <p class="kb-blank">这篇文档还没有正文。点击「编辑」开始写作。</p>
@@ -160,6 +163,7 @@ export function openEditor(root, doc, request, overlay, onSaved, visit, onLinked
     action('copy').hidden = action('latest').hidden = !conflict
     action('history').disabled = pending()
     action('export').disabled = pending()
+    action('markdown').disabled = pending()
     action('history').title = pending() ? '请先保存文档再查看历史' : '历史版本'
     status.classList.toggle('kb-unsaved', dirty)
     action('save').disabled = saving || conflict || !dirty
@@ -429,10 +433,15 @@ export function openEditor(root, doc, request, overlay, onSaved, visit, onLinked
       const key = e.target.closest('[data-editor]')?.dataset.editor
       if (!key || composing || bar.inert) return
       if (key === 'save' || key === 'retry') queue.flush()
+      else if (key === 'source-copy') {
+        copySource(source.value, false).then((ok) => {
+          if (ok && !signal.aborted) toast('已复制 Markdown 源码')
+        })
+      } else if (key === 'markdown' && !pending()) visit('export/' + doc.id)
       else if (key === 'export' && !pending()) {
         const button = action('export')
         button.disabled = true
-        download('knowledge/documents/export?id=' + doc.id, doc.title + '.zip')
+        downloadPortable({ scope: 'single', id: doc.id }, doc.title)
           .catch((e) => toast(e.message === 'PAIR' ? '请重新配对' : e.message))
           .finally(() => {
             button.disabled = pending()

@@ -106,8 +106,13 @@ func bookVisibility(restore bool) func(*sql.Tx, change) (Book, error) {
 		var deleted *int64
 		if !restore {
 			deleted = &now
+		} else {
+			b.Name, err = recycleName(tx, b.Name, "", "")
+			if err != nil {
+				return Book{}, err
+			}
 		}
-		err = changed(tx.Exec(`UPDATE kb_books SET deleted_at=?,updated_at=?,revision=revision+1,tree_revision=tree_revision+1 WHERE id=? AND revision=?`, deleted, now, p.ID, p.Revision))
+		err = changed(tx.Exec(`UPDATE kb_books SET name=?,deleted_at=?,updated_at=?,revision=revision+1,tree_revision=tree_revision+1 WHERE id=? AND revision=?`, b.Name, deleted, now, p.ID, p.Revision))
 		if err != nil {
 			return Book{}, err
 		}

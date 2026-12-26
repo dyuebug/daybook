@@ -4,13 +4,21 @@ package httpserver
 import (
 	"net"
 	"net/http"
+	"strings"
 	"time"
 )
 
 func New(addr string, handler http.Handler) *http.Server {
 	return &http.Server{
 		Addr: addr, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			// 同时覆盖本机代理和后端。只为附件传输放宽期限，保留请求头超时。
+			// 同时覆盖本机代理和后端。数据包传输保留单独的超时边界。
+			for _, prefix := range []string{"/api/knowledge/backups", "/api/knowledge/import", "/api/knowledge/portable"} {
+				if strings.HasPrefix(r.URL.Path, prefix) {
+					rc := http.NewResponseController(w)
+					_ = rc.SetReadDeadline(time.Now().Add(10 * time.Minute))
+					_ = rc.SetWriteDeadline(time.Now().Add(20 * time.Minute))
+				}
+			}
 			switch r.Method + " " + r.URL.Path {
 			case "POST /api/knowledge/attachments/upload":
 				rc := http.NewResponseController(w)

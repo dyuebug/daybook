@@ -13,6 +13,10 @@ import { workspace, breadcrumbs, renderIntro } from './workspace.js'
 import { openEditor } from './editor.js'
 import { bindGestures } from './gestures.js'
 import { layers } from './layers.js'
+import { recycle } from './recycle.js'
+import { portable } from './portable.js'
+import { importPage } from './import.js'
+import { backups } from './backups.js'
 
 // 跨文档定位只传递一次，不把搜索词写入地址或浏览器历史。
 let nextMatch
@@ -36,7 +40,10 @@ export function openKnowledge(view, top, [route, docId]) {
     const cancel = () => attempt.abort()
     if (signal.aborted) cancel()
     else signal.addEventListener('abort', cancel, { once: true })
-    const timeout = setTimeout(cancel, path === 'search/rebuild' ? 120000 : 30000)
+    const timeout = setTimeout(
+      cancel,
+      /^(backups|import|portable)/.test(path) ? 1200000 : path === 'search/rebuild' ? 120000 : 30000,
+    )
     try {
       return await api('knowledge/' + path, body, undefined, attempt.signal)
     } catch (e) {
@@ -50,7 +57,14 @@ export function openKnowledge(view, top, [route, docId]) {
   const deleted = route === 'deleted'
   const managing = route === 'attachments'
   const notebook = route === 'notes'
-  const bookId = deleted || managing || notebook ? '' : route
+  const tools = new Map([
+    ['recycle', ['回收站', recycle]],
+    ['import', ['导入 Markdown', importPage]],
+    ['export', ['导出 Markdown', portable]],
+    ['backups', ['备份与恢复', backups]],
+  ])
+  const tool = tools.get(route)
+  const bookId = deleted || managing || notebook || tool ? '' : route
   const mobile = matchMedia('(max-width: 800px)')
   const system = matchMedia('(prefers-color-scheme: dark)')
   let dark = preference('dark', system.matches)
@@ -102,13 +116,13 @@ export function openKnowledge(view, top, [route, docId]) {
   function heading() {
     document.body.classList.toggle('kb-dark', dark)
     top.innerHTML = `${btn('menu', icon('menu'), 'mobile', '打开导航')}
-      ${bookId || managing || notebook ? button('shelf', 'arrow-left', '返回知识库首页') : ''}
-      <h1>${notebook ? '快速笔记' : bookId ? esc(book?.name || '知识库') : '知识库'}</h1>
+      ${bookId || managing || notebook || tool ? button('shelf', 'arrow-left', '返回知识库首页') : ''}
+      <h1>${tool ? tool[0] : notebook ? '快速笔记' : bookId ? esc(book?.name || '知识库') : '知识库'}</h1>
       <button type="button" data-kb="search" aria-label="搜索知识库" aria-keyshortcuts="Control+k">
         ${icon('search', 17)}<span>搜索知识库</span><kbd>Ctrl K</kbd></button>
       ${button('refresh', 'refresh-cw', '刷新知识库')}
       ${button('theme', dark ? 'sun' : 'moon', dark ? '切换浅色主题' : '切换深色主题')}`
-    document.title = (notebook ? '快速笔记' : doc?.title || book?.name || '知识库') + ' · 日序'
+    document.title = (tool ? tool[0] : notebook ? '快速笔记' : doc?.title || book?.name || '知识库') + ' · 日序'
   }
   function sidebar(side, closed) {
     work.classList.toggle('kb-no-' + side, closed)
@@ -156,6 +170,7 @@ export function openKnowledge(view, top, [route, docId]) {
     setReady(false)
     if (!content.firstElementChild) content.innerHTML = '<div class="kb-status" role="status">正在读取知识库…</div>'
     try {
+      if (tool) return await tool[1]({ root, request, overlay, signal, problem, visit, id: docId })
       if (managing) return await manager.refresh()
       if (!bookId) {
         const result = await request(deleted ? 'books?deleted=1' : 'books')
@@ -319,6 +334,7 @@ export function openKnowledge(view, top, [route, docId]) {
 
   async function action(key, id, control) {
     if (busy) return
+    if (tools.has(key)) return visit(key + (id ? '/' + id : ''))
     if (editor?.pending() && ['new-doc', 'new-folder', 'rename', 'move', 'up', 'down'].includes(key)) {
       return overlay.close(true, () => toast('请先保存当前文档，再修改目录'))
     }
@@ -448,6 +464,13 @@ export function openKnowledge(view, top, [route, docId]) {
             () => request('nodes/rename', { ...ref(node), title: data.title }),
             () => refresh(id),
           ),
+        )
+      case 'delete-node':
+        if (editor?.pending()) return problem(new Error('请先保存当前文档'))
+        if (!confirm('将「' + node.title + '」及其子内容移到回收站？')) return
+        return write(
+          () => request('nodes/delete', ref(node)),
+          () => (tree.contains(node.id, doc) ? visit(bookId, true) : refresh()),
         )
       case 'up':
       case 'down': {

@@ -55,7 +55,7 @@ func (a *App) routes() http.Handler {
 
 func (a *App) api(w http.ResponseWriter, r *http.Request) {
 	if strings.HasPrefix(r.URL.Path, "/api/knowledge/") {
-		knowledge.ServeHTTP(a.db, a.assets, w, r)
+		knowledge.ServeKnowledge(a.db, a.assets, a.local, w, r)
 		return
 	}
 	if r.Method == "POST" && (r.URL.Path == "/api/finance/parse" || r.URL.Path == "/api/finance/confirm" || r.URL.Path == "/api/finance/advisor") {

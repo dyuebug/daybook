@@ -101,6 +101,8 @@ func route(w http.ResponseWriter, r *http.Request) (operation, error) {
 		return post(w, r, restoreNode)
 	}
 	switch {
+	case strings.HasPrefix(r.URL.Path, "/api/knowledge/recycle"):
+		return recycleRoute(w, r)
 	case strings.HasPrefix(r.URL.Path, "/api/knowledge/note"):
 		return noteRoute(w, r)
 	case strings.HasPrefix(r.URL.Path, "/api/knowledge/links"):
@@ -168,6 +170,10 @@ func replyError(w http.ResponseWriter, err error) {
 
 // ServeHTTP 由统一的 webapi.Guard 校验本机和配对访问。
 func ServeHTTP(db *sql.DB, dir string, w http.ResponseWriter, r *http.Request) {
+	ServeKnowledge(db, dir, false, w, r)
+}
+
+func serveBusiness(db *sql.DB, dir string, w http.ResponseWriter, r *http.Request) {
 	switch r.Method + " " + r.URL.Path {
 	case "POST /api/knowledge/attachments/upload":
 		uploadFile(db, dir, w, r)

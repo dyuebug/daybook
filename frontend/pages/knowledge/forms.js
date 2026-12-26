@@ -53,22 +53,23 @@ export function nodeMenu(node) {
     ${node.kind === 'folder' ? action('new-doc', 'file-plus', '新建文档') + action('new-folder', 'folder-plus', '新建子目录') : ''}
     ${action('rename', 'pencil-line', '重命名')}${action('move', 'folder-input', '移动到…')}
     ${action('up', 'chevron-up', '上移')}${action('down', 'chevron-down', '下移')}
+    ${action('delete-node', 'trash-2', '移到回收站')}
     <output role="alert"></output>
     </div>`
 }
 
 // 逐层选择目标，切换位置时丢弃前一次尚未完成的请求。
-export async function movePicker(dialog, books, node, request, onMove, failure) {
+export async function movePicker(dialog, books, node, request, onMove, failure, restoring = false) {
   const options = books.map(
     (b) => `<option value="${esc(b.id)}" ${b.id === node.bookId ? 'selected' : ''}>${esc(b.name)}</option>`,
   )
   dialog.innerHTML = form(
-    '移动到',
-    `<small>移动「${esc(node.title)}」${node.kind === 'folder' ? '及全部下级内容' : ''}</small>
+    restoring ? '恢复到' : '移动到',
+    `<small>${restoring ? '恢复' : '移动'}「${esc(node.title)}」${node.kind === 'folder' ? (restoring ? '及同批下级内容' : '及全部下级内容') : ''}${restoring ? '，重名时自动添加恢复后缀。' : ''}</small>
     <label>目标知识库<select name="bookId">${options.join('')}</select></label>
     <div class="kb-path"></div><div class="kb-dest"></div>
-    <label>插入位置<select name="beforeId"></select></label>`,
-    '确认移动',
+    <label ${restoring ? 'hidden' : ''}>插入位置<select name="beforeId"></select></label>`,
+    restoring ? '确认恢复' : '确认移动',
   )
   const target = dialog.querySelector('form')
   const { bookId, beforeId } = target.elements

@@ -31,10 +31,40 @@ var knowledgeLinks string
 //go:embed migrations/008_knowledge_daily.sql
 var knowledgeDaily string
 
+//go:embed migrations/009_knowledge_recycle.sql
+var knowledgeRecycle string
+
+var knowledgeMigrations = []string{knowledgeCore, knowledgeHistory, knowledgeAttachments, knowledgePersonal,
+	knowledgeSearch, knowledgeNotes, knowledgeLinks, knowledgeDaily, knowledgeRecycle}
+
+// OpenKnowledgeStage 仅在新建的临时目录中按内嵌迁移创建逻辑恢复库，不加载外来数据库。
+func OpenKnowledgeStage(path string, version int) (*sql.DB, error) {
+	if version < 5 || version > len(knowledgeMigrations) {
+		return nil, fmt.Errorf("不支持的备份结构版本")
+	}
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	if _, err = db.Exec("PRAGMA foreign_keys=ON"); err == nil {
+		err = migrateKnowledge(db, knowledgeMigrations[:version])
+	}
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	return db, nil
+}
+
+func UpgradeKnowledgeStage(db *sql.DB) error { return initKnowledge(db) }
+
 // 按版本顺序追加迁移。建表、建索引和登记版本在同一个事务中完成。
 func initKnowledge(db *sql.DB) error {
-	migrations := []string{knowledgeCore, knowledgeHistory, knowledgeAttachments, knowledgePersonal, knowledgeSearch,
-		knowledgeNotes, knowledgeLinks, knowledgeDaily}
+	return migrateKnowledge(db, knowledgeMigrations)
+}
+
+func migrateKnowledge(db *sql.DB, migrations []string) error {
 	tx, err := db.Begin()
 	if err != nil {
 		return err

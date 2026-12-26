@@ -72,6 +72,10 @@ func exportDocument(db *sql.DB, dir string, w http.ResponseWriter, r *http.Reque
 		replyError(w, err)
 		return
 	}
+	serveBundle(value.(bundle), dir, w, r, 0)
+}
+
+func serveBundle(b bundle, dir string, w http.ResponseWriter, r *http.Request, limit int64) {
 	// 打包结束才发送响应。磁盘异常时返回 JSON，避免把缺文件的 ZIP 当作成功备份。
 	f, err := os.CreateTemp(dir, ".export-*")
 	if err != nil {
@@ -80,8 +84,15 @@ func exportDocument(db *sql.DB, dir string, w http.ResponseWriter, r *http.Reque
 	}
 	defer os.Remove(f.Name())
 	defer f.Close()
-	if err = value.(bundle).write(f, dir); err != nil {
+	if err = b.write(f, dir); err != nil {
 		webapi.Fail(w, 500, "无法打包，请检查附件完整性和磁盘空间")
+		return
+	}
+	if size, err := f.Seek(0, io.SeekCurrent); err != nil {
+		replyError(w, err)
+		return
+	} else if limit > 0 && size > limit {
+		webapi.Fail(w, 413, errPortableSize.Error())
 		return
 	}
 	w.Header().Set("Content-Disposition", `attachment; filename="document.zip"`)

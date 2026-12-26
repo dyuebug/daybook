@@ -162,6 +162,12 @@ export function home(options) {
       </div>`
           : ''
       }
+      <nav class="kb-data-nav" aria-label="数据管理">
+        <button data-kb="import">${icon('upload',16)}导入</button>
+        <button data-kb="export">${icon('download',16)}导出</button>
+        <button data-kb="recycle">${icon('trash-2',16)}回收站</button>
+        <button data-kb="backups">${icon('history',16)}备份与恢复</button>
+      </nav>
       ${shelf(books, false, favorites)}`
     showList()
   }

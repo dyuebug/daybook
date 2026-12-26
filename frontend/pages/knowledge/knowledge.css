@@ -10,6 +10,10 @@
 @import './markdown.css';
 @import './history.css';
 @import './persistence.css';
+@import './backups.css';
+@import './recycle.css';
+@import './portable.css';
+@import './import.css';
 
 body.kb-page {
   --kb-bg: #f5f7f3;

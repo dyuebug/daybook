@@ -1,8 +1,11 @@
 let token = ''
+// 绑定页面第一次读取的知识库实例。旧标签页不能自动切换到恢复后的实例。
+let knowledgeInstance = ''
 
 function request(path, body, { pair, signal } = {}) {
   const multipart = body instanceof FormData
   const headers = { 'X-Daybook': '1' }
+  if (knowledgeInstance && path.startsWith('knowledge/')) headers['X-KB-Instance'] = knowledgeInstance
   if (!multipart) headers['Content-Type'] = 'application/json'
   if (pair) headers.Authorization = 'Bearer ' + pair
   return fetch('/api/' + path, {
@@ -17,6 +20,7 @@ function request(path, body, { pair, signal } = {}) {
 
 export async function api(path, body, pair = token, signal) {
   const res = await request(path, body, { pair, signal })
+  if (!knowledgeInstance && path.startsWith('knowledge/')) knowledgeInstance = res.headers?.get?.('X-KB-Instance') || ''
   if (res.status === 401) throw new Error('PAIR')
   const data = await res.json()
   if (!res.ok) throw Object.assign(new Error(data.error || '保存失败，请重试'), { status: res.status, code: data.code })

@@ -46,6 +46,15 @@ async function transaction(mode, run) {
   })
 }
 
+// 恢复前只检查当前实例及所有者，其他服务的草稿不得出现在下载文件内。
+export function instanceDrafts({ instanceId, userId }) {
+  return transaction('readonly', (store, done) => {
+    const range = IDBKeyRange.bound([instanceId, userId], [instanceId, userId, []], false, true)
+    const read = store.getAll(range)
+    read.onsuccess = () => done(read.result)
+  })
+}
+
 export function draftStore({ instanceId, userId, id: docId }, report) {
   const scope = [instanceId, userId, docId]
   const writer = Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-')

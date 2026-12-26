@@ -9,6 +9,10 @@ const { viewerSmoke } = require('./knowledge-viewer-smoke.cjs')
 const { uploadSmoke } = require('./knowledge-upload-smoke.cjs')
 const { discoverySmoke } = require('./knowledge-discovery-smoke.cjs')
 const { journalSmoke } = require('./knowledge-journal-smoke.cjs')
+const { backupSmoke } = require('./knowledge-backup-smoke.cjs')
+const { importSmoke } = require('./knowledge-import-smoke.cjs')
+const { portableSmoke } = require('./knowledge-portable-smoke.cjs')
+const { recycleSmoke } = require('./knowledge-recycle-smoke.cjs')
 
 const root = path.resolve(__dirname, '..')
 const artifacts = path.join(root, 'artifacts')
@@ -356,12 +360,16 @@ async function main() {
   ]
   let url
   for (const options of contexts) {
-    const page = await browser.newPage(options)
-    page.setDefaultTimeout(6000)
-    page.on('pageerror', (e) => failures.push(e.message))
-    page.on('response', (r) => {
-      if (r.status() >= 400) failures.push(r.status() + ' ' + r.url())
-    })
+    async function checkedPage() {
+      const page = await browser.newPage(options)
+      page.setDefaultTimeout(8000)
+      page.on('pageerror', (e) => failures.push(e.message))
+      page.on('response', (r) => {
+        if (r.status() >= 400) failures.push(r.status() + ' ' + r.url())
+      })
+      return page
+    }
+    let page = await checkedPage()
     try {
       if (options.isMobile) await mobile(page, url)
       else url = await desktop(page, origin)
@@ -371,14 +379,33 @@ async function main() {
       await managerSmoke(page, options.isMobile, line)
       await discoverySmoke(page, { origin, bookId: url.book.id, mobile: options.isMobile, snapshot, waitWrite })
       await journalSmoke(page, { origin, bookId: url.book.id, mobile: options.isMobile, snapshot, waitWrite })
+      const migration = { origin, bookId: url.book.id, mobile: options.isMobile, snapshot, waitWrite }
+      await portableSmoke(page, migration)
+      await importSmoke(page, migration)
+      await recycleSmoke(page, migration)
+      const backupDir = fs.mkdtempSync(path.join(dir, 'restore-'))
+      let isolated = await start(process.argv[2] || binary, ['-data', backupDir])
+      if (process.argv[3])
+        isolated = await start(process.argv[3], [
+          '-api-port',
+          new URL(isolated).port,
+          '-dir',
+          path.join(root, 'frontend'),
+        ])
+      await page.close()
+      page = await checkedPage()
+      await backupSmoke(page, { origin: isolated, mobile: options.isMobile, snapshot, waitWrite })
       assert.deepEqual(failures, [])
+      await page.close()
     } catch (error) {
       await page.screenshot({ path: path.join(dir, 'failed.png') }).catch(() => {})
       console.error(failures)
       throw error
     }
   }
-  console.log('知识库目录、编辑器、附件、搜索、首页、笔记、日历与双链的桌面与 360px 触摸浏览器模拟测试通过')
+  console.log(
+    '知识库目录、编辑器、附件、搜索、笔记、双链、导入导出、回收站及备份恢复的桌面与 360px 触摸浏览器模拟测试通过',
+  )
 }
 process.once('exit', stopServers)
 main()

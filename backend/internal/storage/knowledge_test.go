@@ -127,7 +127,7 @@ func TestKnowledgeUpgradeFromSearch(t *testing.T) {
 				UPDATE kb_daily_settings SET book_id='b',timezone='Asia/Shanghai',revision=2 WHERE id=1`)
 		}
 		var ok bool
-		err = db.QueryRow(`SELECT (SELECT count(*) FROM kb_migrations)=8
+		err = db.QueryRow(`SELECT (SELECT count(*) FROM kb_migrations)=9
 			AND (SELECT count(*) FROM kb_link_pending)=1
 			AND EXISTS(SELECT 1 FROM kb_link_pending p JOIN kb_nodes n ON n.id=p.node_id
 				JOIN kb_documents d USING(node_id) JOIN kb_document_tags t USING(node_id) JOIN kb_favorites f USING(node_id)
@@ -253,7 +253,7 @@ func TestKnowledgeAttachmentsUpgradeFromV2(t *testing.T) {
 			t.Fatal(err)
 		}
 		var ok bool
-		err = db.QueryRow(`SELECT (SELECT count(*) FROM kb_migrations)=8
+		err = db.QueryRow(`SELECT (SELECT count(*) FROM kb_migrations)=9
 			AND EXISTS(SELECT 1 FROM kb_scope WHERE user_id='owner' AND instance_id='local')
 			AND EXISTS(SELECT 1 FROM kb_documents WHERE body='原文')
 			AND EXISTS(SELECT 1 FROM kb_versions WHERE body='旧文')

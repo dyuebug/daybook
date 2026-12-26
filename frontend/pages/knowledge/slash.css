@@ -1,0 +1,38 @@
+.kb .kb-draft .kb-slash:not([hidden]) {
+  flex: none;
+  max-height: min(44%, 240px);
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(132px, 100%), 1fr));
+  gap: 2px;
+  padding: 5px;
+  margin: 0 0 5px;
+  border: 1px solid var(--kb-line);
+  border-radius: 10px;
+  background: var(--kb-paper);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.kb .kb-slash button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 5px;
+  min-height: 44px;
+  font-size: 14px;
+  color: var(--kb-text);
+  white-space: nowrap;
+  touch-action: manipulation;
+}
+.kb .kb-slash button[aria-selected=true],
+.kb .kb-slash button:hover { background: var(--kb-soft); color: var(--kb-accent); }
+.kb .kb-slash button span {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  color: var(--kb-accent);
+  background: var(--kb-bg);
+  border: 1px solid var(--kb-line);
+  border-radius: 6px;
+  font: 600 14px/1 monospace;
+}

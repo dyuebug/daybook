@@ -193,12 +193,16 @@ func writeDocument(tx *sql.Tx, d Document, title, body, reason string) (Document
 			}
 		}
 	}
+	edited := d.Title != title || d.Body != body
 	d.Node, d.Body = n, body
 	if reason != "auto" || n.UpdatedAt-last >= snapshotInterval || n.UpdatedAt < last {
 		err = snapshot(tx, d, reason)
 	}
 	if err == nil {
 		_, err = storage.EnsureKnowledgeSearch(tx, false)
+	}
+	if err == nil && edited {
+		recordEdit(tx, n)
 	}
 	return d, err
 }

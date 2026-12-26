@@ -3,6 +3,8 @@ import { Marked } from './vendor/marked.js'
 import DOMPurify from './vendor/purify.js'
 import hljs from './vendor/highlight.js'
 import { attachmentID } from './viewer.js'
+import { enhanceCode } from './code-view.js'
+import { enhanceMarkdown, mathExtensions } from './math-diagrams.js'
 
 const options = {
   gfm: true,
@@ -25,10 +27,11 @@ const options = {
     },
   },
 }
-const parser = new Marked(options)
+const parser = new Marked(options, { extensions: mathExtensions })
 // 只在知识库正文启用行内语法。代码围栏、转义字符和行内代码继续交给 Markdown 词法器。
 const wikiParser = new Marked(options, {
   extensions: [
+    ...mathExtensions,
     {
       name: 'kbWiki',
       level: 'inline',
@@ -176,14 +179,26 @@ export function renderMarkdown(body, markdown, wiki = false) {
     wrapper.append(table)
   }
   body.replaceChildren(fragment)
+  enhanceCode(body)
+  enhanceMarkdown(body)
   return headings
 }
 
 // 仅对用户明确选择的单篇文档提取章节，不触发图片及附件加载。
-export function chapterLabels(markdown) {
+export function chapterTargets(markdown) {
   if (!DOMPurify.isSupported) return []
   const fragment = DOMPurify.sanitize(wikiParser.parse(markdown), allow)
-  return Array.from(fragment.querySelectorAll('h1,h2,h3,h4,h5,h6'), (h) => h.textContent.trim()).filter(
-    (label) => label && !/[\[\]|\r\n]/.test(label),
-  )
+  const headings = [...fragment.querySelectorAll('h1,h2,h3,h4,h5,h6')]
+  linkTargets(fragment, headings)
+  return headings.map((h) => ({
+    level: Number(h.tagName[1]),
+    text: h.textContent.trim(),
+    anchor: h.id.slice('kb-heading-'.length),
+  }))
+}
+
+export function chapterLabels(markdown) {
+  return chapterTargets(markdown)
+    .map((item) => item.text)
+    .filter((label) => label && !/[\[\]|\r\n]/.test(label))
 }

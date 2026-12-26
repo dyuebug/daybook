@@ -37,13 +37,14 @@ function row(a) {
  ${a.eligible ? '<button data-manage="delete">' + (a.pending ? '重试删除' : '删除') + '</button>' : ''}</nav></li>`
 }
 
-export function attachmentManager(root, request, overlay, signal, problem) {
+export function attachmentManager(root, request, overlay, signal, problem, filter) {
   const content = root.querySelector('.kb-content')
   content.innerHTML = layout
   const find = (selector) => content.querySelector(selector)
   const form = find('form'),
     result = find('.kb-result'),
     totals = find('.kb-totals')
+  if (filter === 'unused') form.elements.type.value = 'unused'
   let offset = 0,
     seq = 0,
     files = [],
@@ -128,11 +129,11 @@ export function attachmentManager(root, request, overlay, signal, problem) {
     try {
       const rows = await request('attachments/refs?id=' + a.id)
       if (!box.isConnected) return
-      box.innerHTML = `<h3>${esc(a.name)}</h3><p>共 ${rows.length} 处正文或版本引用</p><ol>${rows
+      box.innerHTML = `<h3>${esc(a.name)}</h3><p>共 ${rows.length} 处引用</p><ol>${rows
         .map(
           (r) => `<li>
-    <bdi>${esc(r.book)} / ${esc(r.title)}</bdi><small>${r.revision ? '历史版本 ' + r.revision : '当前正文'} · 第 ${r.lines.join('、')} 行</small>
-    ${r.deleted ? '已删除，保留引用' : '<button data-open="' + (r.note ? 'notes' : esc(r.bookId)) + '/' + esc(r.id) + '">' + (r.note ? '打开笔记' : '打开文档') + '</button>'}</li>`,
+    <bdi>${esc(r.book)} / ${esc(r.title)}</bdi><small>${r.template ? '模板' : r.revision ? '历史版本 ' + r.revision : '当前正文'} · 第 ${r.lines.join('、')} 行</small>
+    ${r.deleted ? '已删除，保留引用' : '<button data-open="' + (r.template ? 'templates' : r.note ? 'notes' : esc(r.bookId)) + '/' + esc(r.id) + '">' + (r.template ? '打开模板' : r.note ? '打开笔记' : '打开文档') + '</button>'}</li>`,
         )
         .join('')}</ol><button data-kb="cancel">关闭</button>`
       box.onclick = (e) => {

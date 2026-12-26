@@ -19,6 +19,14 @@
 @import './import.css';
 @import './mobile.css';
 @import './offline.css';
+@import './templates.css';
+@import './editor-tools.css';
+@import './slash.css';
+@import './code-view.css';
+@import './math-diagrams.css';
+@import './graph-canvas.css';
+@import './graph.css';
+@import './knowledge-stats.css';
 
 body.kb-page {
   --kb-bg: #f5f7f3;

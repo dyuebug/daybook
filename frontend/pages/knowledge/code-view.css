@@ -1,0 +1,84 @@
+.kb .kb-body .kb-code {
+  min-width: 0;
+  max-width: 100%;
+  margin-bottom: 1em;
+}
+.kb .kb-body .kb-code .kb-code-strip { display: contents; }
+.kb .kb-body .kb-code .kb-code-strip button { order: 1; }
+.kb .kb-body .kb-code .kb-code-header {
+  display: flex;
+  align-items: center;
+  color: var(--kb-sub);
+  background: var(--code-bg);
+  border-bottom: 1px solid var(--kb-line);
+  border-radius: 9px 9px 0 0;
+  font-size: 13px;
+  padding: 3px 6px 3px 12px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.kb .kb-body .kb-code-strip > span:first-child {
+  margin-right: auto;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.kb .kb-body .kb-code-header button {
+  color: var(--kb-accent);
+  padding: 0 9px;
+  min-height: 34px;
+  flex: none;
+}
+.kb .kb-body .kb-code-header [aria-pressed=true] {
+  color: var(--kb-text);
+  background: var(--kb-soft);
+}
+.kb .kb-body .kb-code-fold .kb-code-header { border-radius: 9px; }
+.kb .kb-body .kb-code pre {
+  margin: 0;
+  max-height: min(60vh, 36rem);
+  overflow: auto;
+  overscroll-behavior-x: contain;
+}
+.kb .kb-body .kb-code pre code { display: block; white-space: pre; }
+.kb .kb-body .kb-code-wrap pre code { white-space: pre-wrap; overflow-wrap: anywhere; }
+.kb .kb-body .kb-code-lines pre code {
+  counter-reset: kb-line;
+  padding-left: 6ch;
+}
+.kb .kb-body .kb-code-number { display: none; }
+.kb .kb-body .kb-code-lines .kb-code-number {
+  display: inline-block;
+  width: 5ch;
+  margin: 0 1ch 0 -6ch;
+  text-align: right;
+  font-style: normal;
+  user-select: none;
+  color: var(--kb-sub);
+  counter-increment: kb-line;
+}
+.kb .kb-body .kb-code-lines .kb-code-number::before { content: counter(kb-line); }
+.kb .kb-body dialog.kb-code-dialog[open] {
+  width: 100%;
+  height: 100%;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  padding: env(safe-area-inset-top, 0px) 0 env(safe-area-inset-bottom, 0px);
+  background: var(--kb-paper);
+  color: var(--kb-text);
+}
+.kb .kb-body .kb-code-dialog .kb-code {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  margin: 0;
+}
+.kb .kb-body .kb-code-dialog .kb-code pre { flex: 1; max-height: none; }
+@media (pointer: coarse) {
+  .kb .kb-body .kb-code .kb-code-header button { min-height: 44px; padding: 0 7px; }
+}

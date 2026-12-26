@@ -16,6 +16,7 @@ const (
 )
 
 type Book struct {
+	Archived     bool   `json:"archived"`
 	ID           string `json:"id"`
 	Name         string `json:"name"`
 	Description  string `json:"description"`

@@ -164,7 +164,7 @@ func saveNote(tx *sql.Tx, p noteInput) (note, error) {
 			return note{}, err
 		}
 	}
-	if err = updateRefs(tx, p.ID, 0, p.Body, true); err != nil {
+	if err = updateRefs(tx, p.ID, 0, p.Body, "n"); err != nil {
 		return note{}, err
 	}
 	return getNote(tx, p.ID)

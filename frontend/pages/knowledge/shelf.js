@@ -38,6 +38,7 @@ function bookRow(book, deleted, favorite) {
         : `<button type="button" data-home="book-favorite" data-id="${id}" aria-pressed="${favorite}"
           title="${label}" aria-label="${label}「${name}」">${star}</button>` +
           action('edit-book', '编辑', 'square-pen') +
+          action('archive-book', book.archived ? '取消归档' : '归档', book.archived ? 'refresh-cw' : 'folder-input') +
           action('delete-book', '删除', 'trash-2')
     }</div>
   </li>`
@@ -68,6 +69,9 @@ function blank(deleted) {
 const createButton = `<button type="button" class="primary" data-kb="new-book">${icon('plus', 17)}新建知识库</button>`
 
 export function shelf(books, deleted = false, favorites = new Set()) {
+  const rows = (items) => `<ul>${items.map((book) => bookRow(book, deleted, favorites.has(book.id))).join('')}</ul>`
+  const active = books.filter((b) => deleted || !b.archived)
+  const archived = books.filter((b) => !deleted && b.archived)
   return `<div class="kb-shelf">
     <div class="kb-shelf-bar">
       <h2>${deleted ? '已删除' : '我的知识库'}<small>${books.length}</small></h2>
@@ -78,6 +82,7 @@ export function shelf(books, deleted = false, favorites = new Set()) {
              <button type="button" data-kb="deleted">${icon('trash-2', 16)}已删除</button>${books.length ? createButton : ''}`
       }
     </div>
-    ${books.length ? `<ul>${books.map((book) => bookRow(book, deleted, favorites.has(book.id))).join('')}</ul>` : blank(deleted)}
+    ${books.length ? rows(active) : blank(deleted)}
+    ${archived.length ? `<details class="kb-archived"><summary>已归档 · ${archived.length}</summary>${rows(archived)}</details>` : ''}
   </div>`
 }

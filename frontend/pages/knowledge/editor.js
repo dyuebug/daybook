@@ -9,6 +9,8 @@ import { showHistory } from './history.js'
 import { normalize, content, validate, same, sameDraft, saveQueue } from './autosave.js'
 import { button, ref } from './tree.js'
 import { bindFormat, toolbar } from './format.js'
+import { bindEditorTools } from './editor-tools.js'
+import { bindSlash } from './slash.js'
 import { bindUploads, sendAttachment } from './uploads.js'
 import { reading } from './reading.js'
 import { fitKeyboard } from './keyboard.js'
@@ -33,6 +35,7 @@ function layout(id) {
         .map(([key, args]) => control(key, ...args))
         .join('')}
     </div>
+    ${control('tools', 'settings', '文档工具', false)}
     ${control('ai', 'brain', 'AI')}
     ${control('history', 'clock-3', '历史版本', false)}
     ${control('outline', 'list-tree', '查看文档大纲', false)}
@@ -199,7 +202,7 @@ export function openEditor(root, doc, request, overlay, onSaved, visit, onLinked
     const text = source.value
     let count = 0
     for (const char of text) if (/\S/u.test(char)) count++
-    find('.kb-count').textContent = count.toLocaleString('zh-CN') + ' 字'
+    find('.kb-count').textContent = count.toLocaleString('zh-CN') + ' 字 · 约 ' + Math.ceil(count / 400) + ' 分钟'
     find('.kb-title h2').textContent = title.value.trim() || '无标题'
     const time = find('.kb-meta time')
     time.dateTime = new Date(doc.updatedAt).toISOString()
@@ -230,7 +233,7 @@ export function openEditor(root, doc, request, overlay, onSaved, visit, onLinked
     full = enabled
     reader.classList.toggle('kb-full', enabled)
     const toggle = action('fullscreen')
-    toggle.title = enabled ? '退出全屏' : '全屏阅读'
+    toggle.title = enabled ? '退出全屏' : mode === 'edit' || mode === 'split' ? '全屏编辑' : '全屏阅读'
     toggle.setAttribute('aria-label', toggle.title)
     toggle.innerHTML = icon(enabled ? 'minimize-2' : 'maximize-2', 16)
   }
@@ -268,7 +271,8 @@ export function openEditor(root, doc, request, overlay, onSaved, visit, onLinked
     for (const key of Object.keys(modes)) action(key).setAttribute('aria-pressed', String(key === mode))
     bar.hidden = find('.kb-draft').hidden = !editing
     preview.hidden = action('outline').hidden = mode === 'edit'
-    action('fullscreen').hidden = editing
+    setFull(full)
+    if (!editing) tools.hideFind()
     update()
     if (editing && !small.matches) source.focus({ preventScroll: true })
   }
@@ -459,13 +463,33 @@ export function openEditor(root, doc, request, overlay, onSaved, visit, onLinked
     composing: () => composing,
     save: () => queue.flush(),
     edit: () => {
-      if (mode !== 'split') switchMode('edit')
+      if (mode !== 'edit' && mode !== 'split') switchMode('edit')
     },
   }
   const writer = bindWriter(writerEditor)
   bindFormat(bar, source, signal, () => composing)
+  const tools = bindEditorTools(writerEditor, () => fullscreen(!full), (run) => {
+    const ready = () => {
+      if (signal.aborted || composing || bar.inert) return
+      writerEditor.edit()
+      run()
+    }
+    if (full && mode !== 'edit' && mode !== 'split' && overlay.popView('fullscreen', ready)) return
+    ready()
+  })
+  bindSlash({
+    ...writerEditor,
+    openTemplates: tools.openTemplates,
+    currentDate: tools.currentDate,
+    async openAI() {
+      await queue.flush()
+      if (signal.aborted) return
+      if (pending()) return toast('请先完成保存，再打开 AI 助手')
+      action('ai').click()
+    },
+  })
   fitKeyboard(reader, source, signal, () => composing)
-  reader.addEventListener(
+  find('.kb-draft').addEventListener(
     'compositionstart',
     () => {
       composing = true
@@ -474,7 +498,7 @@ export function openEditor(root, doc, request, overlay, onSaved, visit, onLinked
     },
     { signal },
   )
-  reader.addEventListener(
+  find('.kb-draft').addEventListener(
     'compositionend',
     () => {
       composing = false
@@ -502,6 +526,7 @@ export function openEditor(root, doc, request, overlay, onSaved, visit, onLinked
       const key = e.target.closest('[data-editor]')?.dataset.editor
       if (!key || composing || bar.inert) return
       if (key === 'save' || key === 'retry') queue.flush()
+      else if (key === 'tools') tools.show()
       else if (key === 'ai') {
         if (full && overlay.popView('fullscreen', () => { if (!signal.aborted) writer() })) return
         if (full) setFull(false)
@@ -545,6 +570,7 @@ export function openEditor(root, doc, request, overlay, onSaved, visit, onLinked
     'keydown',
     (e) => {
       if (overlay.drawer || document.querySelector('dialog[open]')) return
+      if (tools.shortcut(e)) return
       if (e.key === 'Escape' && full && !e.isComposing && e.keyCode !== 229) return fullscreen(false)
       if (!(e.ctrlKey || e.metaKey) || e.altKey) return
       const key = e.key.toLowerCase()

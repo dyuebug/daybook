@@ -59,10 +59,10 @@ export function prepareChange(editor, snapshot, kind) {
 }
 
 // 缺少原生 insertText 支持的 WebView 只在内容仍是本次应用结果时提供一步回退。
-function fallbackUndo(editor, field, original, expected) {
+export function fallbackUndo(editor, field, original, expected, label = '撤销 AI') {
   const undo = document.createElement('button')
   undo.type = 'button'
-  undo.textContent = '撤销 AI'
+  undo.textContent = label
   const clean = () => {
     undo.remove()
     field.removeEventListener('input', clean)

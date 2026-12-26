@@ -1,0 +1,52 @@
+.kb .kb-graph,.kb .kb-stats { color:var(--kb-text); padding-bottom:80px; font-size:14px; line-height:1.5; }
+.kb :is(.kb-graph,.kb-stats,.kb-rel-picker) :is(button,input:not([type=checkbox]),select) { border-radius:8px; padding:6px 10px; min-height:36px; font-size:14px; max-width:100%; color:inherit; }
+.kb :is(.kb-graph,.kb-stats,.kb-rel-picker) :is(input:not([type=checkbox]),select) { background:var(--kb-paper); border:1px solid var(--kb-line); min-width:0; }
+.kb :is(.kb-graph,.kb-stats) button[aria-pressed=true] { background:var(--kb-soft); color:var(--kb-accent); }
+.kb :is(.kb-graph,.kb-stats) button.primary { color:white; background:#146e53; }
+.kb :is(.kb-graph,.kb-stats,.kb-rel-picker) small,.kb .kb-g-meta span { color:var(--kb-sub); font-size:12px; }
+.kb .kb-g-actions,.kb .kb-g-meta,.kb .kb-g-key,.kb .kb-g-zoom,.kb .kb-g-actions label,.kb .kb-g-dot { display:flex; flex-wrap:wrap; align-items:center; gap:7px; }
+.kb .kb-g-actions,.kb .kb-g-grid,.kb .kb-rel-picker { background:var(--kb-paper); border:1px solid var(--kb-line); border-radius:14px; }
+.kb .kb-g-actions { padding:10px; }
+.kb .kb-g-actions label { margin:0; flex:none; flex-wrap:nowrap; font-size:13px; white-space:nowrap; min-height:40px; }
+.kb .kb-g-actions label[hidden] { display:none; }
+.kb .kb-graph .kb-g-actions select { width:auto; margin:0; }
+.kb .kb-g-dot[data-kind=book]::before { border-radius:1px; }
+.kb .kb-g-dot[data-kind=tag]::before { border-radius:1px; transform:rotate(45deg); }
+.kb .kb-g-actions select { max-width:min(185px,100%); width:auto; }
+.kb .kb-g-actions input { width:16px; height:16px; accent-color:var(--kb-accent); }
+.kb .kb-g-meta { margin:9px 0; overflow-wrap:anywhere; }
+.kb .kb-g-meta button:last-child { margin-left:auto; color:var(--kb-accent); }
+.kb .kb-g-grid { display:grid; grid-template-columns:minmax(0,1fr) minmax(255px,26%); height:clamp(445px,calc(100dvh - 257px),940px); overflow:hidden; margin-bottom:10px; }
+.kb .kb-g-stage { position:relative; min-width:0; min-height:0; }
+.kb .kb-g-stage[hidden]+aside { grid-column:1/-1; }
+.kb .kb-g-key,.kb .kb-g-zoom { position:absolute; left:12px; border:1px solid var(--kb-line); border-radius:10px; background:var(--kb-paper); padding:3px; gap:2px; }
+.kb .kb-g-key { top:12px; padding:7px 10px; font-size:12px; gap:14px; pointer-events:none; }
+.kb .kb-g-zoom { bottom:12px; }
+.kb .kb-g-dot::before { content:''; width:9px; height:9px; background:var(--kb-graph-document); flex:none; border-radius:50%; }
+.kb .kb-g-dot[data-kind=book]::before { background:var(--kb-graph-book); }
+.kb .kb-g-dot[data-kind=tag]::before { background:var(--kb-graph-tag); }
+.kb .kb-g-grid aside { display:flex; flex-direction:column; min-width:0; min-height:0; padding:12px; gap:10px; border-left:1px solid var(--kb-line); }
+.kb .kb-g-grid :is(nav,article) { overflow:auto; overflow-wrap:anywhere; }
+.kb .kb-g-grid nav { flex:1; }
+.kb .kb-g-grid article { max-height:50%; border-bottom:1px solid var(--kb-line); }
+.kb .kb-g-grid h3 { margin:4px 0 10px; font-size:17px; }
+.kb .kb-g-grid article div { margin:8px 0; }
+.kb .kb-g-grid :is(nav,article div) button,.kb .kb-rel-results button { width:100%; display:flex; justify-content:flex-start; text-align:left; gap:8px; flex-wrap:nowrap; white-space:normal; overflow-wrap:anywhere; }
+.kb .kb-g-grid nav span,.kb .kb-rel-results b { flex:1; min-width:0; }
+.kb .kb-g-grid nav span small { display:block; }
+.kb .kb-g-grid article small { flex:none; }
+.kb .kb-rel-picker { padding:18px; width:min(500px,85vw); }
+.kb .kb-rel-picker input { width:100%; }
+.kb .kb-rel-results { overflow:auto; max-height:48dvh; margin:10px 0; }
+.kb .kb-rel-results button { flex-direction:column; align-items:flex-start; gap:2px; }
+@media(max-width:850px){
+  .kb .kb-g-grid { height:auto; grid-template-columns:minmax(0,1fr); }
+  .kb .kb-g-grid aside { height:485px; border-left:none; border-top:1px solid var(--kb-line); }
+  .kb .kb-g-stage { height:clamp(270px,43dvh,470px); }
+  .kb .kb-g-actions { gap:5px; padding:7px; }
+  .kb :is(.kb-graph,.kb-stats) :is(button,select) { min-height:40px; padding:6px 8px; }
+  .kb .kb-g-actions select { max-width:132px; }
+  .kb .kb-g-actions label { padding:0 6px; }
+  .kb .kb-g-actions>select { flex:1 0 42%; }
+  .kb .kb-g-meta { font-size:13px; }
+}

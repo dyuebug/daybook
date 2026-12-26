@@ -165,6 +165,9 @@ export function home(options) {
           : ''
       }
       <nav class="kb-data-nav" aria-label="数据管理">
+        <button data-kb="graph">${icon('link-2',16)}知识图谱</button>
+        <button data-kb="stats">${icon('chart-no-axes-combined',16)}知识统计</button>
+        <button data-kb="templates">${icon('copy',16)}模板中心</button>
         <button data-kb="offline">${icon('smartphone',16)}离线阅读</button>
         <button data-kb="import">${icon('upload',16)}导入</button>
         <button data-kb="export">${icon('download',16)}导出</button>

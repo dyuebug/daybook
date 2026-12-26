@@ -16,6 +16,8 @@ export function reading(root, { id, instanceId, userId }, overlay, signal) {
     frame,
     timer,
     last
+  // KaTeX 渲染会改变标题的 textContent，内部链接使用渲染前的标题定位。
+  const labels = new WeakMap()
   const previousProgress = preference(key, null)
   let fraction = Math.min(1, Math.max(0, Number(previousProgress?.position) || 0))
   const distance = () => preview.scrollHeight - preview.clientHeight
@@ -104,6 +106,7 @@ export function reading(root, { id, instanceId, userId }, overlay, signal) {
       const previous = preview.scrollTop
       try {
         headings = renderMarkdown(body, markdown, true)
+        for (const heading of headings) labels.set(heading, heading.textContent.trim())
         attachments(body, markdown)
       } catch {
         // 解析异常也要允许阅读和编辑原文。
@@ -136,13 +139,13 @@ export function reading(root, { id, instanceId, userId }, overlay, signal) {
   }
   function section(label) {
     const normalized = label.trim().toLowerCase()
-    return jumpTo(headings.find((h) => h.textContent.trim().toLowerCase() === normalized))
+    return jumpTo(headings.find((h) => labels.get(h).toLowerCase() === normalized))
   }
   function locate(q, after) {
     if (!q) return
     if (typeof q === 'object') {
       const label = q.section?.split(' / ').at(-1)
-      const heading = label && headings.find((h) => h.textContent.trim() === label)
+      const heading = label && headings.find((h) => labels.get(h) === label)
       if (heading) jumpTo(heading)
       // 先找原文，再尝试跨 Markdown 标记的短句。找不到时保留章节定位。
       const lines = q.text.split('\n').map((line) => line.trim()).filter(Boolean)

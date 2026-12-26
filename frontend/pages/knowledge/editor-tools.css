@@ -1,0 +1,103 @@
+.kb .kb-reader .kb-draft :is(.kb-measure, .kb-source) {
+  font-size: var(--kb-user-font, 16px);
+}
+.kb .kb-reader[data-mode] .kb-paper {
+  max-width: var(--kb-user-width, 820px);
+}
+.kb .kb-work.kb-focus {
+  --kb-left: 0px;
+  --kb-right: 0px;
+  grid-template-rows: minmax(0, 1fr);
+}
+.kb .kb-work.kb-focus > :is(.kb-bar, .kb-nav, .kb-outline),
+.kb .kb-focus .kb-related {
+  display: none;
+}
+.kb .kb-focus .kb-reader {
+  grid-row: 1;
+}
+.kb .kb-focus .kb-editor-bar [data-editor='tools'] {
+  background: var(--kb-soft);
+  color: var(--kb-accent);
+}
+.kb .kb-extra-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin: 16px 0;
+}
+.kb .kb-extra-grid button {
+  border-radius: 8px;
+  padding: 10px 6px;
+  background: var(--kb-bg);
+  white-space: normal;
+  min-height: 44px;
+  color: var(--kb-text);
+}
+.kb .kb-edit-tools summary {
+  cursor: pointer;
+  color: var(--kb-accent);
+  padding: 8px 0;
+}
+.kb .kb-edit-tools :is(p, small) {
+  font-size: 13px;
+  color: var(--kb-sub);
+  line-height: 1.6;
+}
+.kb .kb-find {
+  border-bottom: 1px solid var(--kb-line);
+  padding: 5px 12px;
+  background: var(--kb-bg);
+  max-height: 40%;
+  overflow: auto;
+}
+.kb .kb-find > div {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 640px;
+  margin: 3px auto;
+}
+.kb .kb-find input {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 15px;
+  padding: 6px 9px;
+  background: var(--kb-paper);
+}
+.kb .kb-find button {
+  padding: 0 8px;
+  min-width: 34px;
+  min-height: 34px;
+  font-size: 14px;
+  border-radius: 6px;
+}
+.kb .kb-find output {
+  font-size: 12px;
+  color: var(--kb-sub);
+}
+.kb .kb-reader:has(.kb-find:not([hidden])) .kb-source::selection {
+  background: #ecc05a;
+  color: #182319;
+}
+@media (max-width: 480px) {
+  .kb .kb-editor-bar button[data-editor='tools'] {
+    min-width: 36px;
+    padding: 0;
+  }
+  .kb .kb-editor-info {
+    gap: 5px;
+    font-size: 11px;
+  }
+  .kb .kb-find {
+    padding: 3px 5px;
+  }
+  .kb .kb-find button {
+    min-height: 39px;
+  }
+  .kb .kb-editor-bar [data-editor='save'] {
+    position: sticky;
+    right: 0;
+  }
+}

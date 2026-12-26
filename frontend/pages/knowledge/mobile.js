@@ -70,6 +70,9 @@ export function moreMenu(doc, cached) {
   if (!cached) {
     if (!doc) actions.push(item('import', 'upload', '导入 Markdown'), item('export', 'download', '导出 Markdown'))
     actions.push(
+      item('graph', 'link-2', '知识图谱'),
+      item('stats', 'chart-no-axes-combined', '知识统计'),
+      item('templates', 'copy', '模板中心'),
       item('attachments', 'file-text', '附件管理'),
       item('recycle', 'trash-2', '回收站'),
       item('backups', 'clock-3', '备份与恢复'),

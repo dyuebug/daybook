@@ -15,6 +15,9 @@ import { Directory, button, preference, remember, ref, query } from './tree.js'
 import { form, bookForm, nodeForm, nodeMenu, movePicker } from './forms.js'
 import { workspace, breadcrumbs, renderIntro } from './workspace.js'
 import { openEditor } from './editor.js'
+import { templatesPage } from './templates.js'
+import { graphPage } from './graph.js'
+import { statsPage } from './knowledge-stats.js'
 import { bindGestures } from './gestures.js'
 import { layers } from './layers.js'
 import { recycle } from './recycle.js'
@@ -74,6 +77,9 @@ export function openKnowledge(view, top, [route, docId, source]) {
   const managing = route === 'attachments'
   const notebook = route === 'notes'
   const tools = new Map([
+    ['graph', ['知识图谱', graphPage]],
+    ['stats', ['知识统计', statsPage]],
+    ['templates', ['模板中心', templatesPage]],
     ['offline', ['离线阅读', offlinePage]],
     ['recycle', ['回收站', recycle]],
     ['import', ['导入 Markdown', importPage]],
@@ -99,7 +105,7 @@ export function openKnowledge(view, top, [route, docId, source]) {
   const root = view.firstElementChild
   const find = (selector) => root.querySelector(selector)
   const overlay = layers(root, signal)
-  const manager = managing && attachmentManager(root, request, overlay, signal, problem)
+  const manager = managing && attachmentManager(root, request, overlay, signal, problem, docId)
   const { dialog } = overlay
   const work = find('.kb-work')
   const treeBox = find('.kb-tree')
@@ -198,6 +204,7 @@ export function openKnowledge(view, top, [route, docId, source]) {
     else toast(message)
   }
 
+  let analysisPage
   async function refresh(focusId) {
     if (editor && !editor.canLeave()) return
     qa?.close()
@@ -212,6 +219,13 @@ export function openKnowledge(view, top, [route, docId, source]) {
     try {
       if (!knowledgeScope() && !docId) await request('scope')
       if (seq !== loading) return
+      if (route === 'graph' || route === 'stats') {
+        analysisPage?.abort()
+        analysisPage = new AbortController()
+        const current = analysisPage
+        signal.addEventListener('abort', () => current.abort(), { once: true, signal: current.signal })
+        return await tool[1]({ root, request, overlay, problem, visit, signal: current.signal, mode: docId, id: source })
+      }
       if (tool) return await tool[1]({ root, request, overlay, signal, problem, visit, id: docId })
       if (managing) return await manager.refresh()
       if (!bookId) {
@@ -279,6 +293,7 @@ export function openKnowledge(view, top, [route, docId, source]) {
       else drawTree()
       breadcrumbs(root, book, tree, doc)
       find('[data-kb=ask]').hidden = !doc || !s.local || !!cached
+      find('[data-kb=graph-here]').hidden = !!cached
       if (doc) {
         editor = openEditor(
           root,
@@ -434,6 +449,19 @@ export function openKnowledge(view, top, [route, docId, source]) {
     const selected = books.find((b) => b.id === id)
     const node = tree?.nodes.get(id)
     switch (key) {
+      case 'graph-here':
+        return visit('graph/' + (doc ? 'document/' + doc.id : 'book/' + bookId))
+      case 'graph-node':
+        if (node) return visit('graph/' + node.kind + '/' + node.id)
+        return
+      case 'archive-book':
+        if (!selected) return
+        return edit(
+          form(selected.archived ? '取消归档' : '归档知识库',
+            '<p>「' + esc(selected.name) + '」将移到' + (selected.archived ? '常用列表' : '首页的已归档分组') +
+            '，仍可打开、搜索和编辑。</p>', selected.archived ? '取消归档' : '归档'),
+          () => write(() => request('books/archive', { ...ref(selected), archived: !selected.archived }), () => refresh()),
+        )
       case 'ask':
         if (!find('.kb-qa')) return assistant(true)
         return

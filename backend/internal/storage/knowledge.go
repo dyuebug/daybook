@@ -40,8 +40,15 @@ var knowledgeAIDocuments string
 //go:embed migrations/011_knowledge_ai_sessions.sql
 var knowledgeAISessions string
 
+//go:embed migrations/012_knowledge_templates.sql
+var knowledgeTemplates string
+
+//go:embed migrations/013_knowledge_statistics.sql
+var knowledgeStatistics string
+
 var knowledgeMigrations = []string{knowledgeCore, knowledgeHistory, knowledgeAttachments, knowledgePersonal,
-	knowledgeSearch, knowledgeNotes, knowledgeLinks, knowledgeDaily, knowledgeRecycle, knowledgeAIDocuments, knowledgeAISessions}
+	knowledgeSearch, knowledgeNotes, knowledgeLinks, knowledgeDaily, knowledgeRecycle, knowledgeAIDocuments, knowledgeAISessions,
+	knowledgeTemplates, knowledgeStatistics}
 
 func KnowledgeSchemaVersion() int { return len(knowledgeMigrations) }
 

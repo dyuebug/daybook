@@ -53,6 +53,7 @@ export function nodeMenu(node) {
     ${node.kind === 'folder' ? action('new-doc', 'file-plus', '新建文档') + action('new-folder', 'folder-plus', '新建子目录') : ''}
     ${action('rename', 'pencil-line', '重命名')}${action('move', 'folder-input', '移动到…')}
     ${action('copy-node', 'copy', '创建副本')}
+    ${action('graph-node', 'link-2', '知识图谱')}
     ${node.kind === 'document' ? `<button type="button" data-kb="favorite-node" data-id="${esc(node.id)}" disabled>正在读取收藏…</button>` : ''}
     ${action('up', 'chevron-up', '上移')}${action('down', 'chevron-down', '下移')}
     ${action('delete-node', 'trash-2', '移到回收站')}

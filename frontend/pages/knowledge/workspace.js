@@ -7,6 +7,7 @@ export function workspace() {
       ${button('drawer', 'panel-left', '目录', '', false, 'kb-handheld')}
       ${button('left', 'panel-left', '切换目录', '', false, 'kb-desktop')}
       <div class="kb-crumbs"></div>
+      ${button('graph-here', 'link-2', '查看当前知识图谱')}
       <button type="button" data-kb="ask" hidden title="AI 知识助手" aria-label="AI 知识助手">${icon('brain', 17)}</button>
       <button type="button" data-kb="locate" hidden title="定位当前文档" aria-label="定位当前文档">${icon('locate-fixed', 17)}</button>
       ${button('right', 'panel-right', '切换文档大纲', '', false, 'kb-desktop')}

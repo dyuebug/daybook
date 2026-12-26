@@ -46,6 +46,12 @@ func snapshotTables(version int) []string {
 		// 不迁移实例专属的远程模型授权。
 		names = append(names, "kb_ai_book_policies", "kb_ai_sessions", "kb_ai_messages", "kb_ai_message_sources")
 	}
+	if version >= 12 {
+		names = append(names, "kb_templates", "kb_template_favorites", "kb_template_attachments")
+	}
+	if version >= 13 {
+		names = append(names, "kb_book_archives", "kb_edit_coverage", "kb_edit_events")
+	}
 	return names
 }
 
@@ -224,6 +230,7 @@ func validateSnapshot(db *sql.DB) error {
  AND NOT EXISTS(SELECT 1 FROM kb_nodes n LEFT JOIN kb_documents d ON n.id=d.node_id WHERE (n.kind='document')<>(d.node_id IS NOT NULL))
  AND (SELECT count(*) FROM kb_document_edits)=(SELECT count(*) FROM kb_documents)
  AND (SELECT count(*) FROM kb_daily_settings)=1 AND (SELECT count(*) FROM kb_visit_clock)=1
+ AND (SELECT count(*) FROM kb_edit_coverage)=1
  AND NOT EXISTS(SELECT 1 FROM kb_attachments WHERE deleted_at IS NOT NULL)
  AND NOT EXISTS(SELECT 1 FROM kb_versions v JOIN kb_nodes n ON v.node_id=n.id WHERE v.revision>n.revision)
  AND NOT EXISTS(SELECT 1 FROM kb_ai_summaries a JOIN kb_nodes n ON a.node_id=n.id WHERE a.revision>n.revision)
@@ -235,17 +242,20 @@ func validateSnapshot(db *sql.DB) error {
 	if err != nil || !valid {
 		return errArchive
 	}
-	for _, name := range []string{"kb_documents", "kb_versions", "kb_notes"} {
+	for _, name := range []string{"kb_documents", "kb_versions", "kb_notes", "kb_templates"} {
 		if db.QueryRow("SELECT NOT EXISTS(SELECT 1 FROM "+name+" WHERE length(cast(body AS blob))>?)", maxBody).Scan(&valid) != nil || !valid {
 			return errArchive
 		}
 	}
-	for _, name := range []string{"kb_books", "kb_nodes", "kb_tags", "kb_notes", "kb_ai_templates", "kb_ai_sessions"} {
+	for _, name := range []string{"kb_books", "kb_nodes", "kb_tags", "kb_notes", "kb_ai_templates", "kb_ai_sessions", "kb_templates"} {
 		if db.QueryRow("SELECT NOT EXISTS(SELECT 1 FROM "+name+" WHERE length(id) NOT BETWEEN 1 AND 128 OR id GLOB '*[^a-zA-Z0-9_-]*')").Scan(&valid) != nil || !valid {
 			return errArchive
 		}
 	}
 	if err := validateRAGHistory(db); err != nil {
+		return err
+	}
+	if err := validateTemplates(db); err != nil {
 		return err
 	}
 	return validateRelations(db)
@@ -261,7 +271,8 @@ func validateRelations(db *sql.DB) error {
 	_, err = tx.Exec(`CREATE TEMP VIEW refs AS
  SELECT 'd' AS kind,node_id AS owner,0 AS rev,attachment_id,lines FROM kb_document_attachments
  UNION ALL SELECT 'v',node_id,revision,attachment_id,lines FROM kb_version_attachments
- UNION ALL SELECT 'n',note_id,0,attachment_id,lines FROM kb_note_attachments;
+ UNION ALL SELECT 'n',note_id,0,attachment_id,lines FROM kb_note_attachments
+ UNION ALL SELECT 't',template_id,0,attachment_id,lines FROM kb_template_attachments;
  CREATE TEMP VIEW links AS SELECT source_id,byte_offset,target_id,raw,label,section,line,context FROM kb_document_links;
  CREATE TEMP TABLE old_refs AS SELECT * FROM refs;
  CREATE TEMP TABLE old_links AS SELECT * FROM links;
@@ -269,13 +280,15 @@ func validateRelations(db *sql.DB) error {
  DELETE FROM kb_document_attachments;
  DELETE FROM kb_version_attachments;
  DELETE FROM kb_note_attachments;
+ DELETE FROM kb_template_attachments;
  DELETE FROM kb_document_links`)
 	if err != nil {
 		return errArchive
 	}
 	rows, err := tx.Query(`SELECT 'd',node_id,0,body FROM kb_documents WHERE instr(body,'[[')>0 OR instr(body,'assets/')>0
  UNION ALL SELECT 'v',node_id,revision,body FROM kb_versions WHERE instr(body,'assets/')>0
- UNION ALL SELECT 'n',id,0,body FROM kb_notes WHERE instr(body,'assets/')>0`)
+ UNION ALL SELECT 'n',id,0,body FROM kb_notes WHERE instr(body,'assets/')>0
+ UNION ALL SELECT 't',id,0,body FROM kb_templates WHERE instr(body,'assets/')>0`)
 	if err != nil {
 		return errArchive
 	}
@@ -283,7 +296,7 @@ func validateRelations(db *sql.DB) error {
 	for rows.Next() {
 		var kind, id, body string
 		var rev int64
-		if rows.Scan(&kind, &id, &rev, &body) != nil || updateRefs(tx, id, rev, body, kind == "n") != nil {
+		if rows.Scan(&kind, &id, &rev, &body) != nil || updateRefs(tx, id, rev, body, kind) != nil {
 			return errArchive
 		}
 		if kind == "d" && syncLinks(tx, id, body) != nil {
@@ -318,7 +331,7 @@ func applySnapshot(tx *sql.Tx, stage *sql.DB, version int) error {
  WHERE revision=(SELECT revision FROM kb_nodes WHERE id=kb_ai_summaries.node_id)`, now); err != nil {
 		return err
 	}
-	for _, name := range []string{"kb_books", "kb_nodes", "kb_notes", "kb_daily_settings"} {
+	for _, name := range []string{"kb_books", "kb_nodes", "kb_notes", "kb_daily_settings", "kb_templates"} {
 		if _, err := tx.Exec("UPDATE "+name+" SET revision=max(revision+1,?)", now); err != nil {
 			return err
 		}

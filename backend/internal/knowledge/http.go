@@ -20,7 +20,7 @@ func post[P, R any](w http.ResponseWriter, r *http.Request, fn func(*sql.Tx, P) 
 	var p P
 	limit := int64(128 << 10)
 	switch r.URL.Path {
-	case "/api/knowledge/documents/save", "/api/knowledge/documents/create", "/api/knowledge/notes/save":
+	case "/api/knowledge/documents/save", "/api/knowledge/documents/create", "/api/knowledge/notes/save", "/api/knowledge/templates/save":
 		limit = 6*maxBody + (128 << 10) // JSON 控制字符最多展开为六字节
 	case "/api/knowledge/nodes/reorder", "/api/knowledge/pins/reorder":
 		limit = 2 << 20
@@ -45,6 +45,22 @@ func route(w http.ResponseWriter, r *http.Request) (operation, error) {
 	q := r.URL.Query()
 	id := q.Get("id")
 	switch r.Method + " " + r.URL.Path {
+	case "POST /api/knowledge/links/organize":
+		return post(w, r, organizeLink)
+	case "GET /api/knowledge/graph":
+		return graphRoute(r)
+	case "GET /api/knowledge/stats":
+		return statsRoute(r)
+	case "POST /api/knowledge/books/archive":
+		return post(w, r, archiveBook)
+	case "GET /api/knowledge/templates":
+		return listTemplates, nil
+	case "POST /api/knowledge/templates/save":
+		return post(w, r, saveTemplate)
+	case "POST /api/knowledge/templates/delete":
+		return post(w, r, deleteTemplate)
+	case "POST /api/knowledge/templates/favorite":
+		return post(w, r, favoriteTemplate)
 	case "GET /api/knowledge/attachments":
 		return func(tx *sql.Tx) (any, error) { return listAttachments(tx, q) }, nil
 	case "GET /api/knowledge/attachment":
@@ -161,7 +177,7 @@ func replyError(w http.ResponseWriter, err error) {
 		}
 		w.WriteHeader(409)
 		webapi.Reply(w, map[string]string{"error": err.Error(), "code": code})
-	case err == errInput || err == errParent || err == errCycle || err == errDepth:
+	case err == errInput || err == errParent || err == errCycle || err == errDepth || err == errLinkPosition:
 		webapi.Fail(w, 400, err.Error())
 	case err == errSize || err == errRequestSize:
 		webapi.Fail(w, 413, err.Error())

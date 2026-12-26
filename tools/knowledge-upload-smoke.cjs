@@ -77,7 +77,7 @@ async function uploadSmoke(page, { origin, bookId, mobile }) {
     await page.route(upload, (route) => route.abort(), { times: 1 })
     await (await picker('file')).setFiles(text)
     await rows.filter({ hasText: '上传失败' }).waitFor()
-    await rows.getByText('重试').click()
+    await rows.getByRole('button', { name: '重试', exact: true }).click()
   }
   await complete()
   const body = await source.inputValue()

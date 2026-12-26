@@ -100,7 +100,10 @@ async function backupSmoke(page, { origin, mobile, snapshot, waitWrite }) {
   await get('.kb-backups output').filter({ hasText: '已删除' }).waitFor()
   assert.equal(await get('.kb-backups li').count(), 1)
   await page.goto(origin + '/#knowledge/' + book.id + '/' + doc.id)
-  await get('.kb-body').getByText('附件', { exact: true }).first().waitFor()
+  // 元数据就绪后卡片会用原始文件名替换 Markdown 链接文字。
+  const card = get('.kb-body .kb-asset').filter({ hasText: '附件.txt' })
+  const [file] = await Promise.all([page.waitForEvent('download'), card.locator('[data-file=download]').click()])
+  assert.equal(fs.readFileSync(await file.path(), 'utf8'), '附件内容')
   await get('[data-editor=edit]').click()
   await get('.kb-source').fill('恢复后的编辑')
   await get('.kb-source').press('Control+s')

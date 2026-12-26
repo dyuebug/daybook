@@ -344,7 +344,7 @@ func TestBackupOlderSchema(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.close()
-	if s.schema != 9 {
+	if s.schema != storage.KnowledgeSchemaVersion() {
 		t.Fatal("旧备份没有迁移")
 	}
 }

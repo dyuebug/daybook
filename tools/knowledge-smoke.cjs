@@ -195,8 +195,17 @@ async function desktop(page, origin) {
   await conflict(page, origin, doc)
   await page.context().setOffline(true)
   await button(page, 'refresh').click()
-  await page.locator('.kb-status[role=alert]').waitFor()
+  await page.locator('.kb-cached .kb-body ol').waitFor()
+  await page.locator('.kb-cached [data-editor=ai]').click()
+  await page.locator('#toast.visible').filter({ hasText: '请联网' }).waitFor()
+  assert.equal(await page.locator('.kb-writer').count(), 0)
   await page.context().setOffline(false)
+  // 已读文档断网时使用缓存。显式服务错误仍应显示重试入口。
+  const endpoint = origin + '/api/knowledge/document?id=' + doc.id
+  await page.route(endpoint, route => route.fulfill({ status: 503, json: { error: '服务暂不可用' } }), { times: 1 })
+  await button(page, 'refresh').click()
+  await page.locator('.kb-status[role=alert]').waitFor()
+  assert.deepEqual(failures.splice(0), ['503 ' + endpoint])
   await page.locator('.kb-status [data-kb=refresh]').click()
   await page.locator('.kb-body').waitFor()
   await page.locator('#toast.visible').waitFor({ state: 'hidden' })

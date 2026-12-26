@@ -63,8 +63,13 @@ func TestKnowledgeAISettings(t *testing.T) {
 	testutil.Request(t, h, path, "", 403, "Origin", "https://other.invalid")
 	testutil.Request(t, h, path, "", 409, "X-KB-Instance", "stale")
 	testutil.Request(t, remote, path, "", 401)
-	for _, endpoint := range []string{"settings", "test", "generate"} {
+	for _, endpoint := range []string{"settings", "test", "generate", "policy", "session", "retrieve", "ask"} {
+		testutil.Request(t, remote, aiBase+endpoint, "{}", 401)
 		testutil.Request(t, remote, aiBase+endpoint, "{}", 403, "Authorization", "Bearer "+storage.Pref(a.db, "pair"))
+	}
+	for _, endpoint := range []string{"policies", "sessions", "session?id=example"} {
+		testutil.Request(t, remote, aiBase+endpoint, "", 401)
+		testutil.Request(t, remote, aiBase+endpoint, "", 403, "Authorization", "Bearer "+storage.Pref(a.db, "pair"))
 	}
 	if s := knowledgeSettings(t, h, nil); s.Enabled || s.Models == nil || len(s.Models) != 0 || s.Revision != 0 {
 		t.Fatal(s)

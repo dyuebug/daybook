@@ -22,6 +22,8 @@ import { portable } from './portable.js'
 import { importPage } from './import.js'
 import { backups } from './backups.js'
 import { aiSettings } from './ai.js'
+import { mountQA, resumePanel } from './qa.js'
+import { s } from '../../shared/state.js'
 
 // 跨文档定位只传递一次，不把搜索词写入地址或浏览器历史。
 let nextMatch
@@ -36,7 +38,15 @@ export function openKnowledge(view, top, [route, docId, source]) {
     docId = ''
   }
   const routeHash = location.hash
-  let editor, personal
+  let editor, personal, qa
+  function assistant(panel = false) {
+    if (!s.local) throw new Error('仅日序本机可使用知识助手')
+    if (panel && (!editor || editor.pending())) return toast('请先保存文档，再打开知识助手')
+    qa?.close()
+    qa = mountQA({ root, request, overlay, signal, problem, openResult,
+      doc: panel ? doc : null, insert: panel ? editor.answerTarget() : null })
+    return qa.ready
+  }
   const match = docId && nextMatch?.id === docId ? nextMatch.q : ''
   nextMatch = null
   async function request(path, body) {
@@ -70,6 +80,7 @@ export function openKnowledge(view, top, [route, docId, source]) {
     ['export', ['导出 Markdown', portable]],
     ['backups', ['备份与恢复', backups]],
     ['ai', ['AI 设置', aiSettings()]],
+    ['qa', ['AI 知识助手', () => assistant()]],
   ])
   const tool = tools.get(route)
   const bookId = deleted || managing || notebook || tool ? '' : route
@@ -189,6 +200,7 @@ export function openKnowledge(view, top, [route, docId, source]) {
 
   async function refresh(focusId) {
     if (editor && !editor.canLeave()) return
+    qa?.close()
     editor?.close()
     editor = null
     personal = null
@@ -266,6 +278,7 @@ export function openKnowledge(view, top, [route, docId, source]) {
       if (cached) treeBox.replaceChildren()
       else drawTree()
       breadcrumbs(root, book, tree, doc)
+      find('[data-kb=ask]').hidden = !doc || !s.local || !!cached
       if (doc) {
         editor = openEditor(
           root,
@@ -287,6 +300,7 @@ export function openKnowledge(view, top, [route, docId, source]) {
             await current.branch(saved.parentId)
             if (!signal.aborted && current === tree) drawTree()
           },
+          () => personal?.refresh().catch(problem),
         )
         if (!cached) {
           personal = docTools({ root, request, signal, problem, tags, doc, onFavorite })
@@ -296,6 +310,7 @@ export function openKnowledge(view, top, [route, docId, source]) {
           find('.kb-cache-stamp').textContent = '本机缓存 · ' + new Date(cached.cachedAt).toLocaleString('zh-CN')
         }
         if (match && seq === 1) editor.locateText(match)
+        if (!cached && seq === 1 && resumePanel(doc.id)) assistant(true)?.catch(problem)
       } else renderIntro(root, book, tree)
       setReady(true)
       locate()
@@ -419,6 +434,9 @@ export function openKnowledge(view, top, [route, docId, source]) {
     const selected = books.find((b) => b.id === id)
     const node = tree?.nodes.get(id)
     switch (key) {
+      case 'ask':
+        if (!find('.kb-qa')) return assistant(true)
+        return
       case 'mobile-home':
         return visit()
       case 'mobile-notes':

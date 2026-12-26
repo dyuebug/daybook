@@ -1,3 +1,5 @@
+@import './models.css';
+
 .qq-qr {
   display: block;
   width: min(180px, 100%);

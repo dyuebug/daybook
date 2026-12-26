@@ -41,7 +41,7 @@ function channelRow(k, name, state, test, assistant, summary) {
     </div>${state ? feedback : ''}
   </div>`
 }
-export function settings(config, tests, modelService = {}, models = []) {
+export function settings(config, tests) {
   if (!s.local)
     return `<section><h2>已连接电脑端</h2><p>通知、订阅和目标请在电脑上管理。</p>${btn('unpair', '断开配对', 'line')}</section>`
   const status = {
@@ -51,18 +51,8 @@ export function settings(config, tests, modelService = {}, models = []) {
     failed: '最近定时提醒 · 发送失败',
     expired: '最近定时提醒 · 已过期',
   }
-  const provider = modelService.provider || 'ollama'
-  const endpoint = modelService.baseUrl || 'http://127.0.0.1:11434'
   return `<section><h2>每日饮水目标</h2><form id="goal">${field('goal', '目标（mL）', s.goal, 'number', 'min="1" max="50000" required')}<button class="primary">保存目标</button></form></section>
- <section><h2>Agent 助手模型服务</h2><p>配置后，日程与学习问答、图片文字识别共用此模型服务。API Key 保存在本机，不会回显。</p>
- <form id="model-service"><label>服务类型<select name="provider"><option value="ollama" ${provider === 'ollama' ? 'selected' : ''}>Ollama</option><option value="openai" ${provider === 'openai' ? 'selected' : ''}>OpenAI 兼容接口</option></select></label>
- ${field('baseUrl', '服务地址', endpoint, 'url', 'required maxlength="500" placeholder="https://api.example.com/v1"')}
- ${field('model', '模型名称', modelService.model || '', 'text', 'required maxlength="120" autocomplete="off" placeholder="从下拉列表选择或手动填写模型 ID"')}
- <label>已获取的模型<select id="model-choice"><option value="">请选择模型</option>${models.map((name) => `<option value="${esc(name)}" ${name === modelService.model ? 'selected' : ''}>${esc(name)}</option>`).join('')}</select></label><small id="model-list-status" role="status"></small>
- ${field('apiKey', modelService.apiKeySet ? 'API Key（已保存，留空保持不变）' : 'API Key（OpenAI 兼容服务可选）', '', 'password', 'maxlength="2048" autocomplete="new-password"')}
- ${modelService.apiKeySet ? '<label class="check"><input type="checkbox" name="clearAPIKey" value="true">清除已保存的 API Key</label>' : ''}
- <div class="chips"><button class="primary">保存模型服务</button>${btn('model-list', '重新获取模型列表', 'line')}${btn('model-test', '测试连接', 'line')}${modelService.model ? btn('model-clear', '清除设置', 'danger') : ''}</div>
- <small>Ollama 默认使用本机 11434 端口。远程服务须使用 HTTPS，HTTP 仅允许本机地址。OpenAI 兼容服务填写 API 根地址，例如以 /v1 结尾。</small></form></section>
+ <section id="assistant-models" aria-label="Agent 助手模型服务"></section>
  <section><h2>通知渠道</h2><p>提醒会发送到所有已配置的渠道。群成员可见待办、习惯和倒数日的标题，用药仅显示类别。<br>点击「发送测试消息」会立即向该渠道发送一条不含个人记录的消息。</p>
  ${Object.entries(channels)
    .map(([k, name]) =>

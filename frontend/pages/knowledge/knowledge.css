@@ -12,6 +12,8 @@
 @import './persistence.css';
 @import './backups.css';
 @import './ai.css';
+@import './ai-editor.css';
+@import './qa.css';
 @import './recycle.css';
 @import './portable.css';
 @import './import.css';

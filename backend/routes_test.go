@@ -163,6 +163,8 @@ func TestManagementAccess(t *testing.T) {
 	auth := "Bearer " + storage.Pref(db, "pair")
 	for _, tt := range []struct{ path, body string }{
 		{"/api/assistant", ""},
+		{"/api/assistant/models", ""},
+		{"/api/assistant/models", `{"action":"enable","enabled":true,"revision":0}`},
 		{"/api/assistant", `{"action":"configure","agent":"学习"}`},
 		{"/api/assistant", `{"action":"chat","text":"/task 未授权"}`},
 		{"/api/qq/bind", `{"appId":"123","secret":"fake-secret","target":"group"}`},

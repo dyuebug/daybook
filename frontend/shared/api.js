@@ -35,14 +35,15 @@ function request(path, body, { pair, signal } = {}) {
   })
 }
 
-export async function api(path, body, pair = token, signal) {
+export async function api(path, body, pair = token, signal, onDelta) {
   const session = sessionVersion
   const res = await request(path, body, { pair, signal })
   if (res.status === 401) {
     if (session === sessionVersion) forgetKnowledge()
     throw new Error('PAIR')
   }
-  const data = await res.json()
+  const streaming = onDelta && res.ok && res.headers.get('Content-Type')?.startsWith('text/event-stream')
+  const data = streaming ? null : await res.json()
   if (path.startsWith('knowledge/')) {
     if (session !== sessionVersion) throw new Error('登录状态已改变，请重新加载。')
     const instance = res.headers?.get?.('X-KB-Instance')
@@ -51,11 +52,43 @@ export async function api(path, body, pair = token, signal) {
       throw Object.assign(new Error('知识库实例已改变，请保留草稿后刷新。'), { status: 409, code: 'SCOPE_CONFLICT' })
     }
     if (instance) knowledgeInstance = instance
-    if (res.ok && data?.userId && data.instanceId === instance)
+    // 同一登录和实例内保持作用域对象稳定，退出登录或切换实例时仍由 forgetKnowledge 失效。
+    if (res.ok && data?.userId && data.instanceId === instance &&
+        (knowledgeOwner?.userId !== data.userId || knowledgeOwner?.instanceId !== instance))
       knowledgeOwner = { instanceId: instance, userId: data.userId }
   }
   if (!res.ok) throw Object.assign(new Error(data.error || '保存失败，请重试'), { status: res.status, code: data.code })
+  if (streaming) return readGeneration(res.body, onDelta, session)
+  if (onDelta && body?.stream) throw new Error('未收到预期的流式响应')
   return data
+}
+
+// 服务端每条 SSE 事件只有一行 JSON。分块可能落在汉字、换行或事件中间。
+async function readGeneration(body, onDelta, session) {
+  const reader = body.getReader()
+  const decoder = new TextDecoder('utf-8', { fatal: true })
+  let pending = '', text = ''
+  try {
+    while (true) {
+      const chunk = await reader.read()
+      if (session !== sessionVersion) throw new Error('登录状态已改变，请重新加载。')
+      if (chunk.done) throw new Error('生成中断，未收到完成标记')
+      const events = (pending + decoder.decode(chunk.value, { stream: true })).split(/\r?\n\r?\n/)
+      pending = events.pop()
+      for (const event of events) {
+        const parts = /^event: (delta|done|error)\r?\ndata: (.+)$/.exec(event)
+        if (!parts) throw new Error('生成响应格式错误')
+        const payload = JSON.parse(parts[2])
+        if (parts[1] === 'error') throw new Error(payload.error || '生成失败')
+        if (parts[1] === 'done') return { text, usage: payload.usage, ...(payload.turn ? { turn: payload.turn, sessionId: payload.sessionId } : {}) }
+        if (typeof payload.text !== 'string') throw new Error('生成响应格式错误')
+        text += payload.text
+        onDelta(payload.text)
+      }
+    }
+  } finally {
+    reader.cancel().catch(() => {})
+  }
 }
 
 export async function download(path, filename) {

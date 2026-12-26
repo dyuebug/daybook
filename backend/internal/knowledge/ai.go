@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -29,8 +30,9 @@ type aiSelection struct {
 
 type aiInput struct {
 	aiSelection
-	Prompt string
-	Stream *bool
+	Prompt     string
+	Stream     *bool
+	DocumentID string
 }
 
 func aiError(status int, code, message string) *modelapi.Error {
@@ -54,6 +56,9 @@ func (s *AIService) Serve(db *sql.DB, w http.ResponseWriter, r *http.Request) {
 	test := false
 	settings := false
 	switch r.Method + " " + r.URL.Path {
+	case "POST /api/knowledge/ai/retrieve", "POST /api/knowledge/ai/ask":
+		s.serveRAG(db, w, r)
+		return
 	case "GET /api/knowledge/ai/settings":
 		settings = true
 	case "POST /api/knowledge/ai/settings":
@@ -66,7 +71,20 @@ func (s *AIService) Serve(db *sql.DB, w http.ResponseWriter, r *http.Request) {
 	case "POST /api/knowledge/ai/generate":
 		target = &input
 	default:
-		replyError(w, sql.ErrNoRows)
+		op, err := aiDocumentRoute(w, r)
+		if err == sql.ErrNoRows && op == nil {
+			op, err = ragDataRoute(w, r)
+		}
+		if err != nil {
+			replyError(w, err)
+			return
+		}
+		value, err := s.prepare(db, w, r, op, r.URL.Path == "/api/knowledge/ai/policy", nil)
+		if err != nil {
+			aiFailure(w, err)
+			return
+		}
+		webapi.Reply(w, value)
 		return
 	}
 	if target != nil && webapi.Decode(w, r, target) != nil {
@@ -89,7 +107,22 @@ func (s *AIService) Serve(db *sql.DB, w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return nil, err
 		}
-		return state.selectProfile(input.aiSelection)
+		m, err := state.selectProfile(input.aiSelection)
+		if err != nil || input.DocumentID == "" {
+			return m, err
+		}
+		n, err := node(tx, input.DocumentID, false)
+		if err != nil {
+			return nil, err
+		}
+		allowed, err := allowedRAGBooks(tx, m)
+		if err != nil {
+			return nil, err
+		}
+		if n.Kind != "document" || !slices.Contains(allowed, n.BookID) {
+			return nil, aiError(403, "AI_BOOK_DISABLED", "本知识库未授权该模型，请在 AI 知识助手中检查使用权限")
+		}
+		return m, nil
 	}, false, cancel)
 	if err != nil {
 		aiFailure(w, err)
@@ -148,6 +181,12 @@ func (s aiSettings) selectProfile(p aiSelection) (aiProfile, error) {
 	return m, nil
 }
 
+func (m aiProfile) providerConfig() modelapi.Config {
+	return modelapi.Config{Provider: m.Provider, BaseURL: m.BaseURL, Model: m.Model, APIKey: m.APIKey,
+		MaxTokens: m.MaxTokens, ContextLimit: m.ContextLimit, Temperature: &m.Temperature,
+		Timeout: time.Duration(m.TimeoutSeconds) * time.Second, Stream: m.Stream}
+}
+
 func generateAI(ctx context.Context, w http.ResponseWriter, m aiProfile, in aiInput, test bool) {
 	if test {
 		in.Prompt = "OK"
@@ -160,9 +199,7 @@ func generateAI(ctx context.Context, w http.ResponseWriter, m aiProfile, in aiIn
 		aiFailure(w, aiError(400, "AI_CONTEXT", "请输入内容，并为输出预留足够上下文"))
 		return
 	}
-	config := modelapi.Config{Provider: m.Provider, BaseURL: m.BaseURL, Model: m.Model, APIKey: m.APIKey,
-		MaxTokens: m.MaxTokens, ContextLimit: m.ContextLimit, Temperature: &m.Temperature,
-		Timeout: time.Duration(m.TimeoutSeconds) * time.Second, Stream: m.Stream}
+	config := m.providerConfig()
 	var stream aiStream
 	var emit func(string) error
 	if m.Stream && !test {

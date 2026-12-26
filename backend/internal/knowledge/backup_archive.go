@@ -141,7 +141,7 @@ func readBackupInfo(z *zip.Reader) (backupInfo, error) {
 	}
 	defer f.Close()
 	b, err := io.ReadAll(io.LimitReader(f, 8193))
-	if err != nil || len(b) > 8192 || json.Unmarshal(b, &m) != nil || m.Format != backupFormat || m.Version != 1 || m.Schema < 5 || m.Schema > 9 || len(m.Note) > 1024 {
+	if err != nil || len(b) > 8192 || json.Unmarshal(b, &m) != nil || m.Format != backupFormat || m.Version != 1 || m.Schema < 5 || m.Schema > storage.KnowledgeSchemaVersion() || len(m.Note) > 1024 {
 		return m, errArchive
 	}
 	return m, nil

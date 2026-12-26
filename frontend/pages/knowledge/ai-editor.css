@@ -1,0 +1,100 @@
+.kb .kb-editor-bar [data-editor=ai], .kb .kb-format .kb-selection-ai {
+  color: var(--kb-accent);
+  background: var(--kb-soft);
+  font-weight: 600;
+}
+.kb .kb-format .kb-selection-ai { width: 96px; }
+.kb .kb-editor-bar { overflow-x: auto; scrollbar-width: thin; }
+.kb .kb-modes { flex: none; }
+.kb dialog:has(.kb-writer) {
+  width: min(740px, 95vw);
+  padding: 0;
+  overflow: hidden;
+}
+.kb .kb-writer {
+  display: flex;
+  flex-direction: column;
+  max-height: 88vh;
+  max-height: 88dvh;
+  font-size: 14px;
+  line-height: 1.6;
+}
+.kb .kb-writer-head, .kb .kb-writer-actions, .kb .kb-writer-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.kb .kb-writer-head { padding: 10px 16px 10px 22px; border-bottom: 1px solid var(--kb-line); }
+.kb .kb-writer-head > svg { color: var(--kb-accent); }
+.kb .kb-writer h2 { flex: 1; margin: 0; font-size: 17px; }
+.kb .kb-writer-scroll {
+  min-height: 0;
+  padding: 16px 22px 20px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.kb .kb-writer fieldset { min-width: 0; margin: 0 0 10px; padding: 0; border: none; }
+.kb .kb-writer label { margin: 0; font-size: 13px; color: var(--kb-sub); }
+.kb .kb-writer label:first-child { flex: 1.5; }
+.kb .kb-writer :is(select,textarea,input:not([type=checkbox])) {
+  color: var(--kb-text);
+  font-size: 14px;
+  margin: 4px 0 0;
+}
+.kb .kb-writer textarea { line-height: 1.55; }
+.kb .kb-writer summary { color: var(--kb-accent); cursor: pointer; padding: 9px 0; }
+.kb .kb-writer .kb-writer-preview summary { font-size: 13px; color: var(--kb-sub); }
+.kb .kb-writer button { min-height: 36px; padding: 6px 11px; font-size: 14px; }
+.kb .kb-writer .primary { background: #12654e; color: #fff; }
+.kb .kb-writer [data-ai=library] .kb-writer-actions { margin-top: 10px; }
+.kb .kb-writer [data-ai=notice]:not(:empty) { margin-top: 10px; color: var(--kb-sub); }
+.kb .kb-writer [data-ai=notice].kb-writer-error, .kb .kb-writer [data-ai=delete-template] { color: var(--kb-danger); }
+.kb .kb-writer [data-ai=output] { border-top: 1px solid var(--kb-line); margin-top: 14px; padding-top: 10px; }
+.kb .kb-writer [data-ai=diff] { margin-left: auto; color: var(--kb-accent); }
+.kb .kb-writer [data-ai=review] > .kb-writer-actions { gap: 4px; }
+.kb .kb-writer [data-ai=discard] { color: var(--kb-sub); }
+.kb .kb-writer [aria-pressed=true] { background: var(--kb-soft); }
+.kb .kb-writer pre, .kb .kb-writer [data-ai=changes] {
+  margin: 8px 0;
+  padding: 12px;
+  background: var(--kb-bg);
+  border-radius: 9px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 34vh;
+  max-height: 34dvh;
+  overflow: auto;
+  font: 14px/1.75 Consolas, 'Microsoft YaHei UI', monospace;
+  scrollbar-width: thin;
+}
+.kb .kb-writer [data-ai=result]:empty::before { content: '等待模型响应…'; color: var(--kb-sub); }
+.kb .kb-writer [data-ai=candidates] > div {
+  display: grid;
+  grid-template-columns: auto 1fr 4em;
+  align-items: center;
+  gap: 10px;
+}
+.kb .kb-writer input[type=checkbox] { width: 21px; height: 21px; accent-color: var(--kb-accent); }
+.kb .kb-writer [data-ai=suggestions] { border-bottom: 1px solid var(--kb-line); margin-bottom: 8px; padding-bottom: 10px; }
+.kb .kb-writer [data-ai=suggestions] .kb-writer-actions { margin-top: 10px; }
+@media (max-width: 560px), (pointer: coarse) {
+  .kb .kb-writer button, .kb .kb-writer select { min-height: 42px; }
+  .kb .kb-writer :is(select,textarea,input:not([type=checkbox])) { font-size: 16px; }
+}
+@media (max-width: 560px) {
+  .kb dialog:has(.kb-writer) { margin: auto 0 0; width: 100%; max-width: none; max-height: 96dvh; border-radius: 16px 16px 0 0; }
+  .kb .kb-writer { max-height: 95dvh; }
+  .kb .kb-writer-head { padding: 4px 10px 4px 14px; }
+  .kb .kb-writer-scroll { padding: 10px 12px calc(14px + env(safe-area-inset-bottom)); }
+  .kb .kb-writer .kb-writer-row label:first-child { flex-basis: 100%; }
+  .kb .kb-writer-actions { gap: 4px; }
+  .kb .kb-writer [data-ai=budget] { font-size: 12px; }
+  .kb .kb-editor-bar [data-editor=ai] svg { display: none; }
+}
+@media (max-width: 375px) {
+  .kb .kb-editor-bar { padding-inline: 2px; }
+  .kb .kb-editor-bar button { min-width: 38px; padding-inline: 5px; }
+  .kb .kb-editor-bar [data-editor=save] svg { display: none; }
+}

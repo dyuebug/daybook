@@ -95,6 +95,24 @@ func ensureTag(tx *sql.Tx, id string) error {
 	return tx.QueryRow("SELECT 1 FROM kb_tags WHERE id=?", id).Scan(&exists)
 }
 
+// 导入及 AI 确认均按已有规范复用标签，保留原始拼写和颜色。
+func assignTagByName(tx *sql.Tx, nodeID, name, color string) error {
+	var id string
+	err := tx.QueryRow("SELECT id FROM kb_tags WHERE normalized=?", strings.ToLower(strings.TrimSpace(name))).Scan(&id)
+	if err == sql.ErrNoRows {
+		t, e := saveTag(tx, tagInput{Name: name, Color: color})
+		if e != nil {
+			return e
+		}
+		id = t.ID
+	} else if err != nil {
+		return err
+	}
+	enabled := true
+	_, err = setTag(tx, tagLink{nodeID, id, &enabled})
+	return err
+}
+
 func setTag(tx *sql.Tx, p tagLink) (bool, error) {
 	if p.Enabled == nil {
 		return false, errInput

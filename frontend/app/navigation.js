@@ -6,11 +6,12 @@ import { home } from '../pages/home/overview.js'
 import { list } from '../pages/records/list.js'
 import { notebook } from '../pages/notebook/notebook.js'
 import { stats } from '../pages/stats/statistics.js'
+import { mountModels } from '../pages/settings/models.js'
 import { renderSettings } from '../pages/settings/channels.js'
 import { shell } from './shell.js'
 import { ledger, setLedgerPage } from '../pages/ledger/ledger.js'
 
-let closeAssistant, knowledge, sequence = 0
+let closeAssistant, knowledge, models, sequence = 0
 
 // 先并行取数，等确认本次导航仍然有效后再更新共享状态和 DOM。
 export async function render() {
@@ -63,11 +64,8 @@ export async function render() {
       throw e
     }
   } else if (page === 'settings') {
-    const [config, assistant] = s.local
-      ? await Promise.all([api('settings'), api('assistant')])
-      : [{}, {}]
-    const modelService = { ...assistant.modelService, ...s.modelServiceDraft }
-    view = () => renderSettings(config, modelService, s.modelChoices || [])
+    const config = s.local ? await api('settings') : {}
+    view = () => renderSettings(config)
   } else {
     const search = page === 'search'
     const data = await records(s.day, search ? 'all' : page, s.offset, search ? s.q : '')
@@ -79,6 +77,15 @@ export async function render() {
   s.rows = rows
   shell()
   $('#view').innerHTML = view()
+  if (page === 'settings' && s.local) {
+    // 其他设置保存后会重绘页面，保留正在编辑的模型及尚未结束的测试。
+    const slot = $('#assistant-models')
+    if (models?.editing()) slot.replaceWith(models.panel)
+    else {
+      models?.close()
+      models = mountModels(slot)
+    }
+  }
 }
 
 export function navigate(page) {
@@ -89,6 +96,8 @@ export function navigate(page) {
   knowledge?.close()
   knowledge = null
   if (page.startsWith('knowledge/')) page = 'knowledge'
+  models?.close()
+  models = null
   closeAssistant?.()
   closeAssistant = null
   document.body.classList.remove('open')

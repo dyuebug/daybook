@@ -39,6 +39,13 @@ func snapshotTables(version int) []string {
 	if version >= 9 {
 		names = append(names, "kb_recycle_paths")
 	}
+	if version >= 10 {
+		names = append(names, "kb_ai_summaries", "kb_ai_templates")
+	}
+	if version >= 11 {
+		// 不迁移实例专属的远程模型授权。
+		names = append(names, "kb_ai_book_policies", "kb_ai_sessions", "kb_ai_messages", "kb_ai_message_sources")
+	}
 	return names
 }
 
@@ -219,6 +226,9 @@ func validateSnapshot(db *sql.DB) error {
  AND (SELECT count(*) FROM kb_daily_settings)=1 AND (SELECT count(*) FROM kb_visit_clock)=1
  AND NOT EXISTS(SELECT 1 FROM kb_attachments WHERE deleted_at IS NOT NULL)
  AND NOT EXISTS(SELECT 1 FROM kb_versions v JOIN kb_nodes n ON v.node_id=n.id WHERE v.revision>n.revision)
+ AND NOT EXISTS(SELECT 1 FROM kb_ai_summaries a JOIN kb_nodes n ON a.node_id=n.id WHERE a.revision>n.revision)
+ AND (SELECT count(*) FROM kb_ai_templates)<=100
+ AND NOT EXISTS(SELECT 1 FROM kb_ai_message_sources GROUP BY message_id HAVING count(*)<>max(number))
  AND NOT EXISTS(SELECT 1 FROM kb_daily_notes WHERE date(day) IS NOT day)
  AND NOT EXISTS(SELECT 1 FROM kb_document_links l JOIN kb_documents d ON d.node_id=l.source_id
  WHERE byte_offset<0 OR length(raw)<5 OR substr(cast(d.body AS blob),byte_offset+1,length(cast(raw AS blob)))<>cast(raw AS blob))`).Scan(&valid)
@@ -230,10 +240,13 @@ func validateSnapshot(db *sql.DB) error {
 			return errArchive
 		}
 	}
-	for _, name := range []string{"kb_books", "kb_nodes", "kb_tags", "kb_notes"} {
+	for _, name := range []string{"kb_books", "kb_nodes", "kb_tags", "kb_notes", "kb_ai_templates", "kb_ai_sessions"} {
 		if db.QueryRow("SELECT NOT EXISTS(SELECT 1 FROM "+name+" WHERE length(id) NOT BETWEEN 1 AND 128 OR id GLOB '*[^a-zA-Z0-9_-]*')").Scan(&valid) != nil || !valid {
 			return errArchive
 		}
+	}
+	if err := validateRAGHistory(db); err != nil {
+		return err
 	}
 	return validateRelations(db)
 }
@@ -299,12 +312,20 @@ func applySnapshot(tx *sql.Tx, stage *sql.DB, version int) error {
 		return err
 	}
 	// 保留历史修订号，当前修订号前移；跨重启的旧请求还必须通过新实例标识校验。
+	now := time.Now().UnixMilli()
+	// 仅当摘要对应备份里的当前正文时同步前移。过期摘要继续保留旧修订号。
+	if _, err := tx.Exec(`UPDATE kb_ai_summaries SET revision=max(revision+1,?)
+ WHERE revision=(SELECT revision FROM kb_nodes WHERE id=kb_ai_summaries.node_id)`, now); err != nil {
+		return err
+	}
 	for _, name := range []string{"kb_books", "kb_nodes", "kb_notes", "kb_daily_settings"} {
-		if _, err := tx.Exec("UPDATE "+name+" SET revision=max(revision+1,?)", time.Now().UnixMilli()); err != nil {
+		if _, err := tx.Exec("UPDATE "+name+" SET revision=max(revision+1,?)", now); err != nil {
 			return err
 		}
 	}
-	if _, err := tx.Exec(`UPDATE kb_books SET tree_revision=revision+tree_revision;
+	// 删除旧策略时外键级联清空授权。恢复时保留 deny，远程使用须在目标端重新授权。
+	if _, err := tx.Exec(`UPDATE kb_ai_book_policies SET mode='local' WHERE mode='selected';
+ UPDATE kb_books SET tree_revision=revision+tree_revision;
  UPDATE kb_scope SET instance_id='restored-'||lower(hex(randomblob(16))) WHERE id=1`); err != nil {
 		return err
 	}

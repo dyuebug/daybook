@@ -54,6 +54,10 @@ type workspace struct {
 
 // ServeHTTP 只在路由层完成本机权限校验后调用。操作成功时返回最新工作台。
 func (a *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == "/api/assistant/models" {
+		a.serveModels(w, r)
+		return
+	}
 	out := workspace{Agents: profiles, Commands: commands}
 	var err error
 	if r.Method == "POST" {
@@ -104,15 +108,7 @@ func (a *Service) applyAction(ctx context.Context, in input, out *workspace) err
 		if c.APIKey == "" && !in.ClearAPIKey {
 			c.APIKey = "__KEEP__"
 		}
-		if err := a.saveModelService(c); err != nil {
-			return err
-		}
-		s, err := a.readState()
-		if err != nil {
-			return err
-		}
-		s.Model = c.Model
-		return a.saveSession(s, nil)
+		return a.saveModelService(c)
 	case "model-test":
 		s, err := a.readState()
 		if err != nil {
@@ -122,7 +118,7 @@ func (a *Service) applyAction(ctx context.Context, in input, out *workspace) err
 		return err
 	case "model-list":
 		c := modelServiceConfig{Provider: in.Provider, BaseURL: in.BaseURL, Model: in.Model, APIKey: in.APIKey}
-		if c.APIKey == "" {
+		if c.APIKey == "" && !in.ClearAPIKey {
 			previous, err := a.readModelService(c.Model)
 			if err == nil && previous.Provider == c.Provider && previous.BaseURL == strings.TrimRight(strings.TrimSpace(c.BaseURL), "/") {
 				c.APIKey = previous.APIKey
@@ -135,15 +131,13 @@ func (a *Service) applyAction(ctx context.Context, in input, out *workspace) err
 		out.Models = models
 		return nil
 	case "model-service-clear":
-		if _, err := a.DB.Exec("DELETE FROM prefs WHERE key='assistant.model-service'"); err != nil {
-			return err
-		}
-		s, err := a.readState()
-		if err != nil {
-			return err
-		}
-		s.Model = ""
-		return a.saveSession(s, nil)
+		_, err := a.changeModels(ctx, func(set *modelSet) error {
+			if set.ID == "" {
+				return nil
+			}
+			return set.apply(modelAction{Action: "delete", ID: set.ID})
+		})
+		return err
 	case "task":
 		if in.Time != "" && in.Date+" "+in.Time <= time.Now().Format("2006-01-02 15:04") {
 			return errors.New("提醒时间已过")

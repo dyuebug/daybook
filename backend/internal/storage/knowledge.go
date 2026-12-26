@@ -34,8 +34,16 @@ var knowledgeDaily string
 //go:embed migrations/009_knowledge_recycle.sql
 var knowledgeRecycle string
 
+//go:embed migrations/010_knowledge_ai_documents.sql
+var knowledgeAIDocuments string
+
+//go:embed migrations/011_knowledge_ai_sessions.sql
+var knowledgeAISessions string
+
 var knowledgeMigrations = []string{knowledgeCore, knowledgeHistory, knowledgeAttachments, knowledgePersonal,
-	knowledgeSearch, knowledgeNotes, knowledgeLinks, knowledgeDaily, knowledgeRecycle}
+	knowledgeSearch, knowledgeNotes, knowledgeLinks, knowledgeDaily, knowledgeRecycle, knowledgeAIDocuments, knowledgeAISessions}
+
+func KnowledgeSchemaVersion() int { return len(knowledgeMigrations) }
 
 // OpenKnowledgeStage 仅在新建的临时目录中按内嵌迁移创建逻辑恢复库，不加载外来数据库。
 func OpenKnowledgeStage(path string, version int) (*sql.DB, error) {

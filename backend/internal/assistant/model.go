@@ -23,13 +23,25 @@ func (a *Service) askModel(ctx context.Context, model string, lines []modelLine)
 	if !modelapi.ValidModelID(model) {
 		return "", errors.New("请先在设置中配置 Agent 助手模型服务")
 	}
-	service, err := a.readModelService(model)
+	set, err := readModels(a.DB, model)
 	if err != nil {
 		return "", err
 	}
-	c := modelapi.Config{Provider: service.Provider, BaseURL: service.BaseURL, Model: service.Model, MaxTokens: 1200, Timeout: 85 * time.Second}
-	if service.Provider == "openai" {
-		c.APIKey = service.APIKey
+	if set.Disabled || set.Model == "" {
+		return "", errors.New("助手模型服务已关闭")
+	}
+	c := set.config()
+	if set.Revision == 0 {
+		// 旧服务没有上下文配置，继续沿用服务端原有窗口。
+		c.ContextLimit = 0
+	} else {
+		budget := c.ContextLimit - c.MaxTokens
+		for _, line := range lines {
+			budget -= len(line.Content) + 16
+		}
+		if budget < 0 {
+			return "", errors.New("消息和参考资料超出模型上下文，请缩短消息或调整上下文限制")
+		}
 	}
 	result, err := modelapi.Generate(ctx, a.modelTransport, c, lines, nil)
 	return strings.TrimSpace(result.Text), err

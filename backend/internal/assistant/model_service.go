@@ -9,9 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"daybook/backend/internal/credentials"
 	"daybook/backend/internal/modelapi"
-	"daybook/backend/internal/storage"
 )
 
 type modelServiceConfig = modelapi.Connection
@@ -58,7 +56,13 @@ func (a *Service) fetchModels(ctx context.Context, c modelServiceConfig) ([]stri
 		return nil, errors.New("模型服务未响应，请检查地址、凭据和网络后重试")
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
+	switch resp.StatusCode {
+	case 401, 403:
+		return nil, errors.New("模型列表认证失败，请检查 API Key 和权限")
+	case 429:
+		return nil, errors.New("获取模型列表过于频繁，请稍后重试")
+	case http.StatusOK:
+	default:
 		return nil, errors.New("模型服务拒绝了模型列表请求，请检查 API Key 和地址")
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 512<<10))
@@ -102,13 +106,14 @@ func (a *Service) fetchModels(ctx context.Context, c modelServiceConfig) ([]stri
 }
 
 func (a *Service) readModelService(model string) (modelServiceConfig, error) {
-	c := modelServiceConfig{Provider: "ollama", BaseURL: defaultOllamaURL, Model: model}
-	if raw := storage.Pref(a.DB, "assistant.model-service"); raw != "" {
-		if err := credentials.Decode(raw, &c); err != nil || !validModelService(c) {
-			return modelServiceConfig{}, errors.New("模型服务配置无效，请在设置中重新保存")
-		}
+	set, err := readModels(a.DB, model)
+	if err != nil {
+		return modelServiceConfig{}, err
 	}
-	return c, nil
+	if set.Disabled || set.ID == "" {
+		return modelServiceConfig{Provider: "ollama", BaseURL: defaultOllamaURL}, nil
+	}
+	return set.Connection, nil
 }
 
 func (a *Service) saveModelService(c modelServiceConfig) error {
@@ -121,21 +126,21 @@ func (a *Service) saveModelService(c modelServiceConfig) error {
 	if !validModelService(c) {
 		return errors.New("请检查服务类型、HTTPS 或本机地址、模型名称和 API Key")
 	}
-	if c.APIKey == "__KEEP__" {
-		previous, err := a.readModelService(c.Model)
-		if err != nil {
-			return err
+	// 旧客户端仅编辑默认模型，不覆盖备用配置或已设置的高级参数。
+	_, err := a.changeModels(context.Background(), func(set *modelSet) error {
+		keep := c.APIKey == "__KEEP__"
+		if keep {
+			c.APIKey = ""
 		}
-		c.APIKey = previous.KeyFor(c.Provider, c.BaseURL)
-		if previous.APIKey != "" && c.APIKey == "" {
-			return errors.New("更换服务地址或类型时，请重新输入 API Key 或勾选清除已保存的 API Key")
+		m := legacyProfile(c)
+		if set.ID != "" {
+			m.modelOptions = set.modelOptions
+		} else {
+			m.ID = ""
 		}
-	}
-	raw, err := credentials.Encode(c)
-	if err != nil {
-		return err
-	}
-	_, err = a.DB.Exec("INSERT OR REPLACE INTO prefs VALUES('assistant.model-service',?)", raw)
+		change := modelAction{Action: "save", Model: &modelEdit{modelProfile: m, ClearAPIKey: !keep && m.APIKey == ""}, ConfirmRemote: true}
+		return set.apply(change)
+	})
 	return err
 }
 

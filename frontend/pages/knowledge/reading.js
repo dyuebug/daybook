@@ -138,12 +138,25 @@ export function reading(root, { id, instanceId, userId }, overlay, signal) {
     const normalized = label.trim().toLowerCase()
     return jumpTo(headings.find((h) => h.textContent.trim().toLowerCase() === normalized))
   }
-  function locate(q) {
+  function locate(q, after) {
     if (!q) return
+    if (typeof q === 'object') {
+      const label = q.section?.split(' / ').at(-1)
+      const heading = label && headings.find((h) => h.textContent.trim() === label)
+      if (heading) jumpTo(heading)
+      // 先找原文，再尝试跨 Markdown 标记的短句。找不到时保留章节定位。
+      const lines = q.text.split('\n').map((line) => line.trim()).filter(Boolean)
+      const phrases = lines.flatMap((line) => line.split(/[*_\x60|[\]]+/)).map((v) => v.trim())
+      for (const word of [...lines.slice(0, 2), ...phrases.filter((v) => v.length > 2).slice(0, 3)]) {
+        if (locate(word.slice(0, 80), heading)) return true
+      }
+      return
+    }
     const word = q.toLowerCase()
     const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT)
     let node
     while ((node = walker.nextNode())) {
+      if (after && !(after.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING)) continue
       const start = node.data.toLowerCase().indexOf(word)
       if (start < 0 || start + q.length > node.length) continue
       const range = document.createRange()
@@ -154,7 +167,7 @@ export function reading(root, { id, instanceId, userId }, overlay, signal) {
       touched = true
       preview.scrollTop += box.top - preview.getBoundingClientRect().top - preview.clientHeight / 3
       scroll()
-      return
+      return true
     }
   }
   function jump(event) {

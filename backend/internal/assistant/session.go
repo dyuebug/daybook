@@ -64,7 +64,14 @@ func (a *Service) run(ctx context.Context, in input, source string, first bool) 
 		}
 		s.Agent, s.Welcome = in.Agent, strings.TrimSpace(in.Welcome)
 		if in.Model != "" {
-			s.Model = in.Model
+			// 兼容仅指定本机 Ollama 名称的旧客户端，不允许绕过模型设置开关。
+			set, err := readModels(a.DB, "")
+			if err != nil {
+				return "", err
+			}
+			if set.Revision == 0 && (set.ID == "" || set.Provider == "ollama" && set.BaseURL == defaultOllamaURL) {
+				s.Model = in.Model
+			}
 		}
 		return "", a.saveSession(s, nil)
 	}

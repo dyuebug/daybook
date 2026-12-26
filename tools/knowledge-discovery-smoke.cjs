@@ -135,7 +135,9 @@ async function discoverySmoke(page, { origin, bookId, mobile, snapshot, waitWrit
   else await search.press('Escape')
   await panel.waitFor({ state: 'hidden' })
   await get('[data-kb=shelf]').first().click()
-  await page.evaluate((id) => localStorage.removeItem('daybook.kb.progress.' + id), id)
+  const scope = await (await page.request.get(origin + '/api/knowledge/scope', { headers: { 'X-Daybook': '1' } })).json()
+  const progress = ['daybook.kb.progress', scope.instanceId, scope.userId, id].join('.')
+  await page.evaluate(key => localStorage.removeItem(key), progress)
   await get('[data-home=open][data-id="' + id + '"]').click()
   await page.waitForFunction(() => document.querySelector('.kb-preview')?.scrollTop > 100)
   await get('[data-kb=shelf]').first().click()
@@ -162,9 +164,15 @@ async function discoverySmoke(page, { origin, bookId, mobile, snapshot, waitWrit
   await get('.kb-tag-change').waitFor({ state: 'hidden' })
   await close()
   await get('[data-list=recent]').click()
+  await page.evaluate(key => {
+    if (!localStorage.getItem(key)) throw new Error('没有恢复本机进度')
+    localStorage.setItem('daybook.kb.progress.other.user.example', 'keep')
+  }, progress)
   page.once('dialog', (dialog) => dialog.accept())
   await get('[data-home=clear]').click()
   await get('.kb-home-list p').waitFor()
+  assert.equal(await page.evaluate(key => localStorage.getItem(key), progress), null)
+  assert.equal(await page.evaluate(() => localStorage.getItem('daybook.kb.progress.other.user.example')), 'keep')
   await get('[data-list=edited]').click()
   const [reopened] = await Promise.all([
     waitWrite(page, 'recent/visit'),

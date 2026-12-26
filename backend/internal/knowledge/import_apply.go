@@ -204,18 +204,7 @@ func (s *importSource) insertNodes(tx *sql.Tx, p *importPlan, opt importOptions)
 func importMetadata(tx *sql.Tx, step importStep) error {
 	enabled := true
 	for _, tag := range step.source.Tags {
-		var tagID string
-		err := tx.QueryRow("SELECT id FROM kb_tags WHERE normalized=?", strings.ToLower(strings.TrimSpace(tag.Name))).Scan(&tagID)
-		if err == sql.ErrNoRows {
-			t, e := saveTag(tx, tagInput{Name: tag.Name, Color: tag.Color})
-			if e != nil {
-				return e
-			}
-			tagID = t.ID
-		} else if err != nil {
-			return err
-		}
-		if _, err = setTag(tx, tagLink{step.Target, tagID, &enabled}); err != nil {
+		if err := assignTagByName(tx, step.Target, tag.Name, tag.Color); err != nil {
 			return err
 		}
 	}

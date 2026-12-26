@@ -1,5 +1,6 @@
 import { esc, icon } from '../../shared/ui.js'
 import { s } from '../../shared/state.js'
+import { knowledgeScope } from '../../shared/api.js'
 import { form } from './forms.js'
 import { shelf, star } from './shelf.js'
 import { fileSize } from './viewer.js'
@@ -169,7 +170,8 @@ export function home(options) {
         <button data-kb="export">${icon('download',16)}导出</button>
         <button data-kb="recycle">${icon('trash-2',16)}回收站</button>
         <button data-kb="backups">${icon('clock-3',16)}备份与恢复</button>
-        ${s.local ? `<button data-kb="ai">${icon('settings',16)}AI 设置</button>` : ''}
+        ${s.local ? `<button data-kb="qa">${icon('brain',16)}AI 知识助手</button>
+        <button data-kb="ai">${icon('settings',16)}AI 设置</button>` : ''}
       </nav>
       ${shelf(books, false, favorites)}`
     showList()
@@ -216,7 +218,20 @@ export function home(options) {
       }
       case 'clear':
         if (!confirm('清空所有最近访问记录和阅读进度？文档、收藏和置顶都会保留。')) return
-        return write(() => request('recent/clear', {}))
+        return write(async () => {
+          const scope = knowledgeScope()
+          await request('recent/clear', {})
+          // 清空后再次打开文档时，不能把旧的本机进度当作首次访问位置提交。
+          if (!scope) return
+          const prefix = ['daybook.kb.progress', scope.instanceId, scope.userId, ''].join('.')
+          try {
+            for (const key of Object.keys(localStorage)) {
+              if (key.startsWith(prefix)) localStorage.removeItem(key)
+            }
+          } catch {
+            throw new Error('服务端记录已清空，但浏览器未允许清理本机阅读进度。')
+          }
+        })
     }
   }
   panel.onclick = (event) => {

@@ -92,7 +92,7 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 			"today": now.Format(time.DateOnly), "clock": now.Format("15:04"), "local": a.local, "goal": goal,
 			"ledgerPrivacy": privacy, "ledgerPrecision": precision,
 		})
-	case "GET /api/assistant", "POST /api/assistant":
+	case "GET /api/assistant", "POST /api/assistant", "GET /api/assistant/models", "POST /api/assistant/models":
 		if !a.local {
 			webapi.Fail(w, 403, "请在电脑端管理助手")
 			return

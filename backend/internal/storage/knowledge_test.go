@@ -127,14 +127,16 @@ func TestKnowledgeUpgradeFromSearch(t *testing.T) {
 				UPDATE kb_daily_settings SET book_id='b',timezone='Asia/Shanghai',revision=2 WHERE id=1`)
 		}
 		var ok bool
-		err = db.QueryRow(`SELECT (SELECT count(*) FROM kb_migrations)=9
+		err = db.QueryRow(`SELECT (SELECT count(*) FROM kb_migrations)=?
+			AND NOT EXISTS(SELECT 1 FROM kb_ai_summaries)
+			AND NOT EXISTS(SELECT 1 FROM kb_ai_templates)
 			AND (SELECT count(*) FROM kb_link_pending)=1
 			AND EXISTS(SELECT 1 FROM kb_link_pending p JOIN kb_nodes n ON n.id=p.node_id
 				JOIN kb_documents d USING(node_id) JOIN kb_document_tags t USING(node_id) JOIN kb_favorites f USING(node_id)
 				WHERE n.id='d' AND n.revision=8 AND d.body='参考[[目标]]' AND t.tag_id='t')
 			AND EXISTS(SELECT 1 FROM kb_daily_settings WHERE book_id='b' AND timezone='Asia/Shanghai' AND revision=2)
 			AND EXISTS(SELECT 1 FROM kb_notes WHERE body='新笔记')
-			AND NOT EXISTS(SELECT 1 FROM pragma_foreign_key_check)`).Scan(&ok)
+			AND NOT EXISTS(SELECT 1 FROM pragma_foreign_key_check)`, KnowledgeSchemaVersion()).Scan(&ok)
 		if err != nil || !ok {
 			t.Fatalf("第 %d 次升级异常 ok=%v err=%v", pass+1, ok, err)
 		}
@@ -253,14 +255,14 @@ func TestKnowledgeAttachmentsUpgradeFromV2(t *testing.T) {
 			t.Fatal(err)
 		}
 		var ok bool
-		err = db.QueryRow(`SELECT (SELECT count(*) FROM kb_migrations)=9
+		err = db.QueryRow(`SELECT (SELECT count(*) FROM kb_migrations)=?
 			AND EXISTS(SELECT 1 FROM kb_scope WHERE user_id='owner' AND instance_id='local')
 			AND EXISTS(SELECT 1 FROM kb_documents WHERE body='原文')
 			AND EXISTS(SELECT 1 FROM kb_versions WHERE body='旧文')
 			AND NOT EXISTS(SELECT 1 FROM kb_attachments)
 			AND NOT EXISTS(SELECT 1 FROM kb_document_attachments)
 			AND NOT EXISTS(SELECT 1 FROM kb_version_attachments)
-			AND NOT EXISTS(SELECT 1 FROM kb_removed_attachments)`).Scan(&ok)
+			AND NOT EXISTS(SELECT 1 FROM kb_removed_attachments)`, KnowledgeSchemaVersion()).Scan(&ok)
 		db.Close()
 		if err != nil || !ok {
 			t.Fatalf("迁移或重启未保留 v2 数据: %v", err)

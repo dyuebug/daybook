@@ -13,6 +13,8 @@ import { bindUploads, sendAttachment } from './uploads.js'
 import { reading } from './reading.js'
 import { fitKeyboard } from './keyboard.js'
 import { bindLinks } from './links.js'
+import { bindWriter } from './ai-editor.js'
+import { checkOriginal, prepareChange } from './ai-apply.js'
 
 const modes = {
   read: ['book-open', '阅读'],
@@ -31,6 +33,7 @@ function layout(id) {
         .map(([key, args]) => control(key, ...args))
         .join('')}
     </div>
+    ${control('ai', 'brain', 'AI')}
     ${control('history', 'clock-3', '历史版本', false)}
     ${control('outline', 'list-tree', '查看文档大纲', false)}
     ${control('fullscreen', 'maximize-2', '全屏阅读', false)}
@@ -71,7 +74,7 @@ function layout(id) {
   <div class="kb-editor-info"><span>Markdown</span><span class="kb-count"></span><span class="kb-save-state" role="status"></span></div>`
 }
 
-export function openEditor(root, doc, request, overlay, onSaved, visit, onLinkedCreate) {
+export function openEditor(root, doc, request, overlay, onSaved, visit, onLinkedCreate, refreshTags) {
   const controller = new AbortController()
   const { signal } = controller
   const reader = root.querySelector('.kb-reader')
@@ -450,6 +453,16 @@ export function openEditor(root, doc, request, overlay, onSaved, visit, onLinked
     }
   }
 
+  const writerEditor = {
+    bar, source, title, reader, signal, request, overlay, visit, pending, refreshTags,
+    current: () => doc,
+    composing: () => composing,
+    save: () => queue.flush(),
+    edit: () => {
+      if (mode !== 'split') switchMode('edit')
+    },
+  }
+  const writer = bindWriter(writerEditor)
   bindFormat(bar, source, signal, () => composing)
   fitKeyboard(reader, source, signal, () => composing)
   reader.addEventListener(
@@ -489,6 +502,11 @@ export function openEditor(root, doc, request, overlay, onSaved, visit, onLinked
       const key = e.target.closest('[data-editor]')?.dataset.editor
       if (!key || composing || bar.inert) return
       if (key === 'save' || key === 'retry') queue.flush()
+      else if (key === 'ai') {
+        if (full && overlay.popView('fullscreen', () => { if (!signal.aborted) writer() })) return
+        if (full) setFull(false)
+        writer()
+      }
       else if (key === 'source-copy') {
         copySource(source.value, false).then((ok) => {
           if (ok && !signal.aborted) toast('已复制 Markdown 源码')
@@ -586,6 +604,16 @@ export function openEditor(root, doc, request, overlay, onSaved, visit, onLinked
   panel.scan()
   return {
     pending,
+    answerTarget() {
+      const snapshot = { doc, title: title.value, body: source.value, start: source.selectionStart, end: source.selectionEnd }
+      const kind = mode === 'read' ? 'append' : 'insert'
+      return async (result, close) => {
+        const position = kind === 'append' ? '文档末尾' : '打开助手时的光标处'
+        if (!confirm('将回答写入「' + doc.title + '」的' + position + '并保存？')) return
+        await checkOriginal(writerEditor, snapshot)
+        close(() => prepareChange(writerEditor, { ...snapshot, result }, kind))
+      }
+    },
     locateText(q) {
       if (composing) return
       if (mode !== 'read') switchMode('read')

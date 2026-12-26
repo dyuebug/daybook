@@ -9,7 +9,8 @@ import { search } from '../pages/records/list.js'
 import { writer, writingSession } from '../pages/notebook/writer.js'
 import { saveSettings, settingsAction, tests } from '../pages/settings/channels.js'
 import { closeBinding, error, modal, show, toast } from './dialog.js'
-import { activeNotebook, go, navigate, render } from './navigation.js'
+import { activeCounts, activeNotebook, go, navigate, render } from './navigation.js'
+import { countEvents } from '../pages/countdown/api.js'
 import { bookAction, canLeave, changeMonth, dirty, edited, financialForm, ledgerAction, ledgerSubmit, openMoney } from '../pages/ledger/ledger.js'
 
 let editing, writing
@@ -34,6 +35,11 @@ async function update(path, body, msg) {
 }
 
 function openEditor(k, r = {}) {
+  if (k === 'count') {
+    editing = undefined
+    if (!r.id && activeCounts()) return activeCounts().create()
+    return import('../pages/countdown/page.js').then(({ editCount }) => editCount(r.id, render))
+  }
   if (['expense','income'].includes(k)) return openMoney(k, r, render)
   editing = { kind: k, ...r }
   if (k === 'note') {
@@ -139,7 +145,11 @@ async function action(act) {
     case 'search':
       return show(search())
     case 'alerts': {
-      const rows = (await records(s.today)).filter((r) => r.remind && !r.done)
+      const [day, events, { todayReminders }] = await Promise.all([
+        records(s.today), countEvents(), import('../pages/countdown/page.js'),
+      ])
+      const rows = day.filter(r => r.kind !== 'count' && r.remind && !r.done)
+        .concat(todayReminders(events)).sort((a, b) => a.time.localeCompare(b.time))
       if (modal.open) return
       show(
         dialog(
@@ -265,5 +275,7 @@ async function refresh() {
   await render()
 }
 window.addEventListener('focus', () => refresh().catch(error))
-setInterval(() => refresh().catch(error), 60000)
+setInterval(() => {
+  if (!activeCounts()) refresh().catch(error)
+}, 60000)
 init().catch(error)

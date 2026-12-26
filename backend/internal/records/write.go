@@ -22,6 +22,9 @@ func save(db *sql.DB, r *Record, keepTag bool) error {
 		return saveNote(db, r, keepTag)
 	}
 	r.Updated = time.Now().Unix()
+	if r.Kind == "count" && r.ID != 0 {
+		return saveLegacyCountdown(db, r, keepTag)
+	}
 	if r.Kind == "income" || r.Kind == "expense" {
 		t, e := finance.SaveRecord(db, r.ID, finance.Transaction{Type: r.Kind, Date: r.Date, Time: r.Time, Title: r.Title, Amount: strconv.FormatFloat(r.Amount, 'f', -1, 64), Note: r.Body}, r.Tag)
 		if e == nil {

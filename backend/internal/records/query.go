@@ -76,6 +76,9 @@ func list(db *sql.DB, f Filter, direction, tag string) ([]Record, error) {
 		q += "kind=?"
 		args = append(args, f.Kind)
 	}
+	if f.Kind == "" || f.Kind == "all" || f.Kind == "count" {
+		q += " AND (kind!='count' OR NOT EXISTS (SELECT 1 FROM countdown_meta c WHERE c.record_id=id AND c.archived=1))"
+	}
 	if f.FolderID != nil {
 		if f.Kind != "note" || *f.FolderID < 0 {
 			return nil, errors.New("文件夹筛选条件无效")
@@ -130,7 +133,8 @@ func Metrics(db *sql.DB, from, to string) ([]Metric, error) {
 	query := `WITH RECURSIVE days(d) AS (SELECT ?1 UNION ALL SELECT date(d,'+1 day') FROM days WHERE d<?2)
  SELECT date,kind,count(*),sum(done),
  CASE WHEN kind IN ('expense','income') THEN sum(minor)/100.0 ELSE sum(amount) END,
- sum(distance),sum(kcal) FROM ` + recordSource(db) + ` WHERE date BETWEEN ?1 AND ?2 AND kind!='habit' GROUP BY date,kind
+ sum(distance),sum(kcal) FROM ` + recordSource(db) + ` WHERE date BETWEEN ?1 AND ?2 AND kind!='habit'
+ AND (kind!='count' OR NOT EXISTS (SELECT 1 FROM countdown_meta c WHERE c.record_id=id AND c.archived=1)) GROUP BY date,kind
  UNION ALL SELECT d,'habit',count(*),(SELECT count(*) FROM checks WHERE date=d),0,0,0 FROM days JOIN records ON kind='habit' AND date<=d GROUP BY d`
 	return storage.Query(db, query, func(rows *sql.Rows, m *Metric) error {
 		return rows.Scan(&m.Date, &m.Kind, &m.N, &m.Done, &m.Amount, &m.Distance, &m.Kcal)

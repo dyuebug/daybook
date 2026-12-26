@@ -52,7 +52,10 @@ func ServeFeed(db *sql.DB, w http.ResponseWriter, r *http.Request) {
 func calendarBatch(ctx context.Context, db *sql.DB, after, last int64) ([]Event, int64, error) {
 	const size = 128
 	// 订阅链接可能分享给第三方，不发布账目及其发生时间。
-	rows, err := db.QueryContext(ctx, "SELECT id,kind,title,date,time,updated,done FROM records WHERE id>? AND id<=? AND kind NOT IN ('expense','income') ORDER BY id LIMIT ?", after, last, size)
+	rows, err := db.QueryContext(ctx, `SELECT id,kind,title,date,time,updated,done FROM records
+ WHERE id>? AND id<=? AND kind NOT IN ('expense','income')
+ AND NOT EXISTS(SELECT 1 FROM countdown_meta WHERE record_id=records.id AND archived=1)
+ ORDER BY id LIMIT ?`, after, last, size)
 	if err != nil {
 		return nil, after, err
 	}

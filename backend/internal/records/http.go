@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"daybook/backend/internal/finance"
@@ -13,6 +14,10 @@ import (
 
 // ServeHTTP 处理本机和配对设备共用的记录接口。
 func ServeHTTP(db *sql.DB, w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == "/api/countdowns" || strings.HasPrefix(r.URL.Path, "/api/countdowns/") {
+		serveCountdowns(db, w, r)
+		return
+	}
 	q := r.URL.Query()
 	var result any
 	var err error

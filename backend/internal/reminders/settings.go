@@ -21,7 +21,7 @@ func (a *Service) settings() (map[string]any, error) {
  coalesce(last.date||' '||last.time,''),coalesce(last.attempts,0),coalesce(p.value,'')
  FROM channels c
  LEFT JOIN deliveries last ON last.rowid=(
-   SELECT d.rowid FROM deliveries d JOIN records r ON r.id=d.record
+   SELECT d.rowid FROM deliveries d JOIN records r ON r.id=d.record ` + reminderMeta + `
    WHERE d.channel=c.kind AND d.state!='cancelled' AND (d.state!='queued' OR (` + eligibleReminder + `))
    ORDER BY d.date DESC,d.time DESC,d.state='failed' DESC,d.state='queued' DESC,d.record DESC LIMIT 1)
  LEFT JOIN prefs p ON last.state IN ('failed','queued') AND

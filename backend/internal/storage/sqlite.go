@@ -41,13 +41,19 @@ CREATE INDEX IF NOT EXISTS by_delivery ON deliveries(state,next);
 //go:embed migrations/001_record_notes.sql
 var recordNotes string
 
-func initRecordNotes(db *sql.DB) error {
+//go:embed migrations/002_record_countdowns.sql
+var recordCountdowns string
+
+func initRecordMetadata(db *sql.DB) error {
 	tx, err := db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
 	if _, err := tx.Exec(recordNotes); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(recordCountdowns); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -64,7 +70,7 @@ func Open(path string) (*sql.DB, error) {
 		_, err = db.Exec(`INSERT OR IGNORE INTO prefs VALUES ('feed',?),('pair',?),('goal','2000')`, rand.Text()+rand.Text(), rand.Text())
 	}
 	if err == nil {
-		err = initRecordNotes(db)
+		err = initRecordMetadata(db)
 	}
 	if err == nil {
 		err = finance.Init(db)

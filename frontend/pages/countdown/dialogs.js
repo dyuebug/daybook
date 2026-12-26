@@ -1,0 +1,326 @@
+import { dialog, field, check } from '../../shared/forms.js'
+import { esc } from '../../shared/ui.js'
+import { cn, diff } from '../../shared/dates.js'
+import { show, modal, error } from '../../app/dialog.js'
+import { pictures, change, saveCount } from './api.js'
+import { actions, backgrounds, color, control, detailHTML, options, repeats, types } from './cards.js'
+import { localDay, shiftDay, validDay } from './dates.js'
+
+const dateField = (key, label, value) =>
+  field(key, label, value, 'date', 'min="1900-01-01" max="9998-12-31" required')
+const select = (key, label, items, value) =>
+  `<label>${label}<select name="${key}">${options(items, value)}</select></label>`
+const pair = (a, b) => `<div class="cd-pair">${a}${b}</div>`
+
+// 与全局弹窗共享关闭、配对处理和错误提示。局部表单在冒泡到通用保存逻辑前消费事件。
+function popup(html, handlers = {}) {
+  show('<div class="cd-dialog">' + html + '</div>', () => {
+    modal.scrollTop = 0
+    const root = modal.firstElementChild
+    const form = root.querySelector('form')
+    const dispose = pictures(root)
+    let busy = false
+    async function run(action, button) {
+      if (busy) return
+      busy = true
+      const submit = button?.type === 'submit'
+      const text = button?.textContent
+      if (button) button.disabled = true
+      if (submit) button.textContent = '保存中…'
+      try {
+        await action()
+      } catch (e) {
+        if (!root.isConnected || !modal.open) return
+        if (form || e.message === 'PAIR') error(e)
+        else {
+          let out = root.querySelector('output')
+          if (!out) out = root.appendChild(document.createElement('output'))
+          out.textContent = e.message
+        }
+        root.querySelector('output')?.scrollIntoView({ block: 'nearest' })
+      } finally {
+        if (button) button.disabled = false
+        if (submit) button.textContent = text
+        busy = false
+      }
+    }
+    root.onclick = (ev) => {
+      const btn = ev.target.closest('[data-cd]')
+      if (btn) run(() => handlers.click(btn.dataset.cd, form), btn)
+    }
+    if (form) {
+      form.oninput = (ev) => handlers.input?.(form, ev.target.name)
+      form.onsubmit = (ev) => {
+        ev.stopPropagation()
+        ev.preventDefault()
+        run(() => handlers.submit(form), ev.submitter)
+      }
+      form.addEventListener(
+        'invalid',
+        (ev) => {
+          const details = ev.target.closest('details')
+          if (details) details.open = true
+        },
+        true,
+      )
+      handlers.input?.(form, '')
+    }
+    return dispose
+  })
+}
+
+export function openDetail(ctx, event, more = false) {
+  const html = more ? `<h2>${esc(event.title)}</h2>` : detailHTML(event, ctx.categories, localDay())
+  popup(
+    dialog(
+      more ? '更多操作' : '事件详情',
+      `<div data-event="${event.id}">${html}${actions(event)}</div>` +
+        control(more ? 'detail' : 'back', more ? '查看详情' : '返回', 'arrow-left', 'cd-back'),
+    ),
+    {
+      async click(action) {
+        if (action === 'back') return modal.close()
+        if (action === 'detail') return openDetail(ctx, event)
+        if (action === 'edit' || action === 'copy') return openForm(ctx, event, action === 'copy')
+        if (action === 'delete') return remove(ctx, event)
+        const key = action === 'pin' ? 'pinned' : 'archived'
+        await saveCount({ ...event, [key]: !event[key] })
+        await ctx.saved(
+          action === 'pin'
+            ? event.pinned
+              ? '已取消置顶'
+              : '已置顶'
+            : event.archived
+              ? '已恢复事件'
+              : '已归档，提醒已暂停',
+        )
+      },
+    },
+  )
+}
+
+async function remove(ctx, event) {
+  if (!confirm('永久删除「' + event.title + '」及其背景图片？此操作无法撤销。')) return
+  await change('delete', { id: event.id })
+  await ctx.saved('倒数日已删除')
+}
+
+const leadTimes = { 0: '当天', 1: '提前 1 天', 3: '提前 3 天', 7: '提前 7 天', custom: '自定义' }
+const typeIcons = { birthday: '🎂', anniversary: '💐', exam: '✍️', travel: '✈️', goal: '🎯', holiday: '🏮' }
+
+function settings(e) {
+  const days = e.reminderDays || 0
+  return `<details><summary>高级设置</summary>
+    ${pair(field('icon', '图标或 Emoji', e.icon, 'text', 'maxlength="24" placeholder="日历"'), field('color', '主题色', color(e.color), 'color'))}
+    ${select('background', '卡片背景', backgrounds, e.background || 'landscape')}
+    <div data-option="file">${field('file', e.hasImage ? '更换图片（留空保留）' : '选择图片', '', 'file', 'accept="image/png,image/jpeg"')}
+      <small>JPG 或 PNG，最多 5 MiB、长边 4096 像素、1200 万像素。切换到其他背景并保存即可移除。</small></div>
+    ${select('repeatType', '重复', repeats, e.repeatType || 'none')}
+    <small data-option="lunar">按目标公历日对应的农历月日重复，仅支持 2024–2035 年。闰月从下一年起按同名普通月，短月取月末。</small>
+    <div data-option="interval">${field('repeatInterval', '每隔多少天', e.repeatInterval || 2, 'number', 'required min="1" max="36500"')}</div>
+    ${check('remind', '开启提醒', e.remind)}
+    <div data-option="remind">
+      ${pair(select('lead', '提醒日期', leadTimes, Object.hasOwn(leadTimes, days) ? days : 'custom'), field('time', '提醒时间', e.time || '09:00', 'time', 'required'))}
+      <div data-option="custom">${field('reminderDays', '提前天数', days, 'number', 'required min="0" max="3650"')}</div>
+      <small>页面按设备本地时间提醒。已连接的通知渠道按服务器当地时间发送，接收者可见标题。归档后暂停。</small>
+    </div>
+    ${check('includeStartDay', '包含起始日', e.includeStartDay)}
+    <small>相隔一天显示 2 天，同日仍为 0 天。计入起始日不改变提醒日期。</small>
+    ${check('showProgress', '显示时间进度', e.showProgress)}
+    <div data-option="start">${dateField('startDate', '起始日期', e.startDate || '')}
+      <small>按起始日到原始目标日计算，仅表示时间消耗。</small></div>
+    <label>备注<textarea rows="3" name="body">${esc(e.body)}</textarea></label>
+  </details>`
+}
+
+export function openForm(ctx, e = {}, copy = false) {
+  const edit = !!e.id && !copy
+  const categories = ctx.categories
+    .map((c) => `<option value="${c.id}" ${c.id === e.categoryId ? 'selected' : ''}>${esc(c.name)}</option>`)
+    .join('')
+  const basic =
+    field('title', '事件名称', e.title, 'text', 'required autofocus placeholder="想记住什么日子？"') +
+    dateField('date', '目标日期', e.date || ctx.day || localDay()) +
+    pair(
+      select('eventType', '事件类型', types, e.eventType || 'normal'),
+      `<label>分类<select name="categoryId"><option value="0">未分类</option>${categories}</select></label>`,
+    ) +
+    '<small class="cd-type-hint"></small>' +
+    check('pinned', '置顶', e.pinned)
+  const del = edit ? control('delete', '删除', '', 'danger') : ''
+  let touchedIcon = !!e.icon,
+    touchedRepeat = !!edit || !!copy
+  popup(
+    dialog(
+      edit ? '编辑倒数日' : copy ? '复制倒数日' : '新建倒数日',
+      basic + settings(e),
+      'cd-editor',
+      '保存',
+      del,
+    ),
+    {
+      click: () => remove(ctx, e),
+      input(form, name) {
+        const f = form.elements
+        if (name === 'icon') touchedIcon = true
+        if (name === 'repeatType') touchedRepeat = true
+        if (name === 'eventType') {
+          const type = f.eventType.value
+          if (!touchedIcon) f.icon.value = typeIcons[type] || ''
+          if (!touchedRepeat)
+            f.repeatType.value = ['birthday', 'anniversary'].includes(type) ? 'yearly' : 'none'
+        }
+        form.querySelector('.cd-type-hint').textContent =
+          f.repeatType.value === 'none'
+            ? ''
+            : (f.repeatType.value === 'interval' ? '按自定义间隔' : repeats[f.repeatType.value]) +
+              '重复，可在高级设置中更改。'
+        const enabled = {
+          file: f.background.value === 'image',
+          lunar: f.repeatType.value === 'lunar',
+          interval: f.repeatType.value === 'interval',
+          remind: f.remind.checked,
+          custom: f.remind.checked && f.lead.value === 'custom',
+          start: f.showProgress.checked,
+        }
+        for (const row of form.querySelectorAll('[data-option]')) {
+          row.hidden = !enabled[row.dataset.option]
+          for (const input of row.querySelectorAll('input,select')) input.disabled = row.hidden
+        }
+      },
+      async submit(form) {
+        const f = form.elements
+        const title = f.title.value.trim(),
+          date = f.date.value
+        if (!title || [...title].length > 120) throw new Error('请填写 1 至 120 字的名称')
+        if (!validDay(date)) throw new Error('请检查目标日期')
+        const startDate = f.startDate.value
+        if (f.showProgress.checked && (!validDay(startDate) || startDate >= date))
+          throw new Error('起始日期须早于目标日期')
+        if (f.repeatType.value === 'lunar' && (date < '2024-01-01' || date > '2035-12-31'))
+          throw new Error('农历重复仅支持 2024 至 2035 年的日期')
+        const file = f.background.value === 'image' && f.file.files[0]
+        if (f.background.value === 'image' && !file && !e.hasImage) throw new Error('请先选择背景图片')
+        if (file && (!['image/jpeg', 'image/png'].includes(file.type) || file.size > 5 * 1024 * 1024))
+          throw new Error('请选择 5 MiB 以内的 JPG 或 PNG 图片')
+        const record = {
+          ...e,
+          id: edit ? e.id : 0,
+          title,
+          date,
+          body: f.body.value,
+          categoryId: +f.categoryId.value,
+          eventType: f.eventType.value,
+          pinned: f.pinned.checked,
+          archived: !!edit && e.archived,
+          icon: f.icon.value.trim(),
+          color: f.color.value,
+          background: f.background.value,
+          repeatType: f.repeatType.value,
+          repeatInterval: f.repeatType.value === 'interval' ? +f.repeatInterval.value : 0,
+          remind: f.remind.checked,
+          time: f.remind.checked ? f.time.value : e.time || '',
+          reminderDays: f.lead.value === 'custom' ? +f.reminderDays.value : +f.lead.value,
+          includeStartDay: f.includeStartDay.checked,
+          showProgress: f.showProgress.checked,
+          startDate: f.showProgress.checked ? startDate : startDate < date ? startDate : '',
+        }
+        if (copy) {
+          record.created = record.updated = record.sortOrder = 0
+          if (record.background === 'image' && !file) record.imageFrom = e.id
+        }
+        await saveCount(record, file)
+        await ctx.saved(copy ? '已复制倒数日' : '已保存倒数日', date)
+      },
+    },
+  )
+}
+
+export function manage(ctx, editing = {}) {
+  const rows = ctx.categories
+    .map(
+      (c, i) => `<div class="cd-category">
+    <i style="background:${color(c.color)}"></i><b>${esc(c.name)}</b>
+    ${i ? control('up:' + i, '上移', 'chevron-up', 'plain', true) : ''}
+    ${i + 1 < ctx.categories.length ? control('down:' + i, '下移', 'chevron-down', 'plain', true) : ''}
+    ${control('edit:' + i, '修改', 'square-pen', 'plain', true)}${control('delete:' + i, '删除', 'trash-2', 'plain', true)}
+  </div>`,
+    )
+    .join('')
+  const fields = pair(
+    field('category', editing.id ? '修改名称' : '新分类', editing.name, 'text', 'required maxlength="32"'),
+    field('color', '颜色', color(editing.color), 'color'),
+  )
+  popup(
+    dialog(
+      '分类管理',
+      fields + '<output aria-live="polite"></output>',
+      'cd-category',
+      editing.id ? '保存' : '添加',
+    ) + rows,
+    {
+      async submit(form) {
+        const f = form.elements
+        await change('categories/save', {
+          id: editing.id || 0,
+          name: f.category.value.trim(),
+          color: f.color.value,
+        })
+        await ctx.saved('分类已保存', null, true)
+      },
+      async click(action) {
+        const [cmd, index] = action.split(':')
+        const category = ctx.categories[index]
+        if (cmd === 'edit') return manage(ctx, category)
+        if (cmd === 'delete') {
+          if (!confirm('删除「' + category.name + '」？相关事件会保留并移至未分类。')) return
+          await change('categories/delete', { id: category.id })
+        } else {
+          const ids = ctx.categories.map((c) => c.id)
+          const other = +index + (cmd === 'up' ? -1 : 1)
+          ;[ids[index], ids[other]] = [ids[other], ids[index]]
+          await change('categories/reorder', { ids })
+        }
+        await ctx.saved(cmd === 'delete' ? '已删除分类' : '分类顺序已更新', null, true)
+      },
+    },
+  )
+}
+
+export function calculate(ctx) {
+  const today = localDay()
+  const modes = { diff: '两个日期相隔', after: '向后推算', before: '向前推算', ordinal: '纪念日的第 N 天' }
+  const html =
+    select('mode', '计算方式', modes, 'diff') +
+    dateField('from', '起始日期', today) +
+    dateField('to', '结束日期', today) +
+    field('days', '天数', 100, 'number', 'min="1" max="3000000" required') +
+    '<div class="cd-presets">' +
+    [100, 1000, 10000].map((n) => control(String(n), '第 ' + n + ' 天', '', 'soft')).join('') +
+    '</div><output></output>'
+  let result
+  function update(form) {
+    const { mode, from, to, days } = form.elements
+    const between = mode.value === 'diff'
+    to.disabled = to.parentElement.hidden = !between
+    days.disabled = days.parentElement.hidden = between
+    form.querySelector('.cd-presets').hidden = mode.value !== 'ordinal'
+    const offset = mode.value === 'before' ? -days.value : +days.value - (mode.value === 'ordinal' ? 1 : 0)
+    result = between ? to.value : shiftDay(from.value, offset)
+    const valid = validDay(result) && validDay(from.value) && (between || days.validity.valid)
+    form.querySelector('output').textContent = valid
+      ? (between ? '相隔 ' + Math.abs(diff(result, from.value)) + ' 天 · ' : '') + cn(result)
+      : '请检查日期或天数'
+    form.querySelector('.primary').disabled = !valid
+  }
+  popup(dialog('日期计算器', html, 'cd-calc', '新建倒数日'), {
+    input: update,
+    click(n, form) {
+      form.elements.days.value = n
+      update(form)
+    },
+    submit() {
+      if (validDay(result)) openForm(ctx, { date: result })
+    },
+  })
+}

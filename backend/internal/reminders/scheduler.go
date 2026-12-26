@@ -3,18 +3,42 @@ package reminders
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
+	"errors"
 	"fmt"
 	"log"
 	"time"
 
+	"daybook/backend/internal/countdate"
 	"daybook/backend/internal/notify"
 	"daybook/backend/internal/records"
 	"daybook/backend/internal/storage"
+	"modernc.org/sqlite"
 )
 
+// 在服务打开数据库之前注册。日期匹配只用于运行时查询，数据库文件不依赖自定义函数。
+func init() {
+	sqlite.MustRegisterDeterministicScalarFunction("daybook_count_due", 5, func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
+		anchor, _ := args[0].(string)
+		day, _ := args[1].(string)
+		repeat, _ := args[2].(string)
+		interval, _ := args[3].(int64)
+		advance, _ := args[4].(int64)
+		if countdate.Due(anchor, day, repeat, interval, advance) {
+			return int64(1), nil
+		}
+		return int64(0), nil
+	})
+}
+
 // 调度与状态展示共用资格判断。已终结的发送仍作为历史保留。
+const reminderMeta = ` LEFT JOIN countdown_meta m ON r.kind='count' AND m.record_id=r.id `
+const dueOnDay = `CASE WHEN r.kind='count' THEN
+ coalesce(m.archived,0)=0 AND daybook_count_due(r.date,d.date,coalesce(m.repeat_type,'none'),
+ coalesce(m.repeat_interval,1),coalesce(m.reminder_days,0))
+ ELSE r.date=d.date OR (r.kind='habit' AND r.date<=d.date) END`
 const eligibleReminder = `r.remind=1 AND r.done=0 AND r.time=d.time
- AND (r.date=d.date OR (r.kind='habit' AND r.date<=d.date))
+ AND ` + dueOnDay + `
  AND NOT EXISTS(SELECT 1 FROM checks WHERE record=d.record AND date=d.date)`
 
 // Run 启动时立即补发，之后每 20 秒检查一次。服务关闭后停止轮询。
@@ -47,7 +71,7 @@ func (a *Service) retireReminders(now time.Time) error {
 	cutoff := now.Add(-30 * time.Minute)
 	_, err := a.DB.Exec(`UPDATE deliveries AS d SET state='cancelled'
  WHERE d.state='queued' AND (d.date,d.time)<(?,?)
- AND NOT EXISTS(SELECT 1 FROM records r WHERE r.id=d.record AND `+eligibleReminder+`)`,
+ AND NOT EXISTS(SELECT 1 FROM records r `+reminderMeta+` WHERE r.id=d.record AND `+eligibleReminder+`)`,
 		cutoff.Format(time.DateOnly), cutoff.Format("15:04"))
 	return err
 }
@@ -64,15 +88,16 @@ func (a *Service) Dispatch(now time.Time, send sender) error {
 	for n := 0; n <= 10; n++ {
 		tick := now.Add(-time.Duration(n) * time.Minute)
 		_, e := a.DB.Exec(`INSERT OR IGNORE INTO deliveries(record,date,time,channel,state)
-   SELECT r.id,?1,r.time,c.kind,'queued' FROM records r CROSS JOIN channels c
-   WHERE r.remind=1 AND r.time=?2 AND r.done=0 AND (r.date=?1 OR (r.kind='habit' AND r.date<=?1))
+   SELECT r.id,?1,r.time,c.kind,'queued' FROM records r `+reminderMeta+`
+   CROSS JOIN (SELECT ?1 AS date) d CROSS JOIN channels c
+   WHERE r.remind=1 AND r.time=?2 AND r.done=0 AND `+dueOnDay+`
     AND NOT EXISTS(SELECT 1 FROM checks WHERE record=r.id AND date=?1)`, tick.Format(time.DateOnly), tick.Format("15:04"))
 		if e != nil {
 			return e
 		}
 	}
 	const query = `SELECT d.record,d.date,d.time,d.channel,d.attempts,c.config,r.kind,r.title FROM deliveries d
- JOIN records r ON r.id=d.record JOIN channels c ON c.kind=d.channel
+ JOIN records r ON r.id=d.record ` + reminderMeta + ` JOIN channels c ON c.kind=d.channel
  WHERE d.state='queued' AND d.next<=? AND ` + eligibleReminder + `
  ORDER BY d.date,d.time LIMIT 32`
 	// 整批读出再发送，避免网络等待占用唯一连接。
@@ -83,12 +108,32 @@ func (a *Service) Dispatch(now time.Time, send sender) error {
 		return e
 	}
 	for _, j := range jobs {
+		if j.kind == "count" {
+			// 同批前一条网络发送期间，用户可能已经归档、改期或关闭了提醒。
+			if err := a.refreshCountdown(&j); errors.Is(err, sql.ErrNoRows) {
+				continue
+			} else if err != nil {
+				return err
+			}
+		}
 		state, reason := a.deliver(j, now, send)
 		if e = a.finishDelivery(j, now, state, reason); e != nil {
 			return e
 		}
 	}
 	return nil
+}
+
+func (a *Service) refreshCountdown(j *reminderJob) error {
+	const query = `SELECT r.title,coalesce(m.reminder_days,0) FROM deliveries d
+ JOIN records r ON r.id=d.record ` + reminderMeta + `
+ WHERE d.record=? AND d.date=? AND d.time=? AND d.channel=? AND d.state='queued' AND ` + eligibleReminder
+	var advance int
+	err := a.DB.QueryRow(query, j.id, j.date, j.clock, j.channel).Scan(&j.title, &advance)
+	if err == nil && advance > 0 {
+		j.title += fmt.Sprintf("（还有 %d 天）", advance)
+	}
+	return err
 }
 
 func (a *Service) deliver(j reminderJob, now time.Time, send sender) (string, string) {

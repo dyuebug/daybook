@@ -1,11 +1,10 @@
-import { s } from './state.js'
-import { diff } from './dates.js'
+import { describe } from '../pages/countdown/dates.js'
 import { badge, btn, esc, icon } from './ui.js'
 import { projectedMoney } from '../pages/ledger/api.js'
 
-const remain = (d) => {
-  const n = diff(d, s.today)
-  return n === 0 ? '就是今天' : n < 0 ? `已过 ${-n} 天` : `还有 ${n} 天`
+const remain = (event) => {
+  const { label, days } = describe(event.occurrenceDate ? { ...event, date: event.occurrenceDate, repeatType: 'none' } : event)
+  return days ? `${label} ${days} 天` : label
 }
 export const habitIcon = (t) =>
   /读|书/.test(t)
@@ -23,7 +22,7 @@ export function row(r, compact = false) {
   const k = r.kind,
     check = k === 'task' || k === 'med'
   const detail = [
-    compact ? '' : r.date,
+    compact ? '' : r.occurrenceDate || r.date,
     r.time,
     k === 'habit' ? '每天' : '',
     r.tag,
@@ -44,6 +43,6 @@ export function row(r, compact = false) {
  ${r.remind ? icon('bell', 15) : ''}
  ${amount ? `<strong aria-label="${k === 'income' ? '收入' : r.amount < 0 ? '退款' : '支出'} ${amount}">${sign}${amount}</strong>` : ''}
  ${k === 'habit' ? btn('mark:' + r.id, icon(r.done ? 'check' : 'plus', 15) + (r.done ? '已打卡' : '打卡'), r.done ? 'muted' : 'soft') : ''}
- ${k === 'count' ? `<strong>${remain(r.date)}</strong>` : ''}
+ ${k === 'count' ? `<strong>${remain(r)}</strong>` : ''}
  ${k === 'task' && r.tag === '重要' ? icon('flag', 16) : ''}${compact ? '' : btn('edit:' + r.id, icon('square-pen', 16), 'plain', '编辑记录')}</div>`
 }

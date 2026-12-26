@@ -3,6 +3,8 @@ import { add, date, monthStart } from '../shared/dates.js'
 import { meta, pageSize, s, selectDay } from '../shared/state.js'
 import { $ } from '../shared/ui.js'
 import { home } from '../pages/home/overview.js'
+import { countEvents } from '../pages/countdown/api.js'
+import { calendarCounts, selectEvents, localDay, reminderOn } from '../pages/countdown/dates.js'
 import { list } from '../pages/records/list.js'
 import { notebook } from '../pages/notebook/notebook.js'
 import { stats } from '../pages/stats/statistics.js'
@@ -11,7 +13,8 @@ import { renderSettings } from '../pages/settings/channels.js'
 import { shell } from './shell.js'
 import { ledger, setLedgerPage } from '../pages/ledger/ledger.js'
 
-let closeAssistant, knowledge, models, notes, sequence = 0
+let closeAssistant, knowledge, models, notes, counts, sequence = 0
+export const activeCounts = () => counts
 export const activeNotebook = () => notes
 
 // 先并行取数，等确认本次导航仍然有效后再更新共享状态和 DOM。
@@ -19,6 +22,15 @@ export async function render() {
   const id = ++sequence
   const page = s.page
   let rows = [], view
+  if (page === 'count') {
+    if (counts) return counts.refresh()
+    const { mountCounts } = await import('../pages/countdown/page.js')
+    if (id !== sequence) return
+    shell()
+    s.rows = []
+    counts = mountCounts($('#view'))
+    return
+  }
   if (page === 'note') {
     if (notes) return notes.refresh()
     shell()
@@ -48,17 +60,22 @@ export async function render() {
   if (page === 'calendar') {
     const start = add(s.month, -((date(s.month).getUTCDay() + 6) % 7))
     const end = add(start, 41)
-    const [day, summary, { calendar }] = await Promise.all([
+    const [day, summary, { calendar }, events] = await Promise.all([
       records(s.day),
       metrics(start, end > '9998-12-31' ? '9998-12-31' : end),
       import('../pages/calendar/calendar.js'),
+      countEvents(),
     ])
-    rows = day
-    view = () => calendar(summary, start)
+    const projected = calendarCounts(events, start, s.day)
+    rows = day.filter(r => r.kind !== 'count').concat(projected.rows)
+    view = () => calendar(summary.filter(m => m.kind !== 'count').concat(projected.metrics), start)
   } else if (page === 'home') {
-    const [day, upcoming] = await Promise.all([records(s.day), records(s.today, 'count')])
+    const [day, events] = await Promise.all([records(s.day), countEvents()])
+    const today = localDay()
+    const upcoming = selectEvents(events, {}, today)
+    const due = upcoming.filter(e => reminderOn(e, today))
     rows = day
-    view = () => home(upcoming)
+    view = () => home(upcoming, due.length)
   } else if (page === 'stats') {
     const summary = await metrics(add(s.today, 1 - s.span), s.today)
     view = () => stats(summary)
@@ -79,6 +96,11 @@ export async function render() {
     const data = await records(s.day, search ? 'all' : page, s.offset, search ? s.q : '')
     // API 多取一条来判断是否存在下一页。
     rows = data.slice(0, pageSize)
+    if (search && rows.some(r => r.kind === 'count')) {
+      const events = await countEvents()
+      const byID = new Map(events.filter(e => !e.archived).map(e => [e.id, e]))
+      rows = rows.map(r => r.kind === 'count' ? byID.get(r.id) : r).filter(Boolean)
+    }
     view = () => list(data.length > pageSize)
   }
   if (id !== sequence) return
@@ -115,6 +137,8 @@ export async function navigate(page) {
   }
   knowledge?.close()
   knowledge = null
+  counts?.close()
+  counts = null
   if (page.startsWith('knowledge/')) page = 'knowledge'
   models?.close()
   models = null

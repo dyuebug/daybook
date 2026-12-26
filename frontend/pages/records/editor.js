@@ -17,7 +17,6 @@ export function editor(k, r = {}) {
       task: '要做什么？',
       habit: '习惯名称',
       med: '药品名称',
-      count: '纪念日或事件',
       sport: '运动项目',
       expense: '支出事项',
       income: '收入来源',
@@ -62,7 +61,7 @@ export function editor(k, r = {}) {
     contents += `<div class="pair">${field('distance', '距离（km）', r.distance, 'number', 'min="0" step="0.01"')}${field('kcal', '消耗（kcal）', r.kcal, 'number', 'min="0" step="0.01"')}</div>`
   contents += `<div class="pair">${field('date', k === 'habit' ? '开始日期 · 每日重复' : '日期', when, 'date', 'required min="1900-01-01" max="9998-12-31"')}${field('time', '时间', at, 'time')}</div>`
   contents += `<label>备注<textarea rows="2" name="body" maxlength="18000">${esc(r.body)}</textarea></label>`
-  if (['task', 'habit', 'count', 'med'].includes(k))
+  if (['task', 'habit', 'med'].includes(k))
     contents +=
       check('remind', '到时发送通知', r.remind) +
       '<small>需在设置中连接渠道。已完成或已打卡的项目不再提醒。</small>'

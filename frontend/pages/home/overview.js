@@ -33,7 +33,7 @@ function greetingAt(hour) {
   return hour < 18 ? '下午好，保持好节奏' : '晚上好，放松一下吧'
 }
 
-export function home(upcoming) {
+export function home(upcoming, dueCount = 0) {
   const items = groupBy(s.rows, 'kind')
   const tasks = items('task').sort((a, b) => a.done - b.done),
     habits = items('habit'),
@@ -60,7 +60,8 @@ export function home(upcoming) {
     compactRows(meds.filter((r) => !r.done)) +
     metric('weight', '体重', weight?.amount ?? '—', 'kg', 'new:weight', '记录') +
     metric('sport', '运动', sport, '分钟', 'new:sport', '打卡')
-  const counts = upcoming.filter((r) => r.date >= s.today).slice(0, 3)
+  const counts = upcoming.slice(0, 3)
+  const countAlert = dueCount ? btn('alerts', icon('bell', 15) + '今日 ' + dueCount, 'soft', '今日提醒') : ''
   const expense = projectedTotal(items('expense')), income = projectedTotal(items('income'))
   const ledger = expense || income
     ? panel('ledger', today ? '今日收支' : '当日收支', btn('new:expense', icon('plus'), 'plain', '记支出'),
@@ -84,6 +85,6 @@ export function home(upcoming) {
  </div><div>
  ${panel('stats', '健康记录', '', health)}
  ${ledger}
- ${panel('count', '倒数日', btn('new:count', icon('plus'), 'plain', '新建倒数日'), compactRows(counts) || btn('new:count', icon('calendar-plus', 18) + '添加值得期待的日子', 'write'))}
+ ${panel('count', '倒数日', countAlert + btn('new:count', icon('plus'), 'plain', '新建倒数日'), compactRows(counts) || btn('new:count', icon('calendar-plus', 18) + '添加值得期待的日子', 'write'))}
  </div></div>`
 }

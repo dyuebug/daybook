@@ -8,6 +8,7 @@ const { editorSmoke } = require('./knowledge-editor-smoke.cjs')
 const { viewerSmoke } = require('./knowledge-viewer-smoke.cjs')
 const { uploadSmoke } = require('./knowledge-upload-smoke.cjs')
 const { discoverySmoke } = require('./knowledge-discovery-smoke.cjs')
+const { journalSmoke } = require('./knowledge-journal-smoke.cjs')
 
 const root = path.resolve(__dirname, '..')
 const artifacts = path.join(root, 'artifacts')
@@ -369,6 +370,7 @@ async function main() {
       const line = await viewerSmoke(page, origin, snapshot)
       await managerSmoke(page, options.isMobile, line)
       await discoverySmoke(page, { origin, bookId: url.book.id, mobile: options.isMobile, snapshot, waitWrite })
+      await journalSmoke(page, { origin, bookId: url.book.id, mobile: options.isMobile, snapshot, waitWrite })
       assert.deepEqual(failures, [])
     } catch (error) {
       await page.screenshot({ path: path.join(dir, 'failed.png') }).catch(() => {})
@@ -376,7 +378,7 @@ async function main() {
       throw error
     }
   }
-  console.log('知识库目录、编辑器、附件、搜索、标签与个人首页的桌面与 360px 触摸浏览器模拟测试通过')
+  console.log('知识库目录、编辑器、附件、搜索、首页、笔记、日历与双链的桌面与 360px 触摸浏览器模拟测试通过')
 }
 process.once('exit', stopServers)
 main()

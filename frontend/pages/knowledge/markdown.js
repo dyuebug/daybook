@@ -4,7 +4,7 @@ import DOMPurify from './vendor/purify.js'
 import hljs from './vendor/highlight.js'
 import { attachmentID } from './viewer.js'
 
-const parser = new Marked({
+const options = {
   gfm: true,
   renderer: {
     html: ({ text }) => esc(text),
@@ -24,6 +24,25 @@ const parser = new Marked({
       return `<pre><code title="${esc(language)}">${code}</code></pre>`
     },
   },
+}
+const parser = new Marked(options)
+// 只在知识库正文启用行内语法。代码围栏、转义字符和行内代码继续交给 Markdown 词法器。
+const wikiParser = new Marked(options, {
+  extensions: [
+    {
+      name: 'kbWiki',
+      level: 'inline',
+      start: (src) => src.indexOf('[['),
+      tokenizer(src) {
+        const raw = /^\[\[[^\[\]\r\n]+\]\](?!\()/.exec(src)?.[0]
+        if (raw) return { type: 'kbWiki', raw }
+      },
+      renderer({ raw }) {
+        const [target, label] = raw.slice(2, -2).split('|', 2)
+        return `<span data-wiki="${esc(raw)}">${esc(label || target)}</span>`
+      },
+    },
+  ],
 })
 
 const allow = {
@@ -34,7 +53,9 @@ const allow = {
     'h1 h2 h3 h4 h5 h6 p br hr a img ul ol li input blockquote pre code span strong em del table thead tbody tr th td'.split(
       ' ',
     ),
-  ALLOWED_ATTR: 'href alt title data-image data-file data-ref type checked disabled start align class'.split(' '),
+  ALLOWED_ATTR: 'href alt title data-image data-file data-ref data-wiki type checked disabled start align class'.split(
+    ' ',
+  ),
 }
 const slug = (text) =>
   text
@@ -136,9 +157,9 @@ function codeBlock(pre) {
   pre.before(line)
 }
 
-export function renderMarkdown(body, markdown) {
+export function renderMarkdown(body, markdown, wiki = false) {
   if (!DOMPurify.isSupported) throw new Error('浏览器不支持安全预览')
-  const fragment = DOMPurify.sanitize(parser.parse(markdown), allow)
+  const fragment = DOMPurify.sanitize((wiki ? wikiParser : parser).parse(markdown), allow)
   const headings = Array.from(fragment.querySelectorAll('h1,h2,h3,h4,h5,h6'))
   linkTargets(fragment, headings)
   for (const img of fragment.querySelectorAll('img')) loadImage(img)
@@ -156,4 +177,13 @@ export function renderMarkdown(body, markdown) {
   }
   body.replaceChildren(fragment)
   return headings
+}
+
+// 仅对用户明确选择的单篇文档提取章节，不触发图片及附件加载。
+export function chapterLabels(markdown) {
+  if (!DOMPurify.isSupported) return []
+  const fragment = DOMPurify.sanitize(wikiParser.parse(markdown), allow)
+  return Array.from(fragment.querySelectorAll('h1,h2,h3,h4,h5,h6'), (h) => h.textContent.trim()).filter(
+    (label) => label && !/[\[\]|\r\n]/.test(label),
+  )
 }

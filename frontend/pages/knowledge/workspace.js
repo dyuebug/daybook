@@ -18,6 +18,7 @@ export function workspace() {
         ${button('new-doc', 'file-plus', '新建文档')}
         ${button('dismiss', 'x', '关闭目录', '', false, 'kb-handheld')}
       </div>
+      <div class="kb-journal-nav">${button('notes','sticky-note','快速笔记','',true)}${button('daily','calendar-days','每日笔记','',true)}</div>
       <div class="kb-tree" role="tree" aria-label="目录树"></div>
     </aside>
     <article class="kb-reader"></article>

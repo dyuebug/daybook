@@ -19,7 +19,15 @@ const protection = int64(7 * 24 * time.Hour / time.Millisecond)
 
 // 保守识别规范路径，连代码示例和引用式链接定义也保护，不依赖浏览器提交的关联清单。
 func linkAttachments(tx *sql.Tx, node string, revision int64, body string) error {
-	if revision == 0 {
+	return updateRefs(tx, node, revision, body, false)
+}
+
+func updateRefs(tx *sql.Tx, node string, revision int64, body string, note bool) error {
+	if note {
+		if _, err := tx.Exec("DELETE FROM kb_note_attachments WHERE note_id=?", node); err != nil {
+			return err
+		}
+	} else if revision == 0 {
 		if _, err := tx.Exec("DELETE FROM kb_document_attachments WHERE node_id=?", node); err != nil {
 			return err
 		}
@@ -55,7 +63,9 @@ func linkAttachments(tx *sql.Tx, node string, revision int64, body string) error
 	if deleted {
 		return errRemoved
 	}
-	if revision == 0 {
+	if note {
+		_, err = tx.Exec("INSERT INTO kb_note_attachments(note_id,attachment_id,lines,created_at) SELECT ?,a.id,r.value,?"+refs, node, time.Now().UnixMilli(), string(data))
+	} else if revision == 0 {
 		_, err = tx.Exec("INSERT INTO kb_document_attachments(node_id,attachment_id,lines,created_at) SELECT ?,a.id,r.value,?"+refs, node, time.Now().UnixMilli(), string(data))
 	} else {
 		_, err = tx.Exec("INSERT INTO kb_version_attachments(node_id,revision,attachment_id,lines) SELECT ?,?,a.id,r.value"+refs, node, revision, string(data))
@@ -64,6 +74,7 @@ func linkAttachments(tx *sql.Tx, node string, revision int64, body string) error
 }
 
 type attachmentRef struct {
+	Note     bool            `json:"note,omitempty"`
 	ID       string          `json:"id"`
 	BookID   string          `json:"bookId"`
 	Book     string          `json:"book"`
@@ -77,18 +88,22 @@ func attachmentRefs(tx *sql.Tx, id string) ([]attachmentRef, error) {
 	rows, err := tx.Query(`WITH refs AS (
  SELECT node_id,0 AS rev,lines FROM kb_document_attachments WHERE attachment_id=?1
  UNION ALL SELECT node_id,revision,lines FROM kb_version_attachments WHERE attachment_id=?1)
+ SELECT * FROM (
  SELECT n.id,b.id,b.name,coalesce(v.title,n.title),r.rev,
- n.deleted_at IS NOT NULL OR b.deleted_at IS NOT NULL,r.lines
+ n.deleted_at IS NOT NULL OR b.deleted_at IS NOT NULL,r.lines,0
  FROM refs r JOIN kb_nodes n ON n.id=r.node_id JOIN kb_books b ON b.id=n.book_id
  LEFT JOIN kb_versions v ON v.node_id=r.node_id AND v.revision=r.rev
- ORDER BY r.rev=0 DESC,n.id,r.rev DESC`, id)
+ UNION ALL
+ SELECT n.id,'','快速笔记',substr(n.body,1,48),0,n.deleted_at IS NOT NULL,r.lines,1
+ FROM kb_note_attachments r JOIN kb_notes n ON n.id=r.note_id WHERE r.attachment_id=?1)
+ ORDER BY rev=0 DESC,id,rev DESC`, id)
 	if err != nil {
 		return nil, err
 	}
 	return collect(rows, func(row scanner) (attachmentRef, error) {
 		var item attachmentRef
 		var lines string
-		err := row.Scan(&item.ID, &item.BookID, &item.Book, &item.Title, &item.Revision, &item.Deleted, &lines)
+		err := row.Scan(&item.ID, &item.BookID, &item.Book, &item.Title, &item.Revision, &item.Deleted, &lines, &item.Note)
 		item.Lines = json.RawMessage(lines)
 		return item, err
 	})

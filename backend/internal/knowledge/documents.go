@@ -85,6 +85,9 @@ func createDocument(tx *sql.Tx, p createDocumentInput) (Document, error) {
 	if err == nil {
 		err = linkAttachments(tx, n.ID, 0, p.Body)
 	}
+	if err == nil && strings.Contains(p.Body, "[[") {
+		err = syncLinks(tx, n.ID, p.Body)
+	}
 	if err == nil {
 		_, err = storage.EnsureKnowledgeSearch(tx, false)
 	}
@@ -136,6 +139,11 @@ func writeDocument(tx *sql.Tx, d Document, title, body, reason string) (Document
 		}
 		if err = changed(tx.Exec("UPDATE kb_documents SET body=? WHERE node_id=?", body, d.ID)); err != nil {
 			return Document{}, err
+		}
+		if strings.Contains(body, "[[") || strings.Contains(d.Body, "[[") {
+			if err = syncLinks(tx, d.ID, body); err != nil {
+				return Document{}, err
+			}
 		}
 	}
 	d.Node, d.Body = n, body

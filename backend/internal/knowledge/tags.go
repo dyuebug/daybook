@@ -127,6 +127,10 @@ func removeTag(merge bool) func(*sql.Tx, tagAction) (bool, error) {
 			if err := ensureTag(tx, p.TargetID); err != nil {
 				return false, err
 			}
+			if _, err := tx.Exec(`INSERT OR IGNORE INTO kb_note_tags(note_id,tag_id)
+    SELECT note_id,? FROM kb_note_tags WHERE tag_id=?`, p.TargetID, p.ID); err != nil {
+				return false, err
+			}
 			if _, err := tx.Exec(`INSERT OR IGNORE INTO kb_document_tags(node_id,tag_id,created_at)
     SELECT node_id,?,created_at FROM kb_document_tags WHERE tag_id=?`, p.TargetID, p.ID); err != nil {
 				return false, err

@@ -4,6 +4,8 @@ import { error, toast } from '../../app/dialog.js'
 import { shelf } from './shelf.js'
 import { home, docTools } from './home.js'
 import { discovery } from './discovery.js'
+import { notes } from './notes.js'
+import { daily } from './daily.js'
 import { attachmentManager } from './manager.js'
 import { Directory, button, preference, remember, ref, query } from './tree.js'
 import { form, bookForm, nodeForm, nodeMenu, movePicker } from './forms.js'
@@ -18,6 +20,12 @@ let nextMatch
 export function openKnowledge(view, top, [route, docId]) {
   const controller = new AbortController()
   const { signal } = controller
+  // 新建是一次性动作，弹窗历史和关闭后的刷新都应落在时间线。
+  let quick = route === 'notes' && docId === 'new'
+  if (quick) {
+    history.replaceState(null, '', '#knowledge/notes')
+    docId = ''
+  }
   const routeHash = location.hash
   let editor, personal
   const match = docId && nextMatch?.id === docId ? nextMatch.q : ''
@@ -41,7 +49,8 @@ export function openKnowledge(view, top, [route, docId]) {
   }
   const deleted = route === 'deleted'
   const managing = route === 'attachments'
-  const bookId = deleted || managing ? '' : route
+  const notebook = route === 'notes'
+  const bookId = deleted || managing || notebook ? '' : route
   const mobile = matchMedia('(max-width: 800px)')
   const system = matchMedia('(prefers-color-scheme: dark)')
   let dark = preference('dark', system.matches)
@@ -70,6 +79,10 @@ export function openKnowledge(view, top, [route, docId]) {
       else location.hash = hash
     })
   function openResult(item, q) {
+    if (item.kind === 'note') {
+      if (notebook && docId === item.id) return overlay.close(true, () => refresh())
+      return visit('notes/' + item.id)
+    }
     if (item.kind === 'book') return visit(item.id)
     if (item.kind === 'tag') return search(item.id)
     if (item.id === doc?.id) return overlay.close(true, () => editor?.locateText(q))
@@ -85,16 +98,17 @@ export function openKnowledge(view, top, [route, docId]) {
     openResult,
     refresh: () => personal?.refresh().catch(problem),
   })
+  const journal = daily({ overlay, request, signal, visit, search, problem })
   function heading() {
     document.body.classList.toggle('kb-dark', dark)
     top.innerHTML = `${btn('menu', icon('menu'), 'mobile', '打开导航')}
-      ${bookId || managing ? button('shelf', 'arrow-left', '返回知识库首页') : ''}
-      <h1>${bookId ? esc(book?.name || '知识库') : '知识库'}</h1>
+      ${bookId || managing || notebook ? button('shelf', 'arrow-left', '返回知识库首页') : ''}
+      <h1>${notebook ? '快速笔记' : bookId ? esc(book?.name || '知识库') : '知识库'}</h1>
       <button type="button" data-kb="search" aria-label="搜索知识库" aria-keyshortcuts="Control+k">
         ${icon('search', 17)}<span>搜索知识库</span><kbd>Ctrl K</kbd></button>
       ${button('refresh', 'refresh-cw', '刷新知识库')}
       ${button('theme', dark ? 'sun' : 'moon', dark ? '切换浅色主题' : '切换深色主题')}`
-    document.title = (doc?.title || book?.name || '知识库') + ' · 日序'
+    document.title = (notebook ? '快速笔记' : doc?.title || book?.name || '知识库') + ' · 日序'
   }
   function sidebar(side, closed) {
     work.classList.toggle('kb-no-' + side, closed)
@@ -147,6 +161,20 @@ export function openKnowledge(view, top, [route, docId]) {
         const result = await request(deleted ? 'books?deleted=1' : 'books')
         if (seq !== loading) return
         books = result
+        if (notebook) {
+          const capture = quick
+          quick = false
+          return await notes({
+            root,
+            overlay,
+            request,
+            signal,
+            problem,
+            visit,
+            quick: capture,
+            id: docId,
+          })
+        }
         if (deleted) content.innerHTML = shelf(books, true)
         else {
           personal = home({ root, request, overlay, signal, problem, visit, search, tags, books })
@@ -172,14 +200,26 @@ export function openKnowledge(view, top, [route, docId]) {
       drawTree()
       breadcrumbs(root, book, tree, doc)
       if (doc) {
-        editor = openEditor(root, doc, request, overlay, (saved) => {
-          doc = saved
-          const node = tree.nodes.get(saved.id)
-          if (node) Object.assign(node, { title: saved.title, updatedAt: saved.updatedAt, revision: saved.revision })
-          heading()
-          drawTree()
-          breadcrumbs(root, book, tree, doc)
-        })
+        editor = openEditor(
+          root,
+          doc,
+          request,
+          overlay,
+          (saved) => {
+            doc = saved
+            const node = tree.nodes.get(saved.id)
+            if (node) Object.assign(node, { title: saved.title, updatedAt: saved.updatedAt, revision: saved.revision })
+            heading()
+            drawTree()
+            breadcrumbs(root, book, tree, doc)
+          },
+          visit,
+          async (saved) => {
+            const current = tree
+            await current.branch(saved.parentId)
+            if (!signal.aborted && current === tree) drawTree()
+          },
+        )
         personal = docTools({ root, request, signal, problem, tags, doc })
         personal.refresh().catch(problem)
         if (match && seq === 1) editor.locateText(match)
@@ -285,6 +325,15 @@ export function openKnowledge(view, top, [route, docId]) {
     const selected = books.find((b) => b.id === id)
     const node = tree?.nodes.get(id)
     switch (key) {
+      case 'capture':
+        if (notebook) return find('[data-note=new]')?.click()
+        return visit('notes/new')
+      case 'notes':
+        return visit('notes')
+      case 'daily':
+        return journal.show(id)
+      case 'today':
+        return journal.open()
       case 'search':
         return search()
       case 'shelf':
@@ -444,6 +493,21 @@ export function openKnowledge(view, top, [route, docId]) {
   window.addEventListener(
     'keydown',
     (e) => {
+      if (
+        e.altKey &&
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !e.shiftKey &&
+        e.code === 'KeyN' &&
+        !e.isComposing &&
+        e.keyCode !== 229 &&
+        !e.repeat &&
+        !document.querySelector('dialog[open]')
+      ) {
+        e.preventDefault()
+        action('capture').catch(problem)
+        return
+      }
       if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'k') {
         if (e.target.closest?.('.kb-source,.kb-doc-title')) return
         e.preventDefault()

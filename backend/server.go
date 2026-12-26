@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 
 	"daybook/backend/internal/finance"
+	"daybook/backend/internal/knowledge"
 	"daybook/backend/internal/storage"
 	"daybook/internal/httpserver"
 )
@@ -47,6 +48,9 @@ func (c Config) Serve(wrap func(api http.Handler, local bool) http.Handler) erro
 		return err
 	}
 	defer db.Close()
+	if err := knowledge.InitializeLinks(db); err != nil {
+		return fmt.Errorf("初始化知识库内部链接: %w", err)
+	}
 	assets := filepath.Join(c.Data, "assets")
 	if err := os.MkdirAll(assets, 0700); err != nil {
 		return err

@@ -1,0 +1,147 @@
+.kb .kb-journal,
+.kb .kb-journal-nav {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.kb .kb-journal > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 4px;
+  padding: 10px 14px;
+  background: var(--kb-paper);
+  border: 1px solid var(--kb-line);
+  border-radius: 14px;
+}
+.kb .kb-journal button,
+.kb .kb-journal-nav button,
+.kb .kb-daily button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 38px;
+  font-size: 14px;
+  padding: 0 10px;
+}
+.kb .kb-journal button:first-child {
+  font-weight: 600;
+  font-size: 16px;
+}
+.kb .kb-journal button:first-child svg {
+  color: var(--kb-accent);
+}
+.kb .kb-journal button + button,
+.kb .kb-day-grid [aria-pressed='true'] {
+  background: var(--kb-soft);
+  color: var(--kb-accent);
+  font-weight: 600;
+}
+.kb .kb-journal-nav {
+  padding: 0 6px 6px;
+  gap: 0;
+  border-bottom: 1px solid var(--kb-line);
+}
+.kb .kb-journal-nav button {
+  padding: 0 2px;
+  font-size: 13px;
+  color: var(--kb-accent);
+}
+.kb .kb-daily {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.kb .kb-day-month,
+.kb .kb-day-shortcuts,
+.kb .kb-day-picked {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.kb .kb-day-month input {
+  min-width: 0;
+  flex: 1;
+  margin: 0;
+  text-align: center;
+}
+.kb .kb-day-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 2px;
+  text-align: center;
+}
+.kb .kb-day-grid small,
+.kb .kb-day-picked small {
+  color: var(--kb-sub);
+}
+.kb .kb-day-grid small {
+  padding-bottom: 6px;
+}
+.kb .kb-day-grid button {
+  padding: 0;
+  position: relative;
+}
+.kb .kb-day-grid [aria-current='date'] {
+  box-shadow: inset 0 0 0 1px var(--kb-accent);
+  color: var(--kb-accent);
+}
+.kb .kb-day-grid .has-note::after {
+  content: '';
+  position: absolute;
+  bottom: 3px;
+  width: 5px;
+  height: 5px;
+  background: var(--kb-accent);
+  border-radius: 50%;
+}
+.kb .kb-day-shortcuts button {
+  flex: 1;
+  background: var(--kb-bg);
+}
+.kb .kb-day-picked {
+  flex-wrap: wrap;
+  border-top: 1px solid var(--kb-line);
+  padding-top: 12px;
+}
+.kb .kb-day-picked small {
+  width: 100%;
+}
+.kb .kb-day-picked bdi {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.kb .kb-daily output {
+  font-size: 14px;
+}
+.kb dialog [data-day='default'] {
+  font-size: 13px;
+  color: var(--kb-accent);
+}
+@media (max-width: 800px) {
+  .kb .kb-journal {
+    gap: 8px;
+  }
+  .kb .kb-journal > div {
+    flex-direction: column;
+    padding: 5px;
+    gap: 0;
+  }
+  .kb .kb-journal button {
+    width: 100%;
+    min-height: 42px;
+  }
+  .kb .kb-journal-nav button,
+  .kb .kb-daily button {
+    min-height: 42px;
+  }
+  .kb dialog:has(.kb-daily) {
+    padding: 14px;
+  }
+  .kb .kb-daily .kb-heading {
+    gap: 1px;
+  }
+}

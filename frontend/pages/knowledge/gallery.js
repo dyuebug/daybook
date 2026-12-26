@@ -61,7 +61,7 @@ export function gallery(overlay, items, index) {
       <span></span>
       ${tool('copy', 'link-2', '复制图片链接')}
       ${tool('download', 'download', '下载图片')}
-      ${tool('remove', 'trash-2', '移除图片引用')}
+      ${items[index].remove ? tool('remove', 'trash-2', '移除图片引用') : ''}
       ${tool('close', 'x', '关闭预览')}
     </div>
     <div class="kb-stage"><img draggable="false"><button type="button"></button></div>

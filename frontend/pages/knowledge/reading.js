@@ -100,10 +100,11 @@ export function reading(root, id, overlay, signal) {
     schedule()
   }
   function draw(markdown, read) {
-    if (last !== markdown) {
+    const changed = last !== markdown
+    if (changed) {
       const previous = preview.scrollTop
       try {
-        headings = renderMarkdown(body, markdown)
+        headings = renderMarkdown(body, markdown, true)
         attachments(body, markdown)
       } catch {
         // 解析异常也要允许阅读和编辑原文。
@@ -125,6 +126,18 @@ export function reading(root, id, overlay, signal) {
     }
     if (read) preview.scrollTop = distance() * fraction
     schedule()
+    return changed
+  }
+  function jumpTo(target) {
+    if (!target) return false
+    touched = true
+    preview.scrollTop += target.getBoundingClientRect().top - preview.getBoundingClientRect().top - 16
+    scroll()
+    return true
+  }
+  function section(label) {
+    const normalized = label.trim().toLowerCase()
+    return jumpTo(headings.find((h) => h.textContent.trim().toLowerCase() === normalized))
   }
   function locate(q) {
     if (!q) return
@@ -150,10 +163,7 @@ export function reading(root, id, overlay, signal) {
     if (!item) return
     const heading = headings[Number(item.dataset.section)]
     if (!heading) return
-    const go = () => {
-      preview.scrollTop += heading.getBoundingClientRect().top - preview.getBoundingClientRect().top - 16
-      schedule()
-    }
+    const go = () => jumpTo(heading)
     if (overlay.dialog.open) overlay.close(false, go)
     else go()
   }
@@ -183,5 +193,5 @@ export function reading(root, id, overlay, signal) {
     persist()
     outline.innerHTML = `<b>${icon('list', 16)}文档大纲</b><small>暂无大纲</small>`
   })
-  return { draw, show, locate }
+  return { draw, show, locate, section, jumpTo }
 }

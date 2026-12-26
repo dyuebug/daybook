@@ -138,12 +138,17 @@ export function home(options) {
     const tabs = Object.entries(sections)
       .map(([key, [title]]) => `<button type="button" data-home="list" data-list="${key}">${title}</button>`)
       .join('')
-    panel.innerHTML = `<div class="kb-home-actions">
+    panel.innerHTML = `<nav class="kb-journal" aria-label="笔记">
+      <div><button data-kb="notes">${icon('sticky-note', 18)}快速笔记</button>
+        <button data-kb="capture" title="新建快速笔记 (Alt+N)">${icon('plus', 16)}写一条</button></div>
+      <div><button data-kb="daily">${icon('calendar-days', 18)}每日笔记</button>
+        <button data-kb="today">打开今天${icon('chevron-right', 16)}</button></div>
+    </nav><div class="kb-home-actions">
       <small>${data.count} 篇文档 · 附件 ${fileSize(data.bytes)}</small>
       <button type="button" data-home="tags">${icon('tag', 16)}标签管理</button>
       ${
         books.length
-          ? `<button type="button" data-home="record">${icon('square-pen', 16)}快速记录</button>
+          ? `<button type="button" data-home="record">${icon('square-pen', 16)}写入文档</button>
         <button type="button" data-home="new" class="primary">${icon('file-plus', 16)}新建文档</button>`
           : ''
       }
@@ -230,7 +235,8 @@ export function docTools({ root, request, signal, problem, tags, doc }) {
       ])
       if (!tools.isConnected || signal.aborted || generation !== seq) return
       const selected = labels.filter((t) => t.assigned)
-      tools.innerHTML = `<button type="button" data-personal="favorite" aria-pressed="${state.favorite}">${star}${state.favorite ? '取消收藏' : '收藏'}</button>
+      tools.innerHTML = `${state.day ? '<button type="button" data-kb="daily" data-id="' + esc(state.day) + '">' + icon('calendar-days', 16) + esc(state.day) + '</button>' : ''}
+        <button type="button" data-personal="favorite" aria-pressed="${state.favorite}">${star}${state.favorite ? '取消收藏' : '收藏'}</button>
         <button type="button" data-personal="pin" aria-pressed="${state.pinned}">${pin}${state.pinned ? '取消置顶' : '置顶'}</button>
         <button type="button" data-personal="tags">${icon('tag', 16)}标签${selected.length ? ' · ' + selected.length : ''}</button>
         ${selected

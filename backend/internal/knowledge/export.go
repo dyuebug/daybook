@@ -14,7 +14,7 @@ import (
 )
 
 type bundle struct {
-	doc   Document
+	docs  []markdownEntry
 	files []attachment
 }
 
@@ -25,12 +25,14 @@ func (b bundle) write(w io.Writer, dir string) error {
 	}
 	defer root.Close()
 	z := zip.NewWriter(w)
-	md, err := z.Create("document.md")
-	if err != nil {
-		return err
-	}
-	if _, err = io.WriteString(md, b.doc.Body); err != nil {
-		return err
+	for _, doc := range b.docs {
+		md, err := z.Create(doc.name)
+		if err != nil {
+			return err
+		}
+		if _, err = io.WriteString(md, doc.body); err != nil {
+			return err
+		}
 	}
 	for _, a := range b.files {
 		if !safeFile(a) {
@@ -59,18 +61,13 @@ func (b bundle) write(w io.Writer, dir string) error {
 
 func exportDocument(db *sql.DB, dir string, w http.ResponseWriter, r *http.Request) {
 	value, err := execute(r.Context(), db, func(tx *sql.Tx) (any, error) {
-		d, err := document(tx, r.URL.Query().Get("id"))
-		if err != nil {
-			return nil, err
-		}
-		rows, err := tx.Query("SELECT "+attachmentColumns+` FROM kb_attachments a
-   JOIN kb_document_attachments l ON a.id=l.attachment_id WHERE l.node_id=? ORDER BY a.id`, d.ID)
-		if err != nil {
-			return nil, err
-		}
-		files, err := collect(rows, scanAttachment)
-		return bundle{d, files}, err
+		q := r.URL.Query()
+		return exportBundle(tx, q.Get("id"), q.Get("linked") == "1")
 	})
+	if err == errBundleSize {
+		webapi.Fail(w, 413, err.Error())
+		return
+	}
 	if err != nil {
 		replyError(w, err)
 		return

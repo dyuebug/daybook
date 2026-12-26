@@ -22,9 +22,19 @@ var knowledgePersonal string
 //go:embed migrations/005_knowledge_search.sql
 var knowledgeSearch string
 
+//go:embed migrations/006_knowledge_notes.sql
+var knowledgeNotes string
+
+//go:embed migrations/007_knowledge_links.sql
+var knowledgeLinks string
+
+//go:embed migrations/008_knowledge_daily.sql
+var knowledgeDaily string
+
 // 按版本顺序追加迁移。建表、建索引和登记版本在同一个事务中完成。
 func initKnowledge(db *sql.DB) error {
-	migrations := []string{knowledgeCore, knowledgeHistory, knowledgeAttachments, knowledgePersonal, knowledgeSearch}
+	migrations := []string{knowledgeCore, knowledgeHistory, knowledgeAttachments, knowledgePersonal, knowledgeSearch,
+		knowledgeNotes, knowledgeLinks, knowledgeDaily}
 	tx, err := db.Begin()
 	if err != nil {
 		return err

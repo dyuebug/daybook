@@ -132,7 +132,7 @@ export function attachmentManager(root, request, overlay, signal, problem) {
         .map(
           (r) => `<li>
     <bdi>${esc(r.book)} / ${esc(r.title)}</bdi><small>${r.revision ? '历史版本 ' + r.revision : '当前正文'} · 第 ${r.lines.join('、')} 行</small>
-    ${r.deleted ? '已删除，保留引用' : '<button data-open="' + esc(r.bookId) + '/' + esc(r.id) + '">打开文档</button>'}</li>`,
+    ${r.deleted ? '已删除，保留引用' : '<button data-open="' + (r.note ? 'notes' : esc(r.bookId)) + '/' + esc(r.id) + '">' + (r.note ? '打开笔记' : '打开文档') + '</button>'}</li>`,
         )
         .join('')}</ol><button data-kb="cancel">关闭</button>`
       box.onclick = (e) => {

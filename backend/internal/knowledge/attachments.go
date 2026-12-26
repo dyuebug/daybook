@@ -10,6 +10,7 @@ import (
 )
 
 const orphan = `NOT EXISTS(SELECT 1 FROM kb_document_attachments WHERE attachment_id=a.id)
+ AND NOT EXISTS(SELECT 1 FROM kb_note_attachments WHERE attachment_id=a.id)
  AND NOT EXISTS(SELECT 1 FROM kb_version_attachments WHERE attachment_id=a.id)`
 
 const attachmentColumns = `a.id,a.name,a.ext,a.mime,a.size,a.width,a.height,a.path,a.created_at,a.updated_at,

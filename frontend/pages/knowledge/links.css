@@ -1,0 +1,184 @@
+.kb .kb-link-picker {
+  flex: none;
+  max-height: min(42%, 300px);
+  margin: 0 0 8px;
+  display: flex;
+  flex-direction: column;
+  font-size: 14px;
+  background: var(--kb-paper);
+  border: 1px solid var(--kb-line);
+  border-radius: 12px;
+  box-shadow: 0 -5px 20px #10382e09;
+  overflow: hidden;
+}
+.kb .kb-link-picker[hidden] {
+  display: none;
+}
+.kb .kb-link-picker > div:first-child,
+.kb .kb-link-options > div,
+.kb .kb-link-row > div,
+.kb .kb-link-heading,
+.kb .kb-link-heading b {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.kb .kb-link-picker > div:first-child {
+  flex: none;
+  padding: 0 6px 0 14px;
+  color: var(--kb-accent);
+  border-bottom: 1px solid var(--kb-line);
+}
+.kb .kb-link-picker small,
+.kb .kb-related small,
+.kb .kb-link-preview small {
+  font-size: 12px;
+  color: var(--kb-sub);
+}
+.kb .kb-link-options {
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 4px;
+  scrollbar-width: thin;
+}
+.kb .kb-link-options > small {
+  display: block;
+  padding: 10px;
+}
+.kb :is(.kb-link-picker, .kb-related, .kb-meta) button[data-links],
+.kb .kb-link-picker button {
+  min-height: 34px;
+  font-size: 13px;
+  border-radius: 7px;
+  padding: 4px 8px;
+  color: var(--kb-accent);
+}
+.kb .kb-link-picker [data-links='dismiss'],
+.kb .kb-link-heading [data-links='refresh'],
+.kb .kb-link-row [data-links='preview'] {
+  margin-left: auto;
+  flex: none;
+}
+.kb .kb-link-options [data-link-choice] {
+  flex: 1;
+  min-width: 0;
+  display: block;
+  line-height: 1.5;
+  color: var(--kb-text);
+  text-align: left;
+  font-size: 14px;
+}
+.kb .kb-link-options [aria-selected='true'] {
+  background: var(--kb-soft);
+}
+.kb .kb-link-options :is(bdi, small) {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.kb .kb-link-options [data-links='create'] {
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.kb .kb-format [data-links='insert'] {
+  font: 600 15px monospace;
+}
+.kb .kb-body .kb-wiki {
+  color: var(--kb-accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.kb .kb-body .kb-wiki:hover {
+  background: var(--kb-soft);
+}
+.kb .kb-body .kb-wiki-broken,
+.kb .kb-related [data-links-group='broken'] :is(h3, strong) {
+  color: var(--kb-danger);
+  text-decoration-style: dashed;
+}
+.kb .kb-related {
+  border-top: 1px solid var(--kb-line);
+  margin-top: 42px;
+  padding: 18px 0;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.kb .kb-related:empty {
+  display: none;
+}
+.kb .kb-link-heading {
+  margin-bottom: 8px;
+}
+.kb .kb-link-heading b {
+  font-size: 16px;
+}
+.kb .kb-link-group h3 {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  font-size: 14px;
+  margin: 18px 0 8px;
+}
+.kb .kb-link-row {
+  padding: 5px 10px;
+  margin-bottom: 5px;
+  border-left: 2px solid var(--kb-line);
+}
+.kb .kb-link-row > small {
+  display: block;
+  margin: 0 0 4px 6px;
+}
+.kb .kb-related .kb-link-row [data-links='open'] {
+  display: block;
+  font-size: 14px;
+  font-weight: 600;
+  text-align: left;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  padding: 4px 6px;
+}
+.kb .kb-related .kb-link-row button.kb-link-context {
+  width: 100%;
+  min-height: 28px;
+  font-weight: 400;
+  font-size: 13px;
+  color: var(--kb-sub);
+}
+.kb .kb-link-preview p {
+  white-space: pre-wrap;
+  line-height: 1.7;
+}
+.kb .kb-link-preview h3 {
+  margin: 12px 0 5px;
+}
+@media (max-width: 800px) {
+  .kb .kb-related .kb-link-row button.kb-link-context {
+    min-height: 42px;
+  }
+  .kb :is(.kb-link-picker, .kb-related, .kb-meta) button[data-links],
+  .kb .kb-link-picker button {
+    min-height: 42px;
+  }
+  .kb .kb-link-picker {
+    max-height: 45%;
+  }
+  .kb .kb-link-picker > div:first-child {
+    padding-left: 9px;
+  }
+  .kb .kb-link-picker > div:first-child small {
+    display: none;
+  }
+  .kb .kb-link-row {
+    padding: 2px 4px;
+  }
+}
+@container (max-height: 330px) {
+  .kb .kb-reader.kb-keyboard .kb-link-picker > div:first-child {
+    display: none;
+  }
+  .kb .kb-reader.kb-keyboard .kb-link-picker {
+    max-height: 52%;
+  }
+}

@@ -101,7 +101,7 @@ function fileCard(node, file, remove) {
     <button type="button" data-file="pdf" hidden>预览 PDF</button>
     ${action('download', 'download', '下载附件')}
     ${action('copy', 'copy', '复制附件引用')}
-    ${action('remove', 'trash-2', '移除附件引用')}`
+    ${remove ? action('remove', 'trash-2', '移除附件引用') : ''}`
   node.replaceWith(card)
   const find = (key) => card.querySelector('[data-file=' + key + ']')
   const detail = card.querySelector('small')
@@ -131,7 +131,7 @@ function fileCard(node, file, remove) {
   }
   find('download').onclick = file.save
   find('copy').onclick = () => copy(node.dataset.ref)
-  find('remove').onclick = remove
+  if (remove) find('remove').onclick = remove
   return { target: card, read }
 }
 
@@ -216,7 +216,7 @@ export function attachmentView(root, overlay, signal) {
       active.add(path)
       if (!cache.has(path)) cache.set(path, resource(path))
       const file = cache.get(path)
-      const remove = () => removeReference(source, markdown, references, node)
+      const remove = source && (() => removeReference(source, markdown, references, node))
       let view
       if (node.tagName === 'IMG') {
         const index = images.length

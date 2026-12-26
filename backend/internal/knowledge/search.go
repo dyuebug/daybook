@@ -20,6 +20,7 @@ type searchItem struct {
 	Path      string          `json:"path"`
 	Summary   string          `json:"summary"`
 	UpdatedAt int64           `json:"updatedAt"`
+	Day       string          `json:"day,omitempty"`
 	Tags      json.RawMessage `json:"tags"`
 }
 type searchPage struct {
@@ -30,12 +31,17 @@ type searchPage struct {
 type filters struct {
 	text, scope, book, sort string
 	tags                    []string
+	daily                   bool
 	from, to, offset        int64
 }
 
 func parseSearch(q url.Values) (filters, error) {
 	f := filters{text: strings.TrimSpace(q.Get("q")), scope: q.Get("scope"), book: q.Get("bookId"), sort: q.Get("sort"), tags: []string{}}
 	if f.scope == "" {
+		f.scope = "all"
+	}
+	if f.scope == "daily" {
+		f.daily = true
 		f.scope = "all"
 	}
 	if (f.scope != "all" && f.scope != "title" && f.scope != "body") || (f.sort != "" && f.sort != "recent" && f.sort != "relevance") || utf8.RuneCountInString(f.text) > 200 || strings.ContainsRune(f.text, 0) || !utf8.ValidString(f.text) {
@@ -119,16 +125,33 @@ func (f filters) run(tx *sql.Tx, engine string) (searchPage, error) {
    SELECT n.id,1 FROM kb_books b JOIN kb_nodes n ON n.book_id=b.id WHERE instr(lower(b.name),lower(?1))>0
    UNION ALL
    SELECT dt.node_id,3 FROM kb_tags t JOIN kb_document_tags dt ON dt.tag_id=t.id WHERE instr(lower(t.name),lower(?1))>0`
-		if len(f.tags) == 0 && f.book == "" && f.from == 0 && f.to == 0 {
+		extras += ` UNION ALL SELECT node_id,4 FROM kb_daily_notes WHERE instr(day,?1)>0`
+		if !f.daily && len(f.tags) == 0 && f.book == "" && f.from == 0 && f.to == 0 {
 			entities = ` UNION ALL
     SELECT id,'book',name,name,id,updated_at,6 FROM kb_books WHERE deleted_at IS NULL AND instr(lower(name),lower(?1))>0
     UNION ALL
     SELECT id,'tag',name,'','',updated_at,5 FROM kb_tags WHERE instr(lower(name),lower(?1))>0`
 		}
 	}
-	order := "score DESC, updated DESC, kind, id"
+	dailyFilter := ""
+	if f.daily {
+		dailyFilter = " AND EXISTS (SELECT 1 FROM kb_daily_notes dn WHERE dn.node_id=n.id)"
+	} else if f.book == "" && f.scope != "title" {
+		noteMatch := `instr(lower(x.body),lower(?1))>0`
+		if f.scope == "all" {
+			noteMatch += ` OR EXISTS (SELECT 1 FROM kb_note_tags nt JOIN kb_tags t ON t.id=nt.tag_id
+             WHERE nt.note_id=x.id AND instr(lower(t.name),lower(?1))>0)`
+		}
+		entities += ` UNION ALL
+		 SELECT x.id,'note',substr(trim(x.body),1,44),'快速笔记','',x.updated_at,0
+		 FROM kb_notes x WHERE x.deleted_at IS NULL AND x.updated_at>=?4 AND (?5=0 OR x.updated_at<?5)
+		 AND (?1='' OR ` + noteMatch + `)
+		 AND NOT EXISTS (SELECT 1 FROM json_each(?3) wanted WHERE NOT EXISTS (
+		 SELECT 1 FROM kb_note_tags nt WHERE nt.note_id=x.id AND nt.tag_id=wanted.value))`
+	}
+	order := "p.score DESC, p.updated DESC, p.kind, p.id"
 	if f.sort == "recent" {
-		order = "updated DESC, kind, id"
+		order = "p.updated DESC, p.kind, p.id"
 	}
 	bonus := "0"
 	if f.text != "" && f.scope != "body" {
@@ -141,23 +164,26 @@ func (f filters) run(tx *sql.Tx, engine string) (searchPage, error) {
    SELECT n.id,'document',n.title,b.name,b.id,e.edited_at,m.score+` + bonus + `
    FROM matches m JOIN kb_nodes n ON n.id=m.node_id
    JOIN kb_books b ON b.id=n.book_id JOIN kb_document_edits e ON e.node_id=n.id
-   WHERE n.deleted_at IS NULL AND b.deleted_at IS NULL
+   WHERE n.deleted_at IS NULL AND b.deleted_at IS NULL ` + dailyFilter + `
    AND (?2='' OR b.id=?2) AND e.edited_at>=?4 AND (?5=0 OR e.edited_at<?5)
    AND NOT EXISTS (SELECT 1 FROM json_each(?3) wanted WHERE NOT EXISTS (
     SELECT 1 FROM kb_document_tags dt WHERE dt.node_id=n.id AND dt.tag_id=wanted.value))
    ` + entities + `
- ), page AS MATERIALIZED (SELECT * FROM results ORDER BY ` + order + ` LIMIT 21 OFFSET ?6),
+ ), page AS MATERIALIZED (SELECT * FROM results p ORDER BY ` + order + ` LIMIT 21 OFFSET ?6),
  parents(doc,parent,path,depth) AS (
   SELECT p.id,n.parent_id,'',0 FROM page p JOIN kb_nodes n ON n.id=p.id WHERE p.kind='document'
   UNION ALL SELECT a.doc,n.parent_id,n.title||CASE WHEN a.path='' THEN '' ELSE ' / '||a.path END,a.depth+1
    FROM parents a JOIN kb_nodes n ON n.id=a.parent WHERE a.depth<64
  )
- SELECT p.id,p.kind,p.title,p.book,p.book_id,p.updated,
+ SELECT p.id,p.kind,p.title,p.book,p.book_id,p.updated,coalesce(dn.day,''),
    coalesce((SELECT path FROM parents WHERE doc=p.id ORDER BY depth DESC LIMIT 1),''),
-   coalesce(substr(d.body,CASE WHEN ?1='' THEN 1 ELSE max(1,instr(lower(d.body),lower(?1))-48) END,260),''),
+   coalesce(substr(coalesce(d.body,x.body),CASE WHEN ?1='' THEN 1 ELSE max(1,instr(lower(coalesce(d.body,x.body)),lower(?1))-48) END,260),''),
    (SELECT json_group_array(json_object('id',t.id,'name',t.name,'color',t.color) ORDER BY t.normalized)
-     FROM kb_document_tags dt JOIN kb_tags t ON t.id=dt.tag_id WHERE dt.node_id=p.id AND p.kind='document')
+     FROM (SELECT tag_id FROM kb_document_tags WHERE node_id=p.id AND p.kind='document'
+       UNION ALL SELECT tag_id FROM kb_note_tags WHERE note_id=p.id AND p.kind='note') dt JOIN kb_tags t ON t.id=dt.tag_id)
  FROM page p LEFT JOIN kb_documents d ON p.kind='document' AND d.node_id=p.id
+ LEFT JOIN kb_daily_notes dn ON dn.node_id=d.node_id
+ LEFT JOIN kb_notes x ON p.kind='note' AND x.id=p.id
  ORDER BY ` + order
 	rows, err := tx.Query(query, args...)
 	if err != nil {
@@ -166,7 +192,7 @@ func (f filters) run(tx *sql.Tx, engine string) (searchPage, error) {
 	items, err := collect(rows, func(r scanner) (searchItem, error) {
 		var s searchItem
 		var labels string
-		err := r.Scan(&s.ID, &s.Kind, &s.Title, &s.Book, &s.BookID, &s.UpdatedAt, &s.Path, &s.Summary, &labels)
+		err := r.Scan(&s.ID, &s.Kind, &s.Title, &s.Book, &s.BookID, &s.UpdatedAt, &s.Day, &s.Path, &s.Summary, &labels)
 		s.Tags = json.RawMessage(labels)
 		return s, err
 	})

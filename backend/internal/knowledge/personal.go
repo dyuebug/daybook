@@ -32,8 +32,9 @@ type visitState struct {
 }
 
 type readingState struct {
-	Favorite bool `json:"favorite"`
-	Pinned   bool `json:"pinned"`
+	Day      string `json:"day,omitempty"`
+	Favorite bool   `json:"favorite"`
+	Pinned   bool   `json:"pinned"`
 	visitState
 }
 
@@ -43,8 +44,9 @@ func personalState(tx *sql.Tx, id string) (readingState, error) {
 		return s, errInput
 	}
 	err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM kb_favorites WHERE node_id=?1),
-        EXISTS(SELECT 1 FROM kb_pins WHERE node_id=?1),COALESCE(v.visited_at,0),COALESCE(v.position,0)
-        FROM kb_visible_edits d LEFT JOIN kb_recent_views v ON v.node_id=d.id WHERE d.id=?1`, id).Scan(&s.Favorite, &s.Pinned, &s.VisitedAt, &s.Position)
+        EXISTS(SELECT 1 FROM kb_pins WHERE node_id=?1),COALESCE(v.visited_at,0),COALESCE(v.position,0),
+        coalesce((SELECT day FROM kb_daily_notes WHERE node_id=?1),'')
+        FROM kb_visible_edits d LEFT JOIN kb_recent_views v ON v.node_id=d.id WHERE d.id=?1`, id).Scan(&s.Favorite, &s.Pinned, &s.VisitedAt, &s.Position, &s.Day)
 	return s, err
 }
 

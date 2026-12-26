@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"daybook/backend/internal/webapi"
 )
@@ -19,7 +20,7 @@ func post[P, R any](w http.ResponseWriter, r *http.Request, fn func(*sql.Tx, P) 
 	var p P
 	limit := int64(128 << 10)
 	switch r.URL.Path {
-	case "/api/knowledge/documents/save", "/api/knowledge/documents/create":
+	case "/api/knowledge/documents/save", "/api/knowledge/documents/create", "/api/knowledge/notes/save":
 		limit = 6*maxBody + (128 << 10) // JSON 控制字符最多展开为六字节
 	case "/api/knowledge/nodes/reorder", "/api/knowledge/pins/reorder":
 		limit = 2 << 20
@@ -99,6 +100,14 @@ func route(w http.ResponseWriter, r *http.Request) (operation, error) {
 	case "POST /api/knowledge/nodes/restore":
 		return post(w, r, restoreNode)
 	}
+	switch {
+	case strings.HasPrefix(r.URL.Path, "/api/knowledge/note"):
+		return noteRoute(w, r)
+	case strings.HasPrefix(r.URL.Path, "/api/knowledge/links"):
+		return linkRoute(w, r)
+	case strings.HasPrefix(r.URL.Path, "/api/knowledge/daily"):
+		return dailyRoute(w, r)
+	}
 	return discoveryRoute(w, r)
 }
 
@@ -120,6 +129,11 @@ var errRequestSize = errors.New("请求内容过大")
 func replyError(w http.ResponseWriter, err error) {
 	var dbErr interface{ Code() int }
 	switch {
+	case errors.Is(err, errDailyHidden):
+		w.WriteHeader(409)
+		webapi.Reply(w, map[string]string{"code": "DAILY_HIDDEN", "error": err.Error()})
+	case errors.Is(err, errDailyZone), errors.Is(err, errDailyBook):
+		webapi.Fail(w, 400, err.Error())
 	case err == errTagExists:
 		w.WriteHeader(http.StatusConflict)
 		webapi.Reply(w, map[string]string{"code": "TAG_EXISTS", "error": err.Error()})

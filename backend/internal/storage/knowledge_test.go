@@ -97,6 +97,50 @@ func TestKnowledgeUpgradeFromAttachments(t *testing.T) {
 	}
 }
 
+func TestKnowledgeUpgradeFromSearch(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	knowledgeExec(t, db, "PRAGMA foreign_keys=ON")
+	for _, ddl := range []string{knowledgeCore, knowledgeHistory, knowledgeAttachments, knowledgePersonal, knowledgeSearch} {
+		knowledgeExec(t, db, ddl)
+	}
+	knowledgeExec(t, db, `CREATE TABLE kb_migrations(version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL);
+		INSERT INTO kb_migrations VALUES(1,1),(2,2),(3,3),(4,4),(5,5);
+		INSERT INTO kb_books(id,name,description,icon,color,sort_order,revision,tree_revision,created_at,updated_at)
+		VALUES('b','收藏库','','','',1024,1,1,1,1);
+		INSERT INTO kb_nodes(id,book_id,parent_id,kind,title,sort_order,revision,created_at,updated_at)
+		VALUES('d','b',NULL,'document','文档',1024,8,1,123),('e','b',NULL,'document','目标',2048,1,1,123);
+		INSERT INTO kb_documents VALUES('d','参考[[目标]]'),('e','正文');
+		INSERT INTO kb_tags VALUES('t','标签','标签','#FFFFFF',1,1);
+		INSERT INTO kb_document_tags VALUES('d','t',1);
+		INSERT INTO kb_favorites(node_id,created_at) VALUES('d',1)`)
+	for pass := range 2 {
+		if err := initKnowledge(db); err != nil {
+			t.Fatal(err)
+		}
+		if pass == 0 {
+			knowledgeExec(t, db, `INSERT INTO kb_notes(id,request_id,body,created_at,updated_at) VALUES('n','r','新笔记',2,2);
+				UPDATE kb_daily_settings SET book_id='b',timezone='Asia/Shanghai',revision=2 WHERE id=1`)
+		}
+		var ok bool
+		err = db.QueryRow(`SELECT (SELECT count(*) FROM kb_migrations)=8
+			AND (SELECT count(*) FROM kb_link_pending)=1
+			AND EXISTS(SELECT 1 FROM kb_link_pending p JOIN kb_nodes n ON n.id=p.node_id
+				JOIN kb_documents d USING(node_id) JOIN kb_document_tags t USING(node_id) JOIN kb_favorites f USING(node_id)
+				WHERE n.id='d' AND n.revision=8 AND d.body='参考[[目标]]' AND t.tag_id='t')
+			AND EXISTS(SELECT 1 FROM kb_daily_settings WHERE book_id='b' AND timezone='Asia/Shanghai' AND revision=2)
+			AND EXISTS(SELECT 1 FROM kb_notes WHERE body='新笔记')
+			AND NOT EXISTS(SELECT 1 FROM pragma_foreign_key_check)`).Scan(&ok)
+		if err != nil || !ok {
+			t.Fatalf("第 %d 次升级异常 ok=%v err=%v", pass+1, ok, err)
+		}
+	}
+}
+
 func TestKnowledgeMigrationRollback(t *testing.T) {
 	db, err := sql.Open("sqlite", ":memory:")
 	if err != nil {
@@ -209,7 +253,7 @@ func TestKnowledgeAttachmentsUpgradeFromV2(t *testing.T) {
 			t.Fatal(err)
 		}
 		var ok bool
-		err = db.QueryRow(`SELECT (SELECT count(*) FROM kb_migrations)=5
+		err = db.QueryRow(`SELECT (SELECT count(*) FROM kb_migrations)=8
 			AND EXISTS(SELECT 1 FROM kb_scope WHERE user_id='owner' AND instance_id='local')
 			AND EXISTS(SELECT 1 FROM kb_documents WHERE body='原文')
 			AND EXISTS(SELECT 1 FROM kb_versions WHERE body='旧文')

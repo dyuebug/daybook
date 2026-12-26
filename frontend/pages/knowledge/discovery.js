@@ -12,7 +12,7 @@ const layout = `
     ${button('cancel', 'x', '关闭搜索')}
   </header>
   <div class="kb-search-options" hidden>
-    <label>范围<select name="scope"><option value="all">全部搜索</option><option value="title">仅标题</option><option value="body">仅正文</option></select></label>
+    <label>范围<select name="scope"><option value="all">全部搜索</option><option value="title">仅标题</option><option value="body">仅正文</option><option value="daily">每日笔记</option></select></label>
     <label>知识库<select name="bookId"><option value="">所有知识库</option></select></label>
     <label>排序<select name="sort"><option value="relevance">相关度</option><option value="recent">最近修改</option></select></label>
     <label>更新自<input type="date" name="from" min="1970-01-01"></label>
@@ -45,8 +45,8 @@ function highlight(text, term) {
 function row(item, index, term) {
   const mark = (text) => highlight(text, term)
   const location =
-    item.kind === 'document'
-      ? [item.book, item.path].filter(Boolean).map(mark).join(' / ')
+    item.kind === 'document' || item.kind === 'note'
+      ? [item.book, item.path, item.day].filter(Boolean).map(mark).join(' / ')
       : item.kind === 'tag'
         ? '标签 · 查看文档'
         : '知识库'
@@ -72,7 +72,7 @@ export function discovery({ root, overlay, request, signal, problem, openResult,
   viewport?.addEventListener('resize', resize, { signal })
   resize()
   const tags = (docId = '') => tagPanel({ overlay, request, search, refresh, docId, problem })
-  function search(tagId = '') {
+  function search(tagId = '', scope = 'all') {
     overlay.show(layout)
     const panel = overlay.dialog.firstElementChild
     const find = (s) => panel.querySelector(s)
@@ -293,7 +293,8 @@ export function discovery({ root, overlay, request, signal, problem, openResult,
           return rebuild(control)
       }
     }
-    filters(!!tagId)
+    find('[name=scope]').value = scope
+    filters(!!tagId || scope !== 'all')
     loadOptions()
     reset()
   }

@@ -1,0 +1,220 @@
+.kb .kb-notes {
+  max-width: 860px;
+  margin: 0 auto;
+  color: var(--kb-text);
+  padding-bottom: 36px;
+}
+.kb .kb-notes :is(.kb-notes-head, .kb-notes-filters, .kb-note-controls, .kb-note-chips, .kb-note-date),
+.kb .kb-note-editor :is(.kb-note-toolbar, .kb-note-labels, .kb-note-add-label) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.kb .kb-notes h2 {
+  margin: 0 auto 0 0;
+  font-size: 20px;
+}
+.kb .kb-notes button,
+.kb .kb-note-editor button {
+  min-height: 36px;
+  padding: 5px 10px;
+  font-size: 14px;
+  gap: 5px;
+}
+.kb .kb-notes-filters {
+  margin: 16px 0 22px;
+}
+.kb .kb-notes-filters :is(input, select) {
+  min-width: 0;
+  width: auto;
+  max-width: 220px;
+  margin: 0;
+  color: var(--kb-text);
+  background: var(--kb-paper);
+  border: 1px solid var(--kb-line);
+}
+.kb .kb-notes-filters input[type='search'] {
+  flex: 1;
+  max-width: none;
+}
+.kb .kb-notes-feed {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.kb .kb-note-card {
+  padding: 18px 22px 10px;
+  border-radius: 16px;
+  border: 1px solid var(--kb-line);
+  background: var(--kb-paper);
+}
+.kb .kb-note-date {
+  font-size: 13px;
+  color: var(--kb-sub);
+  margin-bottom: 12px;
+}
+.kb .kb-note-date b {
+  color: var(--kb-accent);
+}
+.kb .kb-note-card .kb-body {
+  font-size: 15px;
+  line-height: 1.75;
+}
+.kb .kb-note-card .kb-body > :last-child {
+  margin-bottom: 0;
+}
+.kb .kb-note-card .kb-photo img {
+  max-height: 340px;
+  object-fit: contain;
+}
+.kb .kb-notes .kb-note-chips:not(:empty) {
+  margin-top: 14px;
+}
+.kb .kb-note-chips i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+}
+.kb .kb-note-chips button,
+.kb .kb-note-labels button {
+  background: var(--kb-bg);
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  min-height: 30px;
+}
+.kb .kb-note-editor [aria-pressed='true'] {
+  background: var(--kb-soft);
+  color: var(--kb-accent);
+}
+.kb .kb-note-editor [aria-pressed='true']::before {
+  content: '✓';
+}
+.kb .kb-note-controls {
+  margin-top: 14px;
+  border-top: 1px solid var(--kb-line);
+  padding-top: 6px;
+  justify-content: flex-end;
+}
+.kb .kb-note-controls button {
+  color: var(--kb-sub);
+}
+.kb .kb-note-controls [data-note='delete'] {
+  color: var(--kb-danger);
+}
+.kb .kb-note-controls [data-note='convert'],
+.kb .kb-note-controls [data-note='document'] {
+  color: var(--kb-accent);
+}
+.kb .kb-notes-status:not(:empty) {
+  padding: 32px 0;
+  text-align: center;
+  color: var(--kb-sub);
+}
+.kb dialog:has(.kb-note-editor) {
+  width: min(580px, 94vw);
+  max-height: min(90dvh, var(--kb-dvh, 90dvh));
+  overflow: auto;
+}
+.kb .kb-note-editor textarea {
+  width: 100%;
+  min-height: 150px;
+  max-height: 42dvh;
+  resize: vertical;
+  font-family: inherit;
+  font-size: 16px;
+  line-height: 1.6;
+}
+.kb .kb-note-editor .kb-note-toolbar {
+  gap: 2px;
+  margin-bottom: 10px;
+}
+.kb .kb-note-toolbar small {
+  margin-left: auto;
+  color: var(--kb-sub);
+}
+.kb .kb-note-labels {
+  max-height: 130px;
+  overflow: auto;
+}
+.kb .kb-note-add-label {
+  margin: 12px 0;
+}
+.kb .kb-note-add-label input {
+  min-width: 0;
+  flex: 1;
+  margin: 0;
+}
+.kb .kb-note-editor .kb-notices {
+  position: static;
+  max-height: 120px;
+  overflow: auto;
+}
+.kb .kb-note-editor .kb-upload {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.kb .kb-note-editor .kb-upload span {
+  flex: 1;
+}
+.kb .kb-note-local {
+  color: var(--kb-sub);
+}
+.kb .kb-note-drafts:not(:empty) {
+  margin-bottom: 12px;
+  max-height: 150px;
+  overflow: auto;
+  background: var(--kb-soft);
+  padding: 10px 14px;
+  border-radius: 10px;
+}
+.kb .kb-note-drafts p {
+  margin: 5px 0;
+  font-size: 14px;
+  white-space: pre-wrap;
+}
+.kb .kb-note-convert .kb-note-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.kb .kb-note-check input[type='checkbox'] {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--kb-accent);
+}
+@media (max-width: 800px) {
+  .kb .kb-notes button,
+  .kb .kb-note-editor button {
+    min-height: 42px;
+    padding: 4px 8px;
+  }
+  .kb .kb-notes .kb-note-controls {
+    gap: 3px;
+    justify-content: space-between;
+  }
+  .kb .kb-note-controls button {
+    font-size: 13px;
+    padding: 4px 5px;
+  }
+  .kb .kb-notes-filters input[type='search'] {
+    flex-basis: 100%;
+  }
+  .kb .kb-notes-filters select {
+    flex: 1;
+  }
+  .kb .kb-note-card {
+    padding: 14px 12px 6px;
+  }
+  .kb .kb-note-editor :is(input, textarea) {
+    font-size: 16px;
+  }
+  .kb .kb-note-editor .kb-note-toolbar button {
+    min-width: 42px;
+  }
+}

@@ -10,6 +10,7 @@ import { bindFormat, toolbar } from './format.js'
 import { bindUploads, sendAttachment } from './uploads.js'
 import { reading } from './reading.js'
 import { fitKeyboard } from './keyboard.js'
+import { bindLinks } from './links.js'
 
 const modes = {
   read: ['book-open', '阅读'],
@@ -51,16 +52,19 @@ function layout(id) {
     <div class="kb-preview" tabindex="0" aria-label="文档内容">
       <div class="kb-paper">
         <div class="kb-title"><h2></h2>${button('more', 'ellipsis', '文档操作', id)}</div>
-        <div class="kb-meta">${icon('clock-3', 14)}<time></time><span></span>${control('export', 'download', '导出 ZIP')}</div>
+        <div class="kb-meta">${icon('clock-3', 14)}<time></time><span></span>
+          <button type="button" data-links="copy" title="复制当前文档的内部链接">${icon('link-2', 16)}复制内链</button>
+          ${control('export', 'download', '导出 ZIP')}</div>
         <div class="kb-body"></div>
         <p class="kb-blank">这篇文档还没有正文。点击「编辑」开始写作。</p>
+        <div class="kb-related" aria-label="知识关联"></div>
       </div>
     </div>
   </div>
   <div class="kb-editor-info"><span>Markdown</span><span class="kb-count"></span><span class="kb-save-state" role="status"></span></div>`
 }
 
-export function openEditor(root, doc, request, overlay, onSaved) {
+export function openEditor(root, doc, request, overlay, onSaved, visit, onLinkedCreate) {
   const controller = new AbortController()
   const { signal } = controller
   const reader = root.querySelector('.kb-reader')
@@ -83,6 +87,19 @@ export function openEditor(root, doc, request, overlay, onSaved) {
   let original = normalize(doc.body)
   source.value = original
   title.value = doc.title
+  const links = bindLinks({
+    reader,
+    source,
+    request,
+    overlay,
+    signal,
+    sections,
+    visit,
+    onLinkedCreate,
+    current: () => doc,
+    composing: () => composing,
+    pending: () => pending(),
+  })
   const changed = () => title.value.trim() !== doc.title || source.value !== original
   let conflict = false,
     recovered,
@@ -162,7 +179,7 @@ export function openEditor(root, doc, request, overlay, onSaved) {
     time.textContent =
       '更新于 ' + new Date(doc.updatedAt).toLocaleString('zh-CN', { dateStyle: 'medium', timeStyle: 'short' })
     state()
-    if (!preview.hidden) sections.draw(text, mode === 'read')
+    if (!preview.hidden && sections.draw(text, mode === 'read')) links.draw()
   }
   function input() {
     clearTimeout(timer)
@@ -194,6 +211,7 @@ export function openEditor(root, doc, request, overlay, onSaved) {
     if (composing || mode === next) return
     clearTimeout(timer)
     if (full) fullscreen(false)
+    links.dismiss()
     mode = next
     reader.dataset.mode = mode
     const editing = mode === 'edit' || mode === 'split'
@@ -215,6 +233,7 @@ export function openEditor(root, doc, request, overlay, onSaved) {
     conflict = uncertain = false
     warning.hidden = true
     onSaved(doc)
+    links.refresh()
   }
   function load(saved) {
     baseline(saved)

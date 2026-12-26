@@ -11,7 +11,9 @@ WITH defaults(name,color,pos) AS (
            ('生日','#b55272',4),('纪念日','#895692',5),('节假日','#bb5c30',6),('其他','#64736e',7)
 )
 INSERT INTO countdown_categories(name,color,sort_order)
-SELECT name,color,pos FROM defaults WHERE NOT EXISTS(SELECT 1 FROM prefs WHERE key='countdown.seeded');
+SELECT name,color,pos FROM defaults
+WHERE NOT EXISTS(SELECT 1 FROM prefs WHERE key='countdown.seeded')
+  AND NOT EXISTS(SELECT 1 FROM countdown_categories);
 INSERT OR IGNORE INTO prefs(key,value) VALUES('countdown.seeded','1');
 
 CREATE TABLE IF NOT EXISTS countdown_meta (

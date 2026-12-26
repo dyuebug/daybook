@@ -166,6 +166,20 @@ func (e *countdown) validate() error {
 	return validateCountdownAnchor(e.Date, e.StartDate, e.RepeatType)
 }
 
+// 仅启用的单次提醒有确定的发送日。停用时保留原时刻，重复提醒也只校验时分格式。
+func (r *Record) validateCountdown(repeat string, advance int) error {
+	if !r.Remind || repeat != "none" {
+		return r.validateAt(r.Date, time.UTC)
+	}
+	day := r.Date
+	if advance > 0 {
+		if anchor, ok := parseDate(r.Date); ok {
+			day = anchor.AddDate(0, 0, -advance).Format(time.DateOnly)
+		}
+	}
+	return r.validateAt(day, time.Local)
+}
+
 // 旧客户端只写通用字段，保留所有扩展信息，并阻止无效的新锚点。
 func saveLegacyCountdown(db *sql.DB, r *Record, keepTag bool) error {
 	tx, err := db.Begin()
@@ -174,7 +188,8 @@ func saveLegacyCountdown(db *sql.DB, r *Record, keepTag bool) error {
 	}
 	defer tx.Rollback()
 	var start, repeat, tag string
-	err = tx.QueryRow(`SELECT m.start_date,m.repeat_type,r.tag FROM countdown_meta m JOIN records r ON r.id=m.record_id WHERE r.id=? AND r.kind='count'`, r.ID).Scan(&start, &repeat, &tag)
+	var advance int
+	err = tx.QueryRow(`SELECT m.start_date,m.repeat_type,r.tag,m.reminder_days FROM countdown_meta m JOIN records r ON r.id=m.record_id WHERE r.id=? AND r.kind='count'`, r.ID).Scan(&start, &repeat, &tag, &advance)
 	if err == sql.ErrNoRows {
 		return errCountdownMissing
 	}
@@ -187,6 +202,9 @@ func saveLegacyCountdown(db *sql.DB, r *Record, keepTag bool) error {
 	if keepTag {
 		r.Tag = tag
 	}
+	if err = r.validateCountdown(repeat, advance); err != nil {
+		return err
+	}
 	if err = writeRecord(tx, r); err != nil {
 		return err
 	}
@@ -198,7 +216,7 @@ func saveCountdown(db *sql.DB, e *countdown, pic *countdownImage) error {
 		return err
 	}
 	r := Record{ID: e.ID, Kind: e.Kind, Title: e.Title, Date: e.Date, Body: e.Body, Tag: e.Tag, Time: e.Time, Remind: e.Remind, Updated: time.Now().Unix()}
-	if err := r.validate(); err != nil {
+	if err := r.validateCountdown(e.RepeatType, e.ReminderDays); err != nil {
 		return err
 	}
 	tx, err := db.Begin()

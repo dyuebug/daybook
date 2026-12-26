@@ -266,13 +266,22 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden && session?.changed()) session.flush().catch(error)
 })
 
+let refreshingCounts
 async function refresh() {
   if ($('#assistant-models[aria-busy], #model-service')) return
   if (document.hidden || modal.open || !s.today || $('input:focus, textarea:focus, select:focus, .book input:checked, .book form[data-dirty]') || $('#quick input')?.value) return
-  const info = await api('info')
-  if (s.day === s.today && info.today !== s.today) selectDay(info.today)
-  Object.assign(s, info)
-  await render()
+  const counts = activeCounts()
+  if (counts && refreshingCounts === counts) return
+  if (counts) refreshingCounts = counts
+  try {
+    const info = await api('info')
+    if (counts !== activeCounts()) return
+    if (s.day === s.today && info.today !== s.today) selectDay(info.today)
+    Object.assign(s, info)
+    await render()
+  } finally {
+    if (counts && refreshingCounts === counts) refreshingCounts = null
+  }
 }
 window.addEventListener('focus', () => refresh().catch(error))
 setInterval(() => {

@@ -20,6 +20,7 @@ export function specialDates(event, today = localDay()) {
   const { date, milestones: config = defaultMilestones } = event
   const result = { reached: null, upcoming: null }
   if (!config?.enabled || !validDay(date) || !validDay(today)) return result
+  if (config.mode && config.mode !== 'elapsed' && config.mode !== 'ordinal') return result
   function consider(target, label) {
     if (!target) return
     const key = target <= today ? 'reached' : 'upcoming'

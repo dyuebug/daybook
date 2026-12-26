@@ -50,7 +50,7 @@ function gridBody(event, today) {
     </div>`
 }
 
-export function bindTimeGrid(root, event, expanded, refreshDetail) {
+export function bindTimeGrid(root, event, expanded) {
   const details = root.querySelector('.cd-time-grid')
   if (!details) return
   const body = details.querySelector('.cd-time-body')
@@ -63,22 +63,7 @@ export function bindTimeGrid(root, event, expanded, refreshDetail) {
     details.open = true
     render()
   }
-  // 倒数日页已有午夜更新机制。概览、搜索、日历入口只在详情打开期间安排一次唤醒。
-  const now = new Date()
-  const refresh = () => {
-    if (root.isConnected && localDay() !== localDay(now)) refreshDetail()
-  }
-  let timer
-  if (refreshDetail) {
-    const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)
-    timer = setTimeout(refresh, midnight - now + 30)
-    document.addEventListener('visibilitychange', refresh)
-    window.addEventListener('focus', refresh)
-  }
   return () => {
-    clearTimeout(timer)
-    document.removeEventListener('visibilitychange', refresh)
-    window.removeEventListener('focus', refresh)
     details.ontoggle = null
     body.replaceChildren()
   }

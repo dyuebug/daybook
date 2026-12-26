@@ -7,6 +7,8 @@ export async function loadCounts(signal) {
     return await api('countdowns', null, undefined, signal)
   } catch (e) {
     if (e.status === 404) e.message = '请先更新并重启日序后端，再重试倒数日'
+    else if (e instanceof TypeError || e instanceof SyntaxError)
+      throw new Error('倒数日读取失败，请检查网络或服务状态后重试')
     throw e
   }
 }
@@ -37,7 +39,8 @@ export async function change(action, body) {
   try {
     return await api('countdowns/' + action, body)
   } catch (e) {
-    if (e instanceof TypeError) throw new Error('网络连接失败，请核对保存结果后重试')
+    if (e instanceof TypeError || e instanceof SyntaxError)
+      throw new Error('网络连接失败，请核对保存结果后重试')
     throw e
   }
 }
@@ -56,11 +59,12 @@ export function saveCount(event, file) {
   return change('save', data)
 }
 
-// 同一轮渲染中只下载一次相同规格的图片，缩略图滚入视口附近再加载。
+// 同一份事件数据中复用图片，筛选和排序只更新观察目标。更换数据或卸载时释放。
 export function pictures(root) {
   const controller = new AbortController()
   const cache = new Map()
   async function load(img) {
+    if (controller.signal.aborted || !img.isConnected) return
     observer?.unobserve(img)
     const key = img.dataset.picture
     if (!cache.has(key)) {
@@ -73,8 +77,9 @@ export function pictures(root) {
     }
     try {
       const url = await cache.get(key)
-      if (url) img.src = url
+      if (url && img.isConnected) img.src = url
     } catch {
+      cache.delete(key)
       img.remove()
     }
   }
@@ -86,8 +91,11 @@ export function pictures(root) {
       },
       { rootMargin: '180px' },
     )
-  root.querySelectorAll('[data-picture]').forEach((img) => (observer ? observer.observe(img) : load(img)))
-  return () => {
+  function scan() {
+    observer?.disconnect()
+    root.querySelectorAll('[data-picture]').forEach((img) => (observer ? observer.observe(img) : load(img)))
+  }
+  function dispose() {
     controller.abort()
     observer?.disconnect()
     cache.forEach((promise) =>
@@ -99,4 +107,6 @@ export function pictures(root) {
       ),
     )
   }
+  scan()
+  return { scan, dispose }
 }

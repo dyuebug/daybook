@@ -6,7 +6,7 @@
   --muted:#a2b9af; --green:#86d9b6; --light:#25463b; --line:#33443e;
 }
 .cd-dark #side button:not(.selected) { color:var(--sub) }
-.cd-dark :is(.line,.plain,.search,#side button:not(.selected)):hover {background:var(--light)}
+.cd-dark :is(.line,.plain,.search,.soft,.muted,.mini,#side button:not(.selected)):hover {background:var(--light)}
 .cd-dark :is(output,.danger) { color:#ff9c92 }
 .cd-dark #toast {color:var(--ink)}
 .cd-page #top button, .countdown button, .cd-dialog button, .cd-dialog .toggle { min-height:44px }
@@ -58,13 +58,13 @@
 .cd-feature,.cd-card {
   position:relative;isolation:isolate;overflow:hidden;border-radius:20px;
   background:var(--paper);color:var(--ink);
-  --numeral:var(--green);--numeral:color-mix(in srgb,var(--tone) 42%,var(--ink));
+  --numeral:var(--green);--numeral:color-mix(in srgb,var(--tone) 32%,var(--ink));
   --warm:#9c501f;
 }
 .cd-dark :is(.cd-feature,.cd-card) {--warm:#ffc698;--numeral:color-mix(in srgb,var(--tone) 24%,var(--ink))}
 .cd-soft {background:color-mix(in srgb,var(--tone) 6%,var(--paper))}
 .cd-solid {background:color-mix(in srgb,var(--tone) 12%,var(--paper))}
-.cd-landscape {background:#e4f3ec;--numeral:color-mix(in srgb,var(--tone) 48%,#0a4233)}
+.cd-landscape {background:#e4f3ec;--numeral:color-mix(in srgb,var(--tone) 26%,#0a4233)}
 .cd-dark .cd-landscape {background:#1b3631;--numeral:#b8f5dc}
 .cd-feature.cd-landscape::before,.cd-feature.cd-landscape::after,.cd-card.cd-landscape::before {
   content:'';position:absolute;inset:0;z-index:-1;pointer-events:none;
@@ -81,7 +81,7 @@
 .cd-card.cd-landscape::before {opacity:.20;mask-image:linear-gradient(to right,transparent 23%,black)}
 .cd-dark .cd-landscape::before,.cd-dark .cd-landscape::after {opacity:.22}
 .cd-feature.cd-image,.cd-card.cd-image {background:#102122;color:#fff;--numeral:#fff;--warm:#ffdebd}
-.cd-image img.cd-image {position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:.36;z-index:-1}
+.cd-image img.cd-image {position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:.31;z-index:-1}
 .cd-feature:active,.cd-open:active {transform:none}
 .cd-feature {
   display:flex;flex-direction:column;align-items:center;justify-content:center;
@@ -103,7 +103,7 @@
   letter-spacing:-.045em;font-variant-numeric:tabular-nums;
 }
 .cd-value {display:flex;align-items:baseline;font-size:18px;gap:.45em;padding-left:1.45em}
-.cd-number.now .cd-state {color:var(--numeral);font-weight:700}
+.cd-number.now .cd-state {font-weight:700}
 .cd-number.near strong {color:var(--warm)}
 .cd-number.past strong {color:inherit;opacity:.83}
 .cd-milestone {
@@ -168,7 +168,12 @@
   width:min(570px,96vw);max-height:92vh;max-height:92dvh;overscroll-behavior:contain;
   padding-bottom:calc(18px + env(safe-area-inset-bottom));
 }
+/* 自动定位错误和无效字段时避开操作栏及弹窗底部留白。 */
+#modal:has(.cd-dialog form) {scroll-padding-bottom:calc(84px + env(safe-area-inset-bottom))}
 body:has(#modal[open] .cd-dialog) {overflow:hidden}
+#modal.cd-keyboard:has(.cd-dialog) {
+  top:var(--cd-top);bottom:auto;margin-block:0;max-height:var(--cd-height);
+}
 .cd-dialog :is(input:not([type=checkbox]),select,textarea) {min-height:44px;border-color:var(--line)}
 .cd-dialog input[type=color] {padding:4px}
 .cd-dialog summary {cursor:pointer;font-weight:600;line-height:46px;color:var(--green);border-top:1px solid var(--line)}

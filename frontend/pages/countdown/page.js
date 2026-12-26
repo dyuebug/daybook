@@ -46,8 +46,9 @@ const defaults = { q: '', categoryId: '', eventType: '', status: 'all' }
 // 从概览、日历和搜索打开时也从扩展接口读取，防止通用记录覆盖高级设置。
 export async function editCount(id, render) {
   const page = s.page
+  const previous = modal.firstElementChild
   const data = await loadCounts()
-  if (page !== s.page) return
+  if (page !== s.page || previous !== modal.firstElementChild) return
   const event = data.events.find((e) => e.id === id)
   if (id && !event) throw new Error('找不到该倒数日，请刷新后重试')
   const ctx = {
@@ -56,11 +57,16 @@ export async function editCount(id, render) {
     milestonesEnabled: data.milestonesEnabled,
     day: page === 'calendar' ? s.day : localDay(),
     async saved(message, date, keepOpen, detailId) {
-      modal.close()
+      if (s.page !== page) return
       toast(message)
       if (page === 'calendar' && date && !id) selectDay(date)
-      if (s.page === page) await render()
-      if (detailId && s.page === page && !modal.open) await editCount(detailId, render)
+      try {
+        await render()
+        if (detailId && s.page === page && !modal.open) await editCount(detailId, render)
+      } catch (e) {
+        if (e.message === 'PAIR') return error(e)
+        toast(message + '，列表刷新失败，请重新加载页面')
+      }
     },
   }
   if (event) openDetail(ctx, event)
@@ -122,7 +128,7 @@ export function mountCounts(root) {
     rows = [],
     view = read('view', 'cards'),
     today = localDay()
-  let release,
+  let images,
     timer,
     loading,
     moving = false,
@@ -131,7 +137,7 @@ export function mountCounts(root) {
   const ctx = {
     categories: [],
     async saved(message, date, keepOpen = false, detailId) {
-      modal.close()
+      if (signal.aborted) return
       toast(message)
       if (!(await refresh(true)) || modal.open) return
       if (keepOpen) {
@@ -144,6 +150,17 @@ export function mountCounts(root) {
     },
   }
   const find = (selector) => root.querySelector(selector)
+  function availability(ready) {
+    loaded = ready
+    search.disabled = !ready
+    top.querySelector('[data-act="new:count"]').disabled = !ready
+    for (const cmd of ['manage', 'calc', 'work-calendar', 'milestone-settings']) {
+      const unsupported =
+        (cmd === 'work-calendar' && !ctx.workCalendar) ||
+        (cmd === 'milestone-settings' && ctx.milestonesEnabled === undefined)
+      menu.querySelector('[data-cd="' + cmd + '"]').disabled = !ready || unsupported
+    }
+  }
   const system = matchMedia('(prefers-color-scheme: dark)')
   function theme() {
     const dark = read('theme', system.matches ? 'dark' : 'light') === 'dark'
@@ -183,7 +200,6 @@ export function mountCounts(root) {
   }
 
   function draw() {
-    release?.()
     const time = top.querySelector('time')
     time.dateTime = today
     time.textContent = cn(today)
@@ -219,7 +235,8 @@ export function mountCounts(root) {
             btn('new:count', icon('plus') + '新建倒数日', 'primary') +
               (events.length ? control('archives', '查看已归档事件', '', 'line') : ''),
           )
-    release = pictures(root)
+    if (images) images.scan()
+    else images = pictures(root)
   }
 
   // 页面只为下一个提醒时间或本地午夜设置一次唤醒。到时更新同一个提示区，不重复弹窗。
@@ -250,7 +267,7 @@ export function mountCounts(root) {
     timer = setTimeout(clock, Math.max(100, wake - now + 30))
   }
 
-  async function load() {
+  async function load(afterWrite) {
     if (signal.aborted) return false
     if (!loaded) root.innerHTML = '<div class="empty" role="status">正在读取倒数日…</div>'
     const scroll = find('.cd-tabs')?.scrollLeft || 0
@@ -259,6 +276,7 @@ export function mountCounts(root) {
       if (signal.aborted) return false
       const same =
         loaded &&
+        !afterWrite &&
         ctx.milestonesEnabled === data.milestonesEnabled &&
         JSON.stringify([events, ctx.categories, ctx.workCalendar]) ===
           JSON.stringify([data.events, data.categories, data.workCalendar])
@@ -266,20 +284,24 @@ export function mountCounts(root) {
         clock()
         return true
       }
+      images?.dispose()
+      images = null
       events = data.events
       ctx.categories = data.categories
       ctx.workCalendar = data.workCalendar
       ctx.milestonesEnabled = data.milestonesEnabled
       if (+filters.categoryId && !ctx.categories.some((c) => c.id === +filters.categoryId))
         filters.categoryId = ''
-      loaded = true
+      availability(true)
       build()
       find('.cd-tabs').scrollLeft = scroll
       return true
     } catch (e) {
       if (signal.aborted) return false
-      loaded = false
-      release?.()
+      availability(false)
+      clearTimeout(timer)
+      images?.dispose()
+      images = null
       root.innerHTML = empty(
         'count',
         e.status === 404 ? esc(e.message) : '加载失败，请检查连接',
@@ -292,7 +314,7 @@ export function mountCounts(root) {
   async function refresh(afterWrite = false) {
     if (afterWrite && loading) await loading
     if (!loading)
-      loading = load().finally(() => {
+      loading = load(afterWrite).finally(() => {
         loading = null
       })
     return loading
@@ -422,6 +444,7 @@ export function mountCounts(root) {
   window.addEventListener('focus', clock, { signal })
   window.addEventListener('pageshow', clock, { signal })
   document.addEventListener('visibilitychange', clock, { signal })
+  availability(false)
   theme()
   refresh()
   return {
@@ -431,7 +454,7 @@ export function mountCounts(root) {
     },
     close() {
       controller.abort()
-      release?.()
+      images?.dispose()
       clearTimeout(timer)
       root.classList.remove('countdown')
       document.body.classList.remove('cd-page', 'cd-dark')

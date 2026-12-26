@@ -67,6 +67,15 @@ test('超长跨度、移除最后一个节点、停用及无效日期均有安�
   assert.deepEqual(specialDates(event('2022-02-28', { enabled: false }), '2026-02-28'), empty)
 })
 
+test('未知计数模式与后端一致，不生成周年和当天提醒，缺省模式仍按已满天数计算', () => {
+  const today = '2025-02-28'
+  const e = event('2024-02-29', { mode: 'unknown', days: [365], remind: true })
+  assert.deepEqual(specialDates(e, today), { reached: null, upcoming: null })
+  assert.deepEqual(todayReminders([e], today), [])
+  delete e.milestones.mode
+  assert.deepEqual(specialDates(e, today).reached.labels, ['已满 365 天', '第 1 周年'])
+})
+
 test('自定义天数兼容中文标点、空格，拦截非正整数和范围外输入', () => {
   assert.deepEqual(customDays('88，666 888、1314; 520, 12345'), [88, 666, 888, 1314, 520, 12345])
   assert.deepEqual(customDays(''), [])

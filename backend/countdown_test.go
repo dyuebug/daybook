@@ -11,6 +11,8 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
+	_ "time/tzdata"
 
 	"daybook/backend/internal/records"
 	"daybook/backend/internal/storage"
@@ -144,6 +146,54 @@ func TestCountdownInvalidAndRollback(t *testing.T) {
 	if err != nil || len(got) != 1 || got[0].Title != "保留" {
 		t.Fatalf("非法写入或未回滚 %+v %v", got, err)
 	}
+}
+
+func TestCountdownDatabaseErrors(t *testing.T) {
+	for _, scenario := range []string{"scan", "closedRead", "closedWrite"} {
+		t.Run(scenario, func(t *testing.T) {
+			a := testApp(t)
+			h := a.routes()
+			path, body := "/api/countdowns", ""
+			if scenario == "scan" {
+				testutil.Save(t, a.db, Record{Kind: "count", Date: "2026-01-01", Title: "读取异常"})
+				if _, err := a.db.Exec("UPDATE countdown_meta SET pinned='bad-value'"); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := a.db.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if scenario == "closedWrite" {
+				path, body = path+"/save", `{"title":"写入异常","date":"2026-01-01"}`
+			}
+			resp := testutil.Request(t, h, path, body, 500)
+			if !strings.Contains(resp.Body.String(), "数据库操作失败") {
+				t.Fatal(resp.Body.String())
+			}
+		})
+	}
+}
+
+func TestCountdownAdvanceAcrossDST(t *testing.T) {
+	location, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatal(err)
+	}
+	prev := time.Local
+	time.Local = location
+	defer func() { time.Local = prev }()
+	a := testApp(t)
+	// 3 月 10 日跳过 02:30，但提前一天提醒的 3 月 9 日有这个时刻。
+	testutil.Request(t, a.routes(), "/api/countdowns/save",
+		`{"title":"提前一天","date":"2024-03-10","remind":true,"reminderDays":1,"time":"02:30"}`, 200)
+	id := readCountdowns(t, a.routes()).Events[0].ID
+	testutil.Request(t, a.routes(), "/api/save", fmt.Sprintf(
+		`{"id":%d,"kind":"count","title":"旧版编辑","date":"2024-03-10","remind":true,"time":"02:30"}`, id), 200)
+	testutil.Request(t, a.routes(), "/api/countdowns/save", fmt.Sprintf(
+		`{"id":%d,"title":"停用并保留时刻","date":"2024-03-10","remind":false,"reminderDays":1,"time":"02:30"}`, id), 200)
+	testutil.Request(t, a.routes(), "/api/countdowns/save",
+		`{"title":"实际提醒日跳时","date":"2024-03-11","remind":true,"reminderDays":1,"time":"02:30"}`, 400)
+	testutil.Request(t, a.routes(), "/api/save",
+		`{"kind":"task","title":"其他模块仍校验本地时刻","date":"2024-03-10","time":"02:30"}`, 400)
 }
 
 func TestCountdownImage(t *testing.T) {

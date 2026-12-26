@@ -53,14 +53,14 @@ func ValidDate(s string) bool {
 	return ok
 }
 
-func (r *Record) validate() error {
+func (r *Record) validateAt(clockDay string, location *time.Location) error {
 	r.Title = strings.TrimSpace(r.Title)
 	if kinds[r.Kind] == "" || !ValidDate(r.Date) {
 		return errors.New("类别或日期无效")
 	}
 	if r.Time != "" {
-		t, e := time.ParseInLocation("2006-01-02 15:04", r.Date+" "+r.Time, time.Local)
-		if e != nil || t.Format("2006-01-02 15:04") != r.Date+" "+r.Time {
+		t, e := time.ParseInLocation("2006-01-02 15:04", clockDay+" "+r.Time, location)
+		if e != nil || t.Format("2006-01-02 15:04") != clockDay+" "+r.Time {
 			return errors.New("时间无效")
 		}
 	}

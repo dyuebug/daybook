@@ -76,7 +76,9 @@ func serveCountdowns(db *sql.DB, w http.ResponseWriter, r *http.Request) {
 		webapi.Fail(w, 409, err.Error())
 	case errors.Is(err, errImageSize):
 		webapi.Fail(w, 413, err.Error())
-	case errors.As(err, &dbErr), errors.Is(err, sql.ErrConnDone), errors.Is(err, sql.ErrTxDone):
+	// database/sql 的列转换和已关闭连接池错误没有公开的哨兵值。
+	case errors.As(err, &dbErr), errors.Is(err, sql.ErrConnDone), errors.Is(err, sql.ErrTxDone),
+		err != nil && strings.HasPrefix(err.Error(), "sql: "):
 		webapi.Fail(w, 500, "数据库操作失败，请稍后重试")
 	default:
 		webapi.Result(w, result, err)

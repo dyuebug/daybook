@@ -20,6 +20,7 @@ import {
 import { describe, localDay, shiftDay, validDay } from './dates.js'
 import { customDays, dayOffset, defaultMilestones, presetDays } from './milestones.js'
 import { bindTimeGrid } from './time-grid-view.js'
+import { bindKeyboard } from './keyboard.js'
 
 const dateField = (key, label, value) =>
   field(key, label, value, 'date', 'min="1900-01-01" max="9998-12-31" required')
@@ -27,13 +28,23 @@ const select = (key, label, items, value) =>
   `<label>${label}<select name="${key}">${options(items, value)}</select></label>`
 const pair = (a, b) => `<div class="cd-pair">${a}${b}</div>`
 
+// 写入期间用户可以离开或打开另一份表单。迟到的响应只刷新数据，不关闭新弹窗。
+export async function persist(ctx, request, message, ...afterSave) {
+  const source = modal.firstElementChild
+  await request
+  if (!source.isConnected || !modal.open) return ctx.saved(message)
+  modal.close()
+  await ctx.saved(message, ...afterSave)
+}
+
 // 与全局弹窗共享关闭、配对处理和错误提示。局部表单在冒泡到通用保存逻辑前消费事件。
 export function popup(html, handlers = {}) {
   show('<div class="cd-dialog">' + html + '</div>', () => {
     modal.scrollTop = 0
     const root = modal.firstElementChild
     const form = root.querySelector('form')
-    const dispose = pictures(root)
+    const { dispose } = pictures(root)
+    const releaseKeyboard = bindKeyboard(modal)
     let busy = false
     async function run(action, button) {
       if (busy) return
@@ -83,9 +94,33 @@ export function popup(html, handlers = {}) {
     const cleanup = handlers.mount?.(root)
     return () => {
       cleanup?.()
+      releaseKeyboard()
       dispose()
     }
   })
+}
+
+// 概览、搜索和日历没有倒数日页的时钟，详情打开期间单独跟随设备日期。
+function watchDay(root, update) {
+  const day = localDay()
+  const controller = new AbortController()
+  const { signal } = controller
+  let timer
+  function check() {
+    clearTimeout(timer)
+    if (document.hidden || !modal.open || !root.isConnected) return
+    const now = new Date()
+    if (localDay(now) !== day) return update()
+    const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)
+    timer = setTimeout(check, midnight - now + 30)
+  }
+  document.addEventListener('visibilitychange', check, { signal })
+  window.addEventListener('focus', check, { signal })
+  check()
+  return () => {
+    controller.abort()
+    clearTimeout(timer)
+  }
 }
 
 export function openDetail(ctx, event, more = false) {
@@ -106,13 +141,12 @@ export function openDetail(ctx, event, more = false) {
     {
       mount(root) {
         if (more) return
-        const refresh =
-          s.page === 'count'
-            ? null
-            : () => {
-                if (modal.open) openDetail(ctx, event)
-              }
-        return bindTimeGrid(root, event, expanded, refresh)
+        const disposeGrid = bindTimeGrid(root, event, expanded)
+        const stop = s.page === 'count' ? null : watchDay(root, () => openDetail(ctx, event))
+        return () => {
+          stop?.()
+          disposeGrid?.()
+        }
       },
       async click(action) {
         if (action === 'back') return modal.close()
@@ -122,8 +156,9 @@ export function openDetail(ctx, event, more = false) {
         if (action === 'delete') return remove(ctx, event)
         if (action !== 'pin' && action !== 'archive') return
         const key = action === 'pin' ? 'pinned' : 'archived'
-        await saveCount({ ...event, [key]: !event[key] })
-        await ctx.saved(
+        await persist(
+          ctx,
+          saveCount({ ...event, [key]: !event[key] }),
           action === 'pin'
             ? event.pinned
               ? '已取消置顶'
@@ -140,8 +175,7 @@ export function openDetail(ctx, event, more = false) {
 
 async function remove(ctx, event) {
   if (!confirm('永久删除「' + event.title + '」及其背景图片？此操作无法撤销。')) return
-  await change('delete', { id: event.id })
-  await ctx.saved('倒数日已删除')
+  await persist(ctx, change('delete', { id: event.id }), '倒数日已删除')
 }
 
 const leadTimes = { 0: '当天', 1: '提前 1 天', 3: '提前 3 天', 7: '提前 7 天', custom: '自定义' }
@@ -311,7 +345,11 @@ export function openForm(ctx, e = {}, copy = false) {
           repeatInterval: f.repeatType.value === 'interval' ? +f.repeatInterval.value : 0,
           remind: f.remind.checked,
           time: f.remind.checked ? f.time.value : e.time || '',
-          reminderDays: f.lead.value === 'custom' ? +f.reminderDays.value : +f.lead.value,
+          reminderDays: !f.remind.checked
+            ? e.reminderDays || 0
+            : f.lead.value === 'custom'
+              ? +f.reminderDays.value
+              : +f.lead.value,
           includeStartDay: f.includeStartDay.checked,
           showProgress: f.showProgress.checked,
           startDate,
@@ -329,8 +367,7 @@ export function openForm(ctx, e = {}, copy = false) {
           record.created = record.updated = record.sortOrder = 0
           if (record.background === 'image' && !file) record.imageFrom = e.id
         }
-        await saveCount(record, file)
-        await ctx.saved(copy ? '已复制倒数日' : '已保存倒数日', date)
+        await persist(ctx, saveCount(record, file), copy ? '已复制倒数日' : '已保存倒数日', date)
       },
     },
   )
@@ -344,8 +381,7 @@ export function milestoneSettings(ctx) {
   popup(dialog('特殊里程碑', html, 'cd-milestone-settings'), {
     async submit(form) {
       const enabled = form.elements.enabled.checked
-      await change('milestones', { enabled })
-      await ctx.saved(enabled ? '已开启特殊里程碑' : '已暂停特殊里程碑')
+      await persist(ctx, change('milestones', { enabled }), enabled ? '已开启特殊里程碑' : '已暂停特殊里程碑')
     },
   })
 }
@@ -426,8 +462,14 @@ function editMilestones(ctx, event) {
           time: f.time.value || '09:00',
         })
       }
-      await change('milestones/save', { id: event.id, milestones })
-      await ctx.saved('里程碑设置已保存', null, false, event.id)
+      await persist(
+        ctx,
+        change('milestones/save', { id: event.id, milestones }),
+        '里程碑设置已保存',
+        null,
+        false,
+        event.id,
+      )
     },
   })
 }
@@ -457,12 +499,12 @@ export function manage(ctx, editing = {}) {
     {
       async submit(form) {
         const f = form.elements
-        await change('categories/save', {
+        const request = change('categories/save', {
           id: editing.id || 0,
           name: f.category.value.trim(),
           color: f.color.value,
         })
-        await ctx.saved('分类已保存', null, true)
+        await persist(ctx, request, '分类已保存', null, true)
       },
       async click(action) {
         const [cmd, index] = action.split(':')
@@ -470,14 +512,12 @@ export function manage(ctx, editing = {}) {
         if (cmd === 'edit') return manage(ctx, category)
         if (cmd === 'delete') {
           if (!confirm('删除「' + category.name + '」？相关事件会保留并移至未分类。')) return
-          await change('categories/delete', { id: category.id })
-        } else {
-          const ids = ctx.categories.map((c) => c.id)
-          const other = +index + (cmd === 'up' ? -1 : 1)
-          ;[ids[index], ids[other]] = [ids[other], ids[index]]
-          await change('categories/reorder', { ids })
+          return persist(ctx, change('categories/delete', { id: category.id }), '已删除分类', null, true)
         }
-        await ctx.saved(cmd === 'delete' ? '已删除分类' : '分类顺序已更新', null, true)
+        const ids = ctx.categories.map((c) => c.id)
+        const other = +index + (cmd === 'up' ? -1 : 1)
+        ;[ids[index], ids[other]] = [ids[other], ids[index]]
+        await persist(ctx, change('categories/reorder', { ids }), '分类顺序已更新', null, true)
       },
     },
   )

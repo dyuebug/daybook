@@ -69,6 +69,24 @@ test('平年和闰年均逐日显示，统计与原时间进度一致，忽略�
   assert.deepEqual(leap.cells[59], { start: '2024-02-29', end: '2024-02-29', state: 'today' })
 })
 
+test('长周期仅在真正到期时显示 100%，开始后不舍入为 0%', () => {
+  for (const [start, target] of [
+    ['2020-01-01', '2030-01-01'],
+    ['1900-01-01', '9998-12-31'],
+  ]) {
+    const event = { startDate: start, date: target, showProgress: true }
+    for (const today of [add(start, 1), add(target, -1)]) {
+      const { progress } = verify(start, target, today)
+      assert.ok(progress.percent > 0 && progress.percent < 100)
+      assert.deepEqual(progress, describe(event, today).progress)
+    }
+    assert.equal(verify(start, target, start).progress.percent, 0)
+    const due = verify(start, target, target).progress
+    assert.equal(due.percent, 100)
+    assert.equal(due.state, '已到期')
+  }
+})
+
 test('超过 366 天从起始日按七天聚合，最后不足一周时截断', () => {
   const start = '2024-02-29'
   const week = verify(start, add(start, 367), '2024-03-06')

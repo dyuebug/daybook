@@ -15,16 +15,21 @@ func Save(db *sql.DB, r *Record) error {
 }
 
 func save(db *sql.DB, r *Record, keepTag bool) error {
-	if e := r.validate(); e != nil {
+	if r.Kind == "count" {
+		if r.ID != 0 {
+			r.Updated = time.Now().Unix()
+			return saveLegacyCountdown(db, r, keepTag)
+		}
+		if err := r.validateCountdown("none", 0); err != nil {
+			return err
+		}
+	} else if e := r.validateAt(r.Date, time.Local); e != nil {
 		return e
 	}
 	if r.Kind == "note" {
 		return saveNote(db, r, keepTag)
 	}
 	r.Updated = time.Now().Unix()
-	if r.Kind == "count" && r.ID != 0 {
-		return saveLegacyCountdown(db, r, keepTag)
-	}
 	if r.Kind == "income" || r.Kind == "expense" {
 		t, e := finance.SaveRecord(db, r.ID, finance.Transaction{Type: r.Kind, Date: r.Date, Time: r.Time, Title: r.Title, Amount: strconv.FormatFloat(r.Amount, 'f', -1, 64), Note: r.Body}, r.Tag)
 		if e == nil {
@@ -52,7 +57,9 @@ func writeRecord(db recordWriter, r *Record) error {
 	if e != nil {
 		return e
 	}
-	if n, _ := result.RowsAffected(); n == 0 {
+	if n, err := result.RowsAffected(); err != nil {
+		return err
+	} else if n == 0 {
 		return errors.New("记录不存在，或开始日期晚于已有打卡")
 	}
 	return nil

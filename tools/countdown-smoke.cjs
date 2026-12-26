@@ -152,6 +152,17 @@ async function smoke(browser, url) {
     await edit('file').setInputFiles({ name: 'photo.png', mimeType: 'image/png', buffer })
     await save()
     await find('书店周年').locator('img[src^="blob:"]').waitFor()
+    let downloads = 0
+    const countImage = (request) => {
+      if (request.url().includes('/api/countdowns/image?')) downloads++
+    }
+    page.on('request', countImage)
+    for (const sort of ['name', 'smart']) {
+      await el('[name=sort]').selectOption(sort)
+      await find('书店周年').locator('img[src^="blob:"]').waitFor()
+    }
+    page.off('request', countImage)
+    assert.equal(downloads, 0, '排序不应重新下载已加载的缩略图')
     const anniversary = ['累计1036天', '2年10个月2天', '第3周年']
     await verifyMilestone(find('书店周年'), 59, ...anniversary, '2027-02-28')
     await find('书店周年').locator('.cd-open').click()
@@ -417,6 +428,152 @@ async function smoke(browser, url) {
     throw err
   }
 }
+// 使用独立页面和时钟，覆盖从概览打开无时间格子的详情，以及多次切换路由。
+async function lifecycle(browser, url) {
+  const page = await browser.newPage({ timezoneId: 'Asia/Shanghai' })
+  page.setDefaultTimeout(6000)
+  const errors = []
+  const requests = []
+  page.on('pageerror', (e) => errors.push(e.message))
+  page.on('request', (r) => requests.push(new URL(r.url()).pathname))
+  const el = (selector) => page.locator(selector)
+  const go = async (name, ready) => {
+    await page.goto(url + '/#' + name)
+    await el(ready).first().waitFor()
+  }
+  const header = '#top [data-act="new:count"]'
+  const form = el('#cd-editor')
+  const field = (name) => form.locator('[name=' + name + ']')
+  const title = '跨年回填测试'
+  const row = el('.cd-card').filter({ hasText: title })
+  const data = { title, date: '2027-01-01', pinned: true, remind: true, time: '09:18', reminderDays: 12 }
+  const result = await page.request.post(url + '/api/countdowns/save', {
+    headers: { 'X-Daybook': '1' },
+    data,
+  })
+  assert.equal(result.status(), 200)
+  await page.clock.install({ time: new Date('2026-12-31T23:59:55+08:00') })
+  await page.clock.pauseAt(new Date('2026-12-31T23:59:59+08:00'))
+  await go('home', '.panel-count')
+  await el('.panel-count').getByText(title).click()
+  const number = el('#modal .cd-number strong')
+  assert.equal(await number.innerText(), '1')
+  assert.equal(await el('#modal .cd-time-grid').count(), 0)
+  await page.clock.fastForward(2000)
+  assert.equal(await number.innerText(), '0')
+  await page.keyboard.press('Escape')
+  // 只观察之后注册的长定时器和带 AbortSignal 的全局监听，排除全站常驻刷新。
+  await page.evaluate(() => {
+    const pending = new Set()
+    const signals = []
+    const schedule = window.setTimeout.bind(window)
+    const cancel = window.clearTimeout.bind(window)
+    window.setTimeout = (fn, delay, ...args) => {
+      const id = schedule(fn, delay, ...args)
+      if (delay >= 60000) pending.add(id)
+      return id
+    }
+    window.clearTimeout = (id) => {
+      pending.delete(id)
+      cancel(id)
+    }
+    for (const target of [window, document]) {
+      const add = target.addEventListener.bind(target)
+      target.addEventListener = (type, fn, options) => {
+        if (options?.signal) signals.push(options.signal)
+        add(type, fn, options)
+      }
+    }
+    window.countResources = () => [pending.size, signals.filter((s) => !s.aborted).length]
+  })
+  const resources = () => page.evaluate(() => window.countResources())
+  let active
+  for (let i = 0; i < 3; i++) {
+    await go('count', '.cd-card')
+    const current = await resources()
+    assert.equal(current[0], 1)
+    assert.ok(current[1] > 0)
+    if (active) assert.deepEqual(current, active)
+    active = current
+    await go('home', '.panel-count')
+    assert.deepEqual(await resources(), [0, 0])
+  }
+  await go('count', '.cd-card')
+  requests.length = 0
+  await page.clock.fastForward(125000)
+  assert.deepEqual(
+    requests.filter((s) => s.startsWith('/api/') && !s.endsWith('/image')),
+    [],
+  )
+  const refreshed = page.waitForResponse(url + '/api/countdowns')
+  await page.evaluate(() => {
+    for (let i = 0; i < 3; i++) window.dispatchEvent(new Event('focus'))
+  })
+  await refreshed
+  assert.equal(requests.filter((s) => s === '/api/info').length, 1)
+  assert.equal(requests.filter((s) => s === '/api/countdowns').length, 1)
+  console.log('midnight without grid, 3 mount cycles, idle and focus requests passed', active)
+  await row.locator('.cd-open').click()
+  await el('[data-cd=edit]').click()
+  await form.locator('summary').click()
+  assert.equal(await field('lead').inputValue(), 'custom')
+  assert.equal(await field('time').inputValue(), data.time)
+  assert.equal(await field('reminderDays').inputValue(), '12')
+  await field('reminderDays').fill('5000')
+  await field('remind').uncheck()
+  await form.locator('.primary').click()
+  await el('dialog').waitFor({ state: 'hidden' })
+  await row.locator('[title*="提前"]').waitFor({ state: 'detached' })
+  await row.locator('.cd-open').click()
+  await el('[data-cd=edit]').click()
+  assert.equal(await field('remind').isChecked(), false)
+  assert.equal(await field('reminderDays').inputValue(), '12')
+  await page.keyboard.press('Escape')
+  await el(header).click()
+  await field('title').fill('慢保存测试')
+  let release
+  const pending = new Promise((resolve) => {
+    release = resolve
+  })
+  await page.route(
+    '**/api/countdowns/save',
+    async (route) => {
+      await pending
+      await route.continue()
+    },
+    { times: 1 },
+  )
+  await form.locator('.primary').click()
+  await page.keyboard.press('Escape')
+  await el(header).click()
+  await field('title').fill('第二份草稿')
+  release()
+  await el('.cd-card').filter({ hasText: '慢保存测试' }).waitFor()
+  assert.ok(await form.isVisible())
+  assert.equal(await field('title').inputValue(), '第二份草稿')
+  await page.keyboard.press('Escape')
+  await page.route(
+    '**/api/countdowns',
+    (route) =>
+      route.fulfill({
+        status: 502,
+        contentType: 'text/html',
+        body: 'Bad Gateway',
+      }),
+    { times: 1 },
+  )
+  await page.reload()
+  await el('[data-cd=retry]').waitFor()
+  assert.match(await el('#toast').innerText(), /检查网络/)
+  for (const selector of [header, '[data-cd=search]', '[data-cd=manage]', '[data-cd=work-calendar]'])
+    assert.ok(await el(selector).isDisabled())
+  await el('[data-cd=retry]').click()
+  await row.waitFor()
+  assert.ok(await el(header).isEnabled())
+  assert.deepEqual(errors, [])
+  await page.close()
+  console.log('hidden reminder input, delayed save, 502 recovery and entry guards passed')
+}
 async function main() {
   console.log(dir)
   const backend = await serve(process.argv[2] || path.join(root, 'daybook.exe'), ['-data', dir])
@@ -424,6 +581,7 @@ async function main() {
   const browser = await chromium.launch({ channel: 'msedge', headless: true })
   try {
     await smoke(browser, url)
+    await lifecycle(browser, url)
   } finally {
     await browser.close()
   }

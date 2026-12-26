@@ -134,12 +134,19 @@ export function periodProgress(startDate, date, today) {
   if (!validDay(startDate) || !validDay(date) || !validDay(today) || startDate >= date) return null
   const total = diff(date, startDate)
   const elapsed = Math.max(0, Math.min(total, diff(today, startDate)))
+  // 长周期只在舍入会误报未开始或已完成时增加精度。
+  let percent = Math.round((elapsed * 1000) / total) / 10
+  if (elapsed > 0 && elapsed < total) {
+    for (let digits = 2; digits <= 5 && (percent === 0 || percent === 100); digits++) {
+      percent = Number(((elapsed * 100) / total).toFixed(digits))
+    }
+  }
   return {
     total,
     elapsed,
     remaining: total - elapsed,
-    percent: Math.round((elapsed * 1000) / total) / 10,
-    state: today < startDate ? '尚未开始' : today > date ? '已到期' : '时间进度',
+    percent,
+    state: today < startDate ? '尚未开始' : today >= date ? '已到期' : '时间进度',
   }
 }
 

@@ -3,7 +3,7 @@ import { cn } from '../../shared/dates.js'
 import { change } from './api.js'
 import { control, options } from './cards.js'
 import { validDay } from './dates.js'
-import { popup, weekPicker, weekSelection } from './dialogs.js'
+import { persist, popup, weekPicker, weekSelection } from './dialogs.js'
 
 const kinds = { restDays: '特殊休息日', workDays: '调休工作日' }
 
@@ -67,8 +67,7 @@ export function workCalendarSettings(ctx) {
       if (form.elements.exceptionDate.value) add(form)
       const rules = { weekdays, restDays: [], workDays: [] }
       for (const [day, type] of entries) rules[type].push(day)
-      await change('work-calendar', rules)
-      await ctx.saved('工作日设置已保存')
+      await persist(ctx, change('work-calendar', rules), '工作日设置已保存')
     },
   })
 }

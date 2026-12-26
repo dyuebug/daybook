@@ -55,3 +55,63 @@ func TestCountdownMigration(t *testing.T) {
 		}
 	}
 }
+
+func TestCountdownMigrationWithMissingSeedFlag(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "restored.db")
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 模拟恢复时仅缺少偏好标记，已改名、已删除的分类需保持原样。
+	if _, err := db.Exec(`UPDATE countdown_categories SET name='自定义' WHERE name='生活';
+		DELETE FROM countdown_categories WHERE name='工作';
+		DELETE FROM prefs WHERE key='countdown.seeded'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var total, defaults, renamed int
+	err = db.QueryRow(`SELECT count(*),sum(name IN ('生活','工作')),sum(name='自定义') FROM countdown_categories`).
+		Scan(&total, &defaults, &renamed)
+	if err != nil || total != 6 || defaults != 0 || renamed != 1 || Pref(db, "countdown.seeded") != "1" {
+		t.Fatalf("恢复分类失败 %d %d %d %v", total, defaults, renamed, err)
+	}
+}
+
+func TestCountdownMigrationRollback(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(schema + `
+		INSERT INTO records VALUES(42,'count','旧记录','2020-02-29','','','',0,0,0,0,0,123);
+		CREATE TEMP TRIGGER interrupt_seed BEFORE INSERT ON prefs WHEN NEW.key='countdown.seeded'
+		BEGIN SELECT RAISE(ABORT,'test'); END;`); err != nil {
+		t.Fatal(err)
+	}
+	if err := initRecordMetadata(db); err == nil {
+		t.Fatal("未模拟出初始化失败")
+	}
+	var tables, rows int
+	err = db.QueryRow(`SELECT count(*), (SELECT count(*) FROM records WHERE id=42 AND title='旧记录')
+		FROM sqlite_master WHERE name IN ('countdown_categories','countdown_meta','note_meta')`).Scan(&tables, &rows)
+	if err != nil || tables != 0 || rows != 1 {
+		t.Fatalf("迁移失败后有残留表或旧数据丢失: %d %d %v", tables, rows, err)
+	}
+	if _, err := db.Exec("DROP TRIGGER interrupt_seed"); err != nil {
+		t.Fatal(err)
+	}
+	if err := initRecordMetadata(db); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow("SELECT count(*) FROM countdown_meta WHERE record_id=42").Scan(&rows); err != nil || rows != 1 {
+		t.Fatalf("重试迁移未回填原始编号: %d %v", rows, err)
+	}
+}

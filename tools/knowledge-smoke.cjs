@@ -358,12 +358,21 @@ async function managerSmoke(page, mobile, line) {
 
 async function main() {
   console.log('知识库测试目录', dir)
-  if (!process.argv[2]) execFileSync('go', ['build', '-o', binary, '.'], { cwd: root, windowsHide: true })
-  let origin = await start(process.argv[2] || binary, ['-data', dir])
-  if (process.argv[3]) {
-    origin = await start(process.argv[3], ['-api-port', new URL(origin).port, '-dir', path.join(root, 'frontend')])
+  const [service, ui] = process.argv.slice(2).filter((arg) => arg !== '--acceptance')
+  if (!service) execFileSync('go', ['build', '-o', binary, '.'], { cwd: root, windowsHide: true })
+  let origin = await start(service || binary, ['-data', dir])
+  if (ui) {
+    origin = await start(ui, ['-api-port', new URL(origin).port, '-dir', path.join(root, 'frontend')])
   }
   browser = await chromium.launch(process.platform === 'win32' ? { channel: 'msedge' } : {})
+  if (process.argv.includes('--acceptance')) {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+    page.setDefaultTimeout(10000)
+    page.on('pageerror', (e) => failures.push(e.message))
+    await require('./knowledge-acceptance.cjs')(page, { origin, submit, node })
+    assert.deepEqual(failures, [])
+    return
+  }
   const contexts = [
     { viewport: { width: 1440, height: 900 }, colorScheme: 'light' },
     { viewport: { width: 360, height: 740 }, hasTouch: true, isMobile: true },
@@ -394,9 +403,9 @@ async function main() {
       await importSmoke(page, migration)
       await recycleSmoke(page, migration)
       const backupDir = fs.mkdtempSync(path.join(dir, 'restore-'))
-      let isolated = await start(process.argv[2] || binary, ['-data', backupDir])
-      if (process.argv[3])
-        isolated = await start(process.argv[3], [
+      let isolated = await start(service || binary, ['-data', backupDir])
+      if (ui)
+        isolated = await start(ui, [
           '-api-port',
           new URL(isolated).port,
           '-dir',

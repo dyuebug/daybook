@@ -170,12 +170,13 @@ export function openEditor(root, doc, request, overlay, onSaved, visit, onLinked
   function state() {
     const dirty = changed() || conflict || uncertain
     const offline = navigator.onLine === false
-    find('.kb-connection').hidden = !offline && !root.classList.contains('kb-cached') && !reconnect
+    const waiting = reconnect && !conflict && !root.classList.contains('kb-cached')
+    find('.kb-connection').hidden = !offline && !root.classList.contains('kb-cached') && !waiting
     find('.kb-network-label').textContent = offline
       ? dirty
         ? '离线编辑 · 待同步'
         : '已离线'
-      : reconnect && !root.classList.contains('kb-cached')
+      : waiting
         ? '等待重新连接'
         : ''
     const phase = saving ? 'saving' : conflict ? 'conflict' : !warning.hidden ? 'failed' : dirty ? 'dirty' : 'saved'

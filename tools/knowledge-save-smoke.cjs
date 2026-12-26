@@ -255,6 +255,46 @@ async function lostResponse(page, doc) {
   console.log('提交后回包丢失、重试回读且不重复写入通过')
 }
 
+async function reconnectConflict(page, doc) {
+  await edit(page, doc)
+  const local = '联网开始编辑，断网后继续输入'
+  const remote = '断网期间另一端提交'
+  const initial = await stored(page, doc.id)
+  const peer = await browser.newPage()
+  try {
+    await source(page).fill('联网开始编辑')
+    await page.context().setOffline(true)
+    await source(page).fill(local)
+    await state(page, '保存失败')
+    await checkDraft(page, doc, local)
+    await api(peer, 'documents/save', { id: doc.id, title: doc.title, revision: initial.revision, body: remote })
+    // 重连先回读版本。发生冲突时不应发送覆盖请求。
+    const writes = []
+    const record = (request) => {
+      if (request.url() === saveUrl()) writes.push(request.method())
+    }
+    page.on('request', record)
+    await page.context().setOffline(false)
+    await page.locator('.kb-warning').filter({ hasText: '版本冲突' }).waitFor()
+    await page.locator('.kb-connection').waitFor({ state: 'hidden' })
+    page.off('request', record)
+    assert.deepEqual(writes, [])
+    await checkDraft(page, doc, local)
+    const [copy] = await Promise.all([page.waitForResponse(endpoint('documents/create')), action(page, 'copy').click()])
+    assert.equal(copy.status(), 200)
+    const created = await copy.json()
+    await page.waitForURL('**/#knowledge/' + created.bookId + '/' + created.id)
+    assert.notEqual(created.id, doc.id)
+    assert.equal((await stored(page, created.id)).body, local)
+    assert.equal((await stored(page, doc.id)).body, remote)
+    await checkDraft(page, doc)
+    console.log('断网续写、重连版本冲突、另存副本及原文回读通过')
+  } finally {
+    await page.context().setOffline(false)
+    await peer.close()
+  }
+}
+
 async function tabs(page, doc) {
   const peer = await page.context().newPage()
   await edit(peer, doc)
@@ -354,6 +394,7 @@ async function main() {
   await unavailable(page, doc)
   await lostResponse(page, doc)
   await tabs(page, doc)
+  await reconnectConflict(page, await create('断网冲突'))
   const history = await create('历史与草稿')
   await edit(page, history)
   await recoveryTests(page, history, { api, checkDraft, dir })

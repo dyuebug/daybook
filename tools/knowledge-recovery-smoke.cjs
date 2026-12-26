@@ -138,7 +138,19 @@ async function recoveryTests(page, doc, { api, checkDraft, dir }) {
   assert.equal(revisions[1].revision, before.revision)
   assert.equal((await api(page, 'version?id=' + doc.id + '&revision=' + before.revision)).body, before.body)
   await page.setViewportSize({ width: 1440, height: 900 })
-  console.log('历史版本查看、标题正文差异、恢复及恢复前快照回读通过')
+  const revised = restored.body + '\n恢复后的补充'
+  await field.fill(revised)
+  await page.keyboard.press('Control+s')
+  await saved()
+  const latest = await current()
+  assert.equal(latest.body, revised)
+  assert.equal(latest.revision, restored.revision + 1)
+  for (const snapshot of [target, before, restored]) {
+    const previous = await api(page, 'version?id=' + doc.id + '&revision=' + snapshot.revision)
+    assert.equal(previous.body, snapshot.body)
+    assert.equal(previous.title, snapshot.title)
+  }
+  console.log('历史版本差异、恢复后再编辑及三份快照回读通过')
 }
 
 module.exports = { recoveryTests }

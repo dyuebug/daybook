@@ -4,6 +4,8 @@
 
 ## Windows 快速启动
 
+个人知识库请先看[部署、升级备份及回滚手册](docs/knowledge-base/release.md)和[发布验收清单](docs/knowledge-base/acceptance.md)。
+
 在项目目录双击 `Start-Daybook.cmd`，打开[本机首页](http://127.0.0.1:8765/)。当两个独立程序和 `frontend/index.html` 齐备时，脚本优先启动分离版。只有 `daybook.exe` 时仍可双击启动单程序版。源码首次运行请先按下方「开发与验证」构建。
 
 分离版也可以在项目根目录打开两个 PowerShell 窗口，分别运行以下命令。

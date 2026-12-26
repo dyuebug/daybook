@@ -1,5 +1,13 @@
 # 个人知识库
 
+## 第十五阶段 · 验收与发布准备
+
+[31 项功能清单与六条业务流程](knowledge-base/acceptance.md) · [接口和页面完整性](knowledge-base/acceptance-contracts.md) · [安装、备份、迁移与回滚](knowledge-base/release.md)
+
+本次候选只完成 Windows 本机和桌面浏览器模拟验收，真机、实际局域网和真实模型结果请按清单独立验证。
+
+## 模块概览
+
 知识库使用原有 SQLite 连接和 HTTP API。第四阶段在 Markdown 编辑器上增加自动保存、浏览器草稿和版本历史。第五阶段增加本地图片、附件管理和单篇 ZIP 导出。第六阶段增加全局检索、标签、收藏、置顶和最近访问。第七阶段增加快速笔记、每日笔记和双向链接。已有记事本继续使用原表和读写方式。
 
 ## 第十四阶段 · 性能、可靠性和数据一致性
@@ -116,6 +124,10 @@
 | `kb_nodes` | 目录和文档共享的 ID、库、父目录、类型、标题、位置、版本、时间和删除批次 |
 | `kb_documents` | 以节点 ID 为主键的正文，每篇一个当前版本 |
 | `kb_ai_summaries`、`kb_ai_templates` | 文档摘要、对应版本、模型名称和生成时间，以及用户保存的指令名称与内容 |
+| `kb_ai_sessions`、`kb_ai_messages`、`kb_ai_message_sources` | 011 的问答会话、消息和历史来源快照 |
+| `kb_ai_book_policies`、`kb_ai_book_grants` | 011 的逐库策略与模型授权 |
+| `kb_templates`、`kb_template_favorites`、`kb_template_attachments` | 012 的用户文档模板、收藏与资源引用 |
+| `kb_book_archives`、`kb_edit_coverage`、`kb_edit_events`、`kb_body_metrics` | 013 的归档、编辑采集范围、事件与正文指标缓存 |
 | `kb_recycle_paths` | 已删除节点的原库名和父路径，随恢复或永久删除移除 |
 | `kb_scope` | 实例和所有者的持久标识，不保存配对凭证 |
 | `kb_versions` | 以文档 ID 和修订号为复合主键，保存时间、原因、标题和正文 |

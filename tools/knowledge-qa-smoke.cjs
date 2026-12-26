@@ -423,6 +423,63 @@ async function sidePanel() {
   assert.equal((await api('document?id=' + doc.id)).body, doc.body)
 }
 
+// 两个库均允许本地检索，同名文档的内容互相冲突。选择范围后只应发送、引用和保存所选库的资料。
+async function scopedWorkflow() {
+  const chosen = await api('books/save', { name: '验收手册' })
+  const other = await api('books/save', { name: '候选手册' })
+  const title = '发布窗口'
+  const text = '银杏项目的上线时间是六月七日。'
+  const excluded = '银杏项目的上线时间是十二月九日。'
+  const body = '前期准备已完成。\n\n'.repeat(56) + '## 上线安排\n\n' + text
+  const source = await api('documents/create', { bookId: chosen.id, title, body })
+  await api('documents/create', { bookId: other.id, title, body: excluded })
+  await page.goto(origin + '/#knowledge/qa')
+  await qa('model').selectOption(settings.models.find((m) => m.model === 'qa-stream').id)
+  await history(true)
+  await qa('scope').selectOption('books')
+  await page.locator('.qa-dialog input[value="' + chosen.id + '"]').check()
+  await qa('apply-scope').click()
+  const reply = '银杏项目将于六月七日上线。[1]'
+  const [plan, sent, request] = await Promise.all([
+    waitPost('ai/retrieve'),
+    waitPost('ai/ask'),
+    ask('银杏项目的上线时间是什么时候？', reply, '六月七日'),
+  ])
+  for (const response of [plan, sent]) {
+    assert.deepEqual(response.request().postDataJSON().scope, { kind: 'books', bookIds: [chosen.id] })
+  }
+  const { sources } = await plan.json()
+  assert.ok(sources.length && sources.every((s) => s.bookId === chosen.id && s.documentId === source.id))
+  assert.equal(sources[0].section, '上线安排')
+  assert.equal(sources[0].revision, source.revision)
+  const prompt = request.messages.at(-1).content
+  assert.ok(prompt.includes(text) && !prompt.includes(excluded))
+  await visible('citation').first().click()
+  await page.waitForURL(origin + '/#knowledge/' + chosen.id + '/' + source.id)
+  await page.waitForFunction((expected) => {
+    const preview = document.querySelector('.kb-preview')
+    const paragraph = Array.from(preview?.querySelectorAll('p') || []).find((p) => p.textContent === expected)
+    if (!paragraph || preview.scrollTop <= 0) return false
+    const rect = paragraph.getBoundingClientRect()
+    const bounds = preview.getBoundingClientRect()
+    return rect.top >= bounds.top && rect.bottom <= bounds.bottom
+  }, text)
+  await page.goBack()
+  await qa('answer').filter({ hasText: '六月七日' }).waitFor()
+  await visible('save').last().click()
+  await qa('save-book').selectOption(chosen.id)
+  await qa('save-title').fill('上线结论')
+  await qa('save-links').check()
+  const [created] = await Promise.all([waitPost('documents/create'), qa('confirm-save').click()])
+  assert.equal(created.status(), 200)
+  const saved = await api('document?id=' + (await created.json()).id)
+  assert.equal(saved.bookId, chosen.id)
+  assert.equal(saved.title, '上线结论')
+  assert.ok(saved.body.startsWith(reply))
+  assert.ok(saved.body.includes('[[id:' + source.id + '#上线安排|发布窗口]] · r' + source.revision))
+  assert.equal((await api('document?id=' + source.id)).body, body)
+}
+
 async function main() {
   console.log('知识问答隔离测试目录', dir)
   origin = await start('daybook', split ? './cmd/backend' : '.', ['-data', dir])
@@ -449,7 +506,7 @@ async function main() {
     failures.push('浏览器尝试直接连接其他服务')
     return route.abort()
   })
-  for (const test of [seed, questions, regenerateAndSave, manage, interrupt, narrow, remote, sidePanel]) {
+  for (const test of [seed, questions, regenerateAndSave, manage, interrupt, narrow, remote, sidePanel, scopedWorkflow]) {
     await test()
     console.log(test.name, '通过')
   }

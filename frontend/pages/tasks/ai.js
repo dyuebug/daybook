@@ -2,6 +2,7 @@ import { esc,icon } from '../../shared/ui.js'
 import { requestId } from './drafts.js'
 import { message } from './store.js'
 import { refreshNotices } from './notices.js'
+import { pendingAdvice, rememberAdvice, rejected } from './pending.js'
 import { operations,periods,horizons,options,preferences,settingsFrom,renderItems,readItem } from './ai-fields.js'
 
 export function openAI(root,{store,signal,layer,toast,op,id,quick,refresh}) {
@@ -65,16 +66,27 @@ export function openAI(root,{store,signal,layer,toast,op,id,quick,refresh}) {
   }
   window.visualViewport?.addEventListener('resize',fit,{signal:scope.signal})
   window.addEventListener('beforeunload',e=>{
-    if (writing||dirty||settingsDirty) { e.preventDefault(); e.returnValue='' }
+    if (writing||dirty||settingsDirty||attempt) { e.preventDefault(); e.returnValue='' }
   },{signal:scope.signal})
   dialog.addEventListener('cancel',e=>{
     e.preventDefault()
     if (ctl&&!writing) ctl.abort()
     else close()
   })
-  function close() {
-    if (!writing&&(!(dirty||settingsDirty)||confirm('放弃未应用的修改并关闭？'))) dialog.close()
+  function canLeave() {
+    if (writing) return false
+    if (attempt) return confirm('建议可能已经应用。放弃本次核对并自行检查任务列表？')
+    return !(dirty||settingsDirty)||confirm('放弃未应用的修改并关闭？')
   }
+  function close() {
+    if (!canLeave()) return
+    if (attempt) rememberAdvice(m.instance,null)
+    dialog.close()
+  }
+  dialog.addEventListener('ai-leave',e=>{
+    if (!canLeave()) e.preventDefault()
+    else if (attempt) rememberAdvice(m.instance,null)
+  })
   dialog.addEventListener('ai-back',()=>{
     close()
     if (dialog.open) layer.filterOpen(true)
@@ -97,7 +109,7 @@ export function openAI(root,{store,signal,layer,toast,op,id,quick,refresh}) {
     if (list.length>limit) find('.ta-candidates').insertAdjacentHTML('beforeend','<button data-do="more">显示更多任务</button>')
   }
   function reset() {
-    prepared=preview=attempt=null
+    prepared=preview=null
     edited=stale=false
     consent.hidden=panel.hidden=button('apply').hidden=true
     consent.replaceChildren()
@@ -193,9 +205,16 @@ export function openAI(root,{store,signal,layer,toast,op,id,quick,refresh}) {
     find('[data-history]').hidden=!h.length
     find('[data-history] div').innerHTML=h.map(v=>'<p>'+esc(v)+'</p>').join('')
   }
+  function retryPrompt(conflict=false) {
+    find('fieldset').disabled=true
+    button('apply').hidden=false
+    button('apply').textContent='重试保存'
+    notice(conflict?'请先核对任务列表，原批次可能已经应用。':'保存结果尚未确认，请原样重试核对。')
+  }
   async function run(action) {
-    if (ctl) return
-    if (action==='apply'&&(!preview||stale||prepared||settingsDirty)) return
+    if (ctl || (attempt && action!=='apply')) return
+    if (action==='apply'&&!attempt&&(!preview||stale||prepared||settingsDirty)) return
+    const retrying=!!attempt
     if (action==='settings'&&!replaceOK()) return
     const current = ctl = new AbortController()
     writing=['apply','settings'].includes(action)
@@ -216,17 +235,22 @@ export function openAI(root,{store,signal,layer,toast,op,id,quick,refresh}) {
         return
       }
       if (action==='apply') {
-        const items = all('article').filter(r=>r.querySelector('[name=accept]').checked).map(r=>readItem(r,preview.items))
-        const data = {...preview.params,stamp:preview.stamp,snapshot:preview.snapshot,action,confirm:true,items}
-        const fingerprint=JSON.stringify(data)
-        if (attempt?.fingerprint!==fingerprint) attempt={fingerprint,requestId:requestId()}
-        const saved=await call({...data,requestId:attempt.requestId})
+        if (!attempt) {
+          const items = all('article').filter(r=>r.querySelector('[name=accept]').checked).map(r=>readItem(r,preview.items))
+          attempt = {...preview.params,stamp:preview.stamp,snapshot:preview.snapshot,action,confirm:true,items,requestId:requestId()}
+          rememberAdvice(m.instance,attempt)
+        }
+        const saved=await call(attempt)
         if (signal.aborted) return
+        const applied=attempt
+        attempt=null
+        rememberAdvice(m.instance,null)
         dirty=false
         dialog.close()
-        if (op==='parse'&&original&&quick?.value===original&&preview.params.text===original) {
-          quick.value=''
-          quick.dispatchEvent(new Event('input',{bubbles:true}))
+        const title=quick||root.querySelector('#task-quick [name=title]')
+        if (applied.op==='parse'&&applied.text&&title?.value===applied.text&&!title.readOnly) {
+          title.value=''
+          title.dispatchEvent(new Event('input',{bubbles:true}))
         }
         toast('已应用 '+saved.applied+' 项建议')
         refreshNotices()
@@ -251,6 +275,11 @@ export function openAI(root,{store,signal,layer,toast,op,id,quick,refresh}) {
       } else render(data,params)
     } catch(e) {
       if (signal.aborted) return
+      if (attempt) {
+        if (retrying || !rejected(e)) return retryPrompt(rejected(e))
+        attempt=null
+        rememberAdvice(m.instance,null)
+      }
       if (action==='generate') dismiss()
       notice(current.signal.aborted?'已取消分析':e.name==='AbortError'?'请求超时，请重试':message(e))
       button('retry').hidden=!!info
@@ -258,10 +287,12 @@ export function openAI(root,{store,signal,layer,toast,op,id,quick,refresh}) {
       ctl=null
       writing=false
       button('cancel').hidden=true
-      button('apply').disabled=button('close').disabled=find('fieldset').disabled=false
+      button('apply').disabled=button('close').disabled=false
+      find('fieldset').disabled=!!attempt
     }
   }
   dialog.addEventListener('input',e=>{
+    if (attempt) return
     const f=e.target,row=f.closest('article')
     if (row) {
       edited=dirty=true
@@ -306,6 +337,7 @@ export function openAI(root,{store,signal,layer,toast,op,id,quick,refresh}) {
     if (!btn) return
     const action=btn.dataset.do
     if (action==='close') return close()
+    if (attempt && action!=='apply') return
     if (action==='cancel') return ctl?.abort()
     if (action==='retry') return run('info')
     if (action==='more') { limit+=80; return showCandidates() }
@@ -344,5 +376,24 @@ export function openAI(root,{store,signal,layer,toast,op,id,quick,refresh}) {
   dialog.showModal()
   layer.filterOpen(true)
   fit()
+  attempt=pendingAdvice(m.instance)
+  if (attempt) {
+    // 刷新后仅显示已确认的原批次，由用户决定是否按原请求号重试。
+    const summary=document.createElement('section')
+    const heading=document.createElement('strong')
+    heading.textContent='上次提交的建议 · '+attempt.items.length+' 项'
+    summary.append(heading)
+    for (const item of attempt.items) {
+      const line=document.createElement('p')
+      line.textContent=item.title || m.items.get(item.id)?.title || '任务 '+item.id
+      summary.append(line)
+    }
+    const details=document.createElement('details')
+    details.innerHTML='<summary>查看原始提交内容</summary><pre></pre>'
+    details.querySelector('pre').textContent=JSON.stringify(attempt.items,null,2)
+    summary.append(details)
+    find('fieldset').replaceChildren(summary)
+    return retryPrompt()
+  }
   run('info')
 }

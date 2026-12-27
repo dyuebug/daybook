@@ -141,7 +141,10 @@ func (c catalogRequest) removeList(tx *sql.Tx) error {
 	default:
 		return fmt.Errorf("%w：请选择清单中任务的处理方式", ErrInvalid)
 	}
-	all, err := catalogTaskSet(tx, "SELECT record_id FROM task_meta WHERE list_id=?", c.ID)
+	// 仅本次移出过原清单时，后续模板仍受影响。同步推进这类当前项版本，拦截旧草稿和撤销。
+	all, err := catalogTaskSet(tx, `SELECT record_id FROM task_meta WHERE list_id=?1
+		UNION SELECT head_id AS record_id FROM task_series WHERE head_id IS NOT NULL
+		AND json_extract(template,'$.ListID')=?1`, c.ID)
 	if err != nil {
 		return err
 	}
@@ -159,6 +162,11 @@ func (c catalogRequest) removeList(tx *sql.Tx) error {
 		return err
 	}
 	if _, err = tx.Exec("UPDATE task_meta SET list_id=?,section_id=NULL WHERE list_id=?", target, c.ID); err != nil {
+		return err
+	}
+	// 只迁移仍指向原清单的模板，保留用户另行指定的未来清单。
+	if _, err = tx.Exec(`UPDATE task_series SET template=json_set(template,'$.ListID',?,'$.SectionID',0)
+		WHERE json_extract(template,'$.ListID')=?`, target, c.ID); err != nil {
 		return err
 	}
 	return checkChange(tx.Exec("DELETE FROM task_lists WHERE id=?", c.ID))

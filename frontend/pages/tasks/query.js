@@ -5,8 +5,8 @@ export const sortNames = {created:'创建时间',updated:'更新时间',due:'截
 const intersects = (t,from,to) => (t.startDate || t.dueDate) <= to && (t.dueDate || t.startDate) >= from
 const yes = (condition,value) => !condition || (condition === '1') === !!value
 const between = (date,lo,hi) => (!lo && !hi) || (!!date && (!lo || date >= lo) && (!hi || date <= hi))
-// İ 直接转小写会展开为两个码元，随后命中的下标将无法用于切分原文。
-const searchText = text => text.replaceAll('İ','i').toLowerCase()
+// 与 Go 单码点小写一致，避免 İ 展开影响高亮偏移，以及词尾 Σ 依上下文转为 ς。
+const searchText = text => text.replaceAll('İ','i').replaceAll('Σ','σ').toLowerCase()
 
 // 与 GET /api/tasks 共用条件语义，工作区已加载的数据无需每次输入都重新分页。
 export function predicate(c,m) {
@@ -59,7 +59,29 @@ export function countsFor(tasks,m) {
   return counts
 }
 
-const collator = new Intl.Collator('zh-CN',{numeric:true,sensitivity:'base'})
+// 与 SQLite daybook_task_title 一致，连续 ASCII 数字按有效位数比较，平局交给任务 ID。
+const digit = point => point >= 48 && point <= 57
+function compareTitles(a,b) {
+  let i = 0, j = 0
+  while (i < a.length && j < b.length) {
+    const x = a.codePointAt(i), y = b.codePointAt(j)
+    if (digit(x) && digit(y)) {
+      const startA = i, startB = j
+      while (digit(a.charCodeAt(i))) i++
+      while (digit(b.charCodeAt(j))) j++
+      const left = a.slice(startA,i).replace(/^0+/,'')
+      const right = b.slice(startB,j).replace(/^0+/,'')
+      if (left.length !== right.length) return left.length-right.length
+      if (left !== right) return left < right ? -1 : 1
+      continue
+    }
+    if (x !== y) return x-y
+    i += x > 0xffff ? 2 : 1
+    j += y > 0xffff ? 2 : 1
+  }
+  return (a.length-i)-(b.length-j)
+}
+
 function compareNullable(a,b,sign) {
   const missing = value => value == null || value === ''
   if (missing(a) || missing(b)) return Number(missing(a))-Number(missing(b))
@@ -67,6 +89,11 @@ function compareNullable(a,b,sign) {
 }
 export function ordering(m) {
   const sign = m.direction === 'desc' ? -1 : 1
+  const titles = m.sort === 'title' ? new Map() : null
+  function lower(title) {
+    if (!titles.has(title)) titles.set(title,searchText(title))
+    return titles.get(title)
+  }
   return (a,b) => {
     if (m.view === 'done') return compareNullable(a.completedAt,b.completedAt,-1) || b.id-a.id
     let n
@@ -76,7 +103,7 @@ export function ordering(m) {
       case 'created': n = compareNullable(a.createdAt,b.createdAt,sign); break
       case 'updated': n = (a.updatedAt-b.updatedAt)*sign; break
       case 'priority': n = (a.priority-b.priority)*sign; break
-      case 'title': n = collator.compare(a.title,b.title)*sign; break
+      case 'title': n = compareTitles(lower(a.title),lower(b.title))*sign; break
     }
     return n || (a.id-b.id)*sign
   }

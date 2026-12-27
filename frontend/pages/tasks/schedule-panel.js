@@ -26,7 +26,7 @@ function repeatFields(t,info) {
   const existing = info.rule && info.index ? '<p>第 '+info.index+' 次 · '+esc(summary(r))+'</p>' : ''
   if (info.skipped || t.status === 'done' || !info.current) {
     const remove = info.nextId ? '<button type="button" data-plan="deleteFuture">删除后续未完成实例</button>' : ''
-    const note = info.skipped ? '本次已跳过。' : '历史记录保留。'
+    const note = info.skipped ? '本次已恢复，完成或取消完成不会改变后续任务。' : '历史记录保留。'
     return existing+'<p>'+note+'要修改重复规则，请打开当前未完成的实例。</p>'+remove
   }
   if (!baseDate(t)) return '<p>请先在任务详情设置开始或截止日期。</p>'+(info.active ? stopButton() : '')
@@ -180,7 +180,7 @@ export function createSchedule(panel,{ selected, signal, store, layer, toast }) 
         if (key !== next || !button.isConnected || result.version !== t.version ||
             result.instance !== store.model.instance) return
         if (repeat && result.rule) {
-          label.textContent = (result.active ? '' : result.skipped ? '已跳过 · ' : result.current ? '已结束 · ' : '历史 · ')+summary(result.rule)
+          label.textContent = (result.active ? '' : result.skipped ? '已恢复 · ' : result.current ? '已结束 · ' : '历史 · ')+summary(result.rule)
         } else if (!repeat && result.items?.length) {
           const items = result.items.filter(item => !item.dismissed && item.state !== 'cancelled')
           if (items.length) label.textContent = describe(items[0])+(items.length>1 ? ' 等 '+items.length+' 个' : '')

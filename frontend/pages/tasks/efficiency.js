@@ -4,6 +4,7 @@ import { layers } from './layers.js'
 import { openLinkedTask } from './notices.js'
 import { createFocus } from './focus.js'
 import { createHabits } from './habits.js'
+import { canLeaveAI } from './pending.js'
 
 export function mountEfficiency(view,page,id,day) {
   const controller = new AbortController()
@@ -106,6 +107,7 @@ export function mountEfficiency(view,page,id,day) {
     refresh,
     leave() {
       if (component?.busy()) { toast('正在保存，请稍后再切换'); return false }
+      if (!canLeaveAI(root)) return false
       return !component?.pending() || confirm('仍有未保存的修改，放弃并离开？')
     },
     destroy() {

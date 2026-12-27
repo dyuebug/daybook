@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 
+	"daybook/backend/internal/storage"
 	"daybook/backend/internal/webapi"
 )
 
@@ -48,7 +49,10 @@ func bumpCatalog(tx *sql.Tx) error {
 }
 
 // 首屏先读版本，期间若有并发分类写入，提交时必定需要重新核对。
-func catalogExtras(db *sql.DB) (map[string]any, error) {
+func catalogExtras(db interface {
+	reader
+	storage.Queryer
+}) (map[string]any, error) {
 	version, err := catalogRevision(db)
 	if err != nil {
 		return nil, err

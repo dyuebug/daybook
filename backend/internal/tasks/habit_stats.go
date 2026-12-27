@@ -84,7 +84,7 @@ func (h *habit) stats(date, today string) habitStats {
 			break
 		}
 		out.WeekTarget++
-		if day.Done {
+		if day.Date <= today && day.Done {
 			out.WeekDone++
 		}
 	}
@@ -99,7 +99,7 @@ func (h *habit) stats(date, today string) habitStats {
 	end := habitDate(today)
 	if h.Archived {
 		for _, p := range h.pauses {
-			if p.until == "" {
+			if p.until == "" && p.since <= today {
 				end = habitDate(p.since).AddDate(0, 0, -1)
 			}
 		}

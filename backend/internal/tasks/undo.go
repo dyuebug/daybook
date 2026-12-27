@@ -57,6 +57,7 @@ func undo(tx *sql.Tx, token string) ([]int64, error) {
 		return nil, err
 	}
 	// 每行都必须仍是原操作产生的版本。任一行丢失或变化，整个事务连同令牌消费一起回滚。
+	// 创建或恢复子项不推进父项版本，跨清单回退还要核对活动子项及原模板清单。
 	transitions, err := repeatStatuses(tx, "SELECT json_extract(value,'$.id') FROM json_each(?)", snapshot)
 	if err != nil {
 		return nil, err
@@ -67,7 +68,12 @@ func undo(tx *sql.Tx, token string) ([]int64, error) {
 		sort_order=json_extract(j.value,'$.position'),deleted_at=json_extract(j.value,'$.deleted'),
 		version=version+1 FROM json_each(?) j WHERE m.record_id=json_extract(j.value,'$.id')
 		AND m.version=json_extract(j.value,'$.version')
+		AND (m.list_id=json_extract(j.value,'$.list') OR NOT EXISTS (
+			SELECT 1 FROM task_meta c WHERE c.parent_id=m.record_id AND c.deleted_at IS NULL AND c.archived_at IS NULL
+			AND c.record_id NOT IN (SELECT json_extract(value,'$.id') FROM json_each(?1))))
 		AND EXISTS(SELECT 1 FROM task_lists l WHERE l.id=json_extract(j.value,'$.list') AND (l.archived_at IS NULL OR l.id=m.list_id))
+		AND (json_extract(j.value,'$.futureList') IS NULL OR EXISTS(
+			SELECT 1 FROM task_lists l WHERE l.id=json_extract(j.value,'$.futureList')))
 		AND (json_extract(j.value,'$.section') IS NULL OR EXISTS(SELECT 1 FROM task_sections s
 			WHERE s.id=json_extract(j.value,'$.section') AND s.list_id=json_extract(j.value,'$.list')))
 		RETURNING record_id`, snapshot)

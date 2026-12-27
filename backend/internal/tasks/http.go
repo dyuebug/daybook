@@ -1,6 +1,7 @@
 package tasks
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -49,6 +50,8 @@ func ServeHTTP(db *sql.DB, w http.ResponseWriter, r *http.Request) {
 	switch {
 	case err == nil:
 		webapi.Reply(w, value)
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		webapi.Fail(w, http.StatusRequestTimeout, "读取已取消或超时")
 	case errors.Is(err, ErrInvalid):
 		webapi.Fail(w, http.StatusBadRequest, err.Error())
 	case errors.Is(err, ErrConflict):
@@ -131,7 +134,10 @@ func handle(db *sql.DB, w http.ResponseWriter, r *http.Request) (any, error) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			return nil, ErrNotFound
 		}
-		return calendarGet(db, r.URL.RawQuery, time.Now())
+		return calendarContext(r.Context(), db, r.URL.RawQuery, time.Now())
+	}
+	if op == "collection" && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+		return collection(db, r, time.Now())
 	}
 	loc, err := Location(db)
 	if err != nil {
@@ -150,8 +156,6 @@ func handle(db *sql.DB, w http.ResponseWriter, r *http.Request) (any, error) {
 			return alertGet(db, id, id == 0 && r.URL.Query().Get("unread") == "1")
 		case "repeat":
 			return repeatInfo(db, id)
-		case "collection":
-			return collection(db, r, now)
 		case "catalog":
 			data, err := catalogExtras(db)
 			if err != nil {
@@ -238,13 +242,41 @@ func taskLinks(db *sql.DB) (any, error) {
 	return map[string]any{"instance": instance, "items": items}, rows.Err()
 }
 
+// 单连接内 total_changes 覆盖本进程写入，data_version 覆盖其他连接提交。
+// 临时表只存在于当前物理连接，替换连接或重启必定换代。回滚或其他模块写入最多引起重读。
+func workspaceState(tx *sql.Tx) (instance, snapshot string, err error) {
+	if _, err = tx.Exec("CREATE TEMP TABLE IF NOT EXISTS task_epoch AS SELECT hex(randomblob(16)) AS epoch"); err != nil {
+		return "", "", err
+	}
+	err = tx.QueryRow("SELECT value, epoch || '-' || total_changes() || '-' || data_version "+
+		"FROM prefs, temp.task_epoch, pragma_data_version WHERE key='tasks.instance'").Scan(&instance, &snapshot)
+	return instance, snapshot, err
+}
+
 func collection(db *sql.DB, r *http.Request, now time.Time) (any, error) {
 	f, compact, err := parseQuery(r.URL.RawQuery)
 	if err != nil {
 		return nil, err
 	}
+	return transactionContext(r.Context(), db, func(tx *sql.Tx) (any, error) {
+		loc, err := Location(tx)
+		if err != nil {
+			return nil, err
+		}
+		return collectionPage(r, tx, f, compact, now.In(loc))
+	})
+}
+
+func collectionPage(r *http.Request, db *sql.Tx, f Filter, compact bool, now time.Time) (any, error) {
+	instance, snapshot, err := workspaceState(db)
+	if err != nil {
+		return nil, err
+	}
+	if f.syncToken != "" && f.Offset == 0 && f.syncToken == snapshot && f.Scope == "active" {
+		return map[string]any{"unchanged": true, "snapshot": snapshot, "instance": instance, "today": now.Format(time.DateOnly), "nowUnix": now.Unix()}, nil
+	}
 	f.now = now
-	rows, err := list(db, f, true)
+	rows, err := list(r.Context(), db, f, true)
 	if err != nil {
 		return nil, err
 	}
@@ -252,11 +284,10 @@ func collection(db *sql.DB, r *http.Request, now time.Time) (any, error) {
 	for _, t := range rows[:min(len(rows), f.Limit)] {
 		items = append(items, view(t, now))
 	}
-	instance, err := instanceID(db)
-	if err != nil {
-		return nil, err
-	}
 	out := map[string]any{"items": items, "more": len(rows) > f.Limit, "instance": instance}
+	if f.syncToken != "" {
+		out["snapshot"] = snapshot
+	}
 	if compact && f.Offset > 0 {
 		return out, nil
 	}

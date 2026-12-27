@@ -48,8 +48,19 @@ func list(db *sql.DB, f Filter, direction, tag string) ([]Record, error) {
 	if f.Kind != "note" {
 		source = recordSource(db)
 	}
+	args := []any{f.Day}
+	withHabits := f.Kind == "" || f.Kind == "habit" || f.Kind == "all"
+	habitDone := "0"
+	if withHabits {
+		loc, err := tasks.Location(db)
+		if err != nil {
+			return nil, err
+		}
+		args = append(args, time.Now().In(loc).Format(time.DateOnly))
+		habitDone = tasks.HabitMetUntilSQL("id", "?1", "?2")
+	}
 	q := `SELECT id,kind,title,date,time,body,tag,amount,distance,kcal,
- CASE WHEN kind='habit' THEN ` + tasks.HabitMetSQL("id", "?1") + ` ELSE done END,remind,updated,financeID,
+ CASE WHEN kind='habit' THEN ` + habitDone + ` ELSE done END,remind,updated,financeID,
  coalesce(m.created,0),coalesce(m.version,0),m.pinned,CASE WHEN kind='note' THEN coalesce(m.folder_id,0) END,
  coalesce(tm.version,0),
  CASE WHEN kind='habit' THEN EXISTS(SELECT 1 FROM habit_goals g WHERE g.record_id=id
@@ -58,7 +69,6 @@ func list(db *sql.DB, f Filter, direction, tag string) ([]Record, error) {
  CASE WHEN kind='habit' THEN coalesce((SELECT version FROM habit_meta WHERE record_id=id),0) ELSE 0 END
  FROM ` + source + ` LEFT JOIN note_meta m ON m.record_id=id AND kind='note'
  LEFT JOIN task_meta tm ON tm.record_id=id AND kind='task' WHERE `
-	args := []any{f.Day}
 	switch f.Kind {
 	case "":
 		q += "((kind!='habit' AND date=?1) OR (kind='habit' AND date<=?1 AND " + tasks.HabitScheduledSQL("id", "?1") + "))"
@@ -86,7 +96,7 @@ func list(db *sql.DB, f Filter, direction, tag string) ([]Record, error) {
 	if f.Kind == "" || f.Kind == "all" || f.Kind == "count" {
 		q += " AND (kind!='count' OR NOT EXISTS (SELECT 1 FROM countdown_meta c WHERE c.record_id=id AND c.archived=1))"
 	}
-	if f.Kind == "" || f.Kind == "habit" || f.Kind == "all" {
+	if withHabits {
 		q += " AND (kind!='habit' OR NOT EXISTS(SELECT 1 FROM habit_meta h WHERE h.record_id=id AND h.archived_at IS NOT NULL))"
 	}
 	if f.FolderID != nil {

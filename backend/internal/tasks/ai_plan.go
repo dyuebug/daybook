@@ -1,6 +1,7 @@
 package tasks
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"slices"
@@ -238,10 +239,10 @@ func aiPlanDays(tx *sql.Tx, now time.Time, mode string, p aiPlanPrefs) ([]aiPlan
 	}
 	from, until := start.Format(time.DateOnly), end.Format(time.DateOnly)
 	page := calendarPage{Today: today}
-	if err := page.readScheduled(tx, from, until, now); err != nil {
+	if err := page.readScheduled(context.Background(), tx, from, until, now); err != nil {
 		return nil, err
 	}
-	if err := page.readPreviews(tx, from, until, now); err != nil {
+	if err := page.readPreviews(context.Background(), tx, from, until, now); err != nil {
 		return nil, err
 	}
 	var days []aiPlanDay

@@ -164,7 +164,7 @@ export function createCalendar(root,{store,signal,layer,toast,openDetail,changeS
       loadedKey = key
       anchorTime = Date.now()
       showStatus()
-      store.mergeCalendar(data.items)
+      store.mergeCalendar(page)
       render()
     }).catch(err => {
       if (signal.aborted || latest !== ctl) return
@@ -226,15 +226,23 @@ export function createCalendar(root,{store,signal,layer,toast,openDetail,changeS
     if (key && scroller?.contains(focused)) body.querySelector('[data-cal-key="'+key+'"] [data-cal-open]')?.focus({preventScroll:true})
   }
 
+  let queueLimit = 100, queueTimer
+  function clearQueue() {
+    clearTimeout(queueTimer)
+    queueLimit = 100
+    if (queued != null) queue.querySelector('.tc-queue').replaceChildren()
+    queued = null
+  }
   function paintQueue() {
     const pending = visible.filter(t => t.status !== 'done' && !t.startTime && !t.dueTime)
     queueBtn.querySelector('small').textContent = pending.length
-    if (queue.hidden) return
+    if (queue.hidden) return clearQueue()
     const match = predicate({listId:queueList.value,q:search.value},m)
     const items = pending.filter(match).sort((a,b)=>Number(a.allDay)-Number(b.allDay) || b.priority-a.priority)
-    const html = items.map(t => '<button type="button" data-cal-key="'+t.id+'" data-cal-drag data-cal-plan>'+
+    let html = items.slice(0,queueLimit).map(t => '<button type="button" data-cal-key="'+t.id+'" data-cal-drag data-cal-plan>'+
       '<span>'+esc(t.title)+'</span><small>'+esc((t.startDate || t.dueDate || '无日期')+' · '+(m.names.get(t.listId) || ''))+'</small></button>').join('') ||
       '<p>'+(pending.length ? '没有匹配的任务' : '所有任务都已安排时间')+'</p>'
+    if (items.length > queueLimit) html += '<button type="button" data-tc="more-queue">加载更多 · 剩余 '+(items.length-queueLimit)+' 项</button>'
     if (queued !== html) queue.querySelector('.tc-queue').innerHTML = queued = html
   }
   function showQueue() {
@@ -286,7 +294,7 @@ export function createCalendar(root,{store,signal,layer,toast,openDetail,changeS
       if (!current()) return
       // 另一窗口调整过当前实例时，后续预览也可能随之变化。
       if (t.version > (m.items.get(id)?.version ?? 0)) loadedKey = null
-      store.mergeCalendar([t])
+      store.mergeCalendar({items:[t]})
       const item = m.items.get(id)
       if (t.repeating && item?.repeating && !item.archivedAt && !item.deletedAt) {
         preview.close()
@@ -316,6 +324,13 @@ export function createCalendar(root,{store,signal,layer,toast,openDetail,changeS
       case 'create': return create()
       case 'retry': return refresh()
       case 'queue': return toggleQueue()
+      case 'more-queue': {
+        const next = queueLimit
+        queueLimit += 100
+        paintQueue()
+        queue.querySelectorAll('[data-cal-plan]')[next]?.focus()
+        return
+      }
       case 'close': return drawer.open ? drawer.close() : toggleQueue()
       case 'dismiss': return preview.close()
       case 'source': return source(btn)
@@ -343,8 +358,12 @@ export function createCalendar(root,{store,signal,layer,toast,openDetail,changeS
     preference('calendarDone',done.checked)
     render()
   },{signal})
-  search.addEventListener('input',paintQueue,{signal})
-  queueList.addEventListener('change',paintQueue,{signal})
+  search.addEventListener('input',() => {
+    clearTimeout(queueTimer)
+    queueLimit = 100
+    queueTimer = setTimeout(paintQueue,150)
+  },{signal})
+  queueList.addEventListener('change',() => { queueLimit=100; paintQueue() },{signal})
   layer.navMode.addEventListener('change',() => {
     if (active()) showQueue()
     if (preview.open) layer.filterOpen(layer.navMode.matches)
@@ -355,7 +374,7 @@ export function createCalendar(root,{store,signal,layer,toast,openDetail,changeS
     if (!root.querySelector('dialog[open]')) layer.filterOpen(false)
   },{signal})
   calendarGestures(root,{signal,mode:()=>active() ? mode : '',lookup,plan,step,toast})
-  signal.addEventListener('abort',() => latest?.abort(),{once:true})
+  signal.addEventListener('abort',() => { latest?.abort(); clearQueue() },{once:true})
 
   function paint(tasks,filter) {
     const enabled = active()
@@ -363,6 +382,8 @@ export function createCalendar(root,{store,signal,layer,toast,openDetail,changeS
     find('#task-calendar').setAttribute('aria-current',enabled ? 'page' : 'false')
     find('.tc-actions').hidden = section.hidden = !enabled
     if (!enabled) {
+      clearQueue()
+      visible = []
       headingEl.title = ''
       latest?.abort()
       latest = null

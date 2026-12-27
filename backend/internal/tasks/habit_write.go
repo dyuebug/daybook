@@ -19,6 +19,8 @@ type habitRequest struct {
 	Habit     *habitDef `json:"habit"`
 	Amount    *float64  `json:"amount"`
 	Note      *string   `json:"note"`
+	DetailID  *int64    `json:"detailId,omitempty"`
+	Offset    int       `json:"offset,omitempty"`
 }
 
 func (r habitRequest) save(tx *sql.Tx, now time.Time) (int64, error) {
@@ -26,6 +28,8 @@ func (r habitRequest) save(tx *sql.Tx, now time.Time) (int64, error) {
 		return 0, ErrInvalid
 	}
 	// habitHTTP 已在同一事务内核对实例，写请求还必须携带非空实例号。
+	// 详情选择和历史页只改变响应投影，不参与请求去重。
+	r.DetailID, r.Offset = nil, 0
 	raw, err := json.Marshal(r)
 	if err != nil {
 		return 0, err
@@ -64,7 +68,7 @@ func (r habitRequest) save(tx *sql.Tx, now time.Time) (int64, error) {
 		}
 		err = checkChange(tx.Exec("UPDATE habit_notices SET state=? WHERE id=? AND state='unread'", state, id))
 	} else {
-		list, e := readHabits(tx, r.ID)
+		list, e := readHabitForWrite(tx, r.ID, r.Action, r.Date)
 		if e != nil {
 			return 0, e
 		}
@@ -83,6 +87,18 @@ func (r habitRequest) save(tx *sql.Tx, now time.Time) (int64, error) {
 	}
 	_, err = tx.Exec("INSERT INTO task_requests(request_id,fingerprint,result_id,result_version) VALUES(?,?,?,0)", r.RequestID, sum[:], id)
 	return id, err
+}
+
+func readHabitForWrite(tx *sql.Tx, id int64, action, date string) ([]*habit, error) {
+	if id <= 0 {
+		return nil, ErrInvalid
+	}
+	// 修改定义及归档需要知道已有打卡的日期边界。单日操作只需读当天的数量和备注。
+	opt := habitRead{}
+	if action == "check" || action == "set" || action == "cancel" {
+		opt.entryDate = date
+	}
+	return readHabitData(tx, id, opt)
 }
 
 func (h *habit) apply(tx *sql.Tx, r habitRequest, now time.Time) error {
@@ -155,25 +171,35 @@ func (d *habitDef) write(tx *sql.Tx, h *habit, now time.Time) (int64, error) {
 func (g habitGoal) same(b habitGoal) bool {
 	return g.Kind == b.Kind && g.Target == b.Target && g.Unit == b.Unit && habitMask(g.Weekdays) == habitMask(b.Weekdays)
 }
+
+// 跨时区回到前一天时，已写入的打卡仍属于原日期，不能改用新单位或被归档区间覆盖。
+func (h *habit) protectedThrough(today string) string {
+	for date := range h.entries {
+		today = max(today, date)
+	}
+	return today
+}
+
 func (g habitGoal) save(tx *sql.Tx, h *habit, id int64, today string) error {
 	since := firstHabitGoal
 	if h != nil {
 		if g.same(h.Goal) {
 			return nil
 		}
-		// 未生效的设置可覆盖。历史按日保留；涉及周目标时不拆开当前周。
-		if _, err := tx.Exec("DELETE FROM habit_goals WHERE record_id=? AND effective>?", id, today); err != nil {
+		// 只覆盖尚未生效且没有打卡的计划，周目标从保护期后的周一开始。
+		through := h.protectedThrough(today)
+		if _, err := tx.Exec("DELETE FROM habit_goals WHERE record_id=? AND effective>?", id, through); err != nil {
 			return err
 		}
-		current := h.goalAt(today)
+		current := h.goalAt(through)
 		if g.same(current) {
 			return nil
 		}
-		since = today
+		since = through
 		if current.Kind == "weekly" || g.Kind == "weekly" {
-			since = habitISO(habitMonday(habitDate(today)).AddDate(0, 0, 7))
-		} else if h.entries[today].amount > 0 {
-			since = habitISO(habitDate(today).AddDate(0, 0, 1))
+			since = habitISO(habitMonday(habitDate(through)).AddDate(0, 0, 7))
+		} else if h.entries[through].amount > 0 {
+			since = habitISO(habitDate(through).AddDate(0, 0, 1))
 		}
 	}
 	_, err := tx.Exec(`INSERT INTO habit_goals(record_id,effective,kind,target,unit,weekdays) VALUES(?,?,?,?,?,?)
@@ -198,9 +224,9 @@ func (h *habit) archive(tx *sql.Tx, now time.Time) error {
 		}
 		return checkChange(tx.Exec("UPDATE habit_meta SET version=version+1,archived_at=NULL,remind_from=? WHERE record_id=?", now.Truncate(time.Minute).Unix(), h.ID))
 	}
-	since := today
-	if h.entries[today].amount > 0 {
-		since = habitISO(habitDate(today).AddDate(0, 0, 1))
+	since := h.protectedThrough(today)
+	if h.entries[since].amount > 0 {
+		since = habitISO(habitDate(since).AddDate(0, 0, 1))
 	}
 	if _, err := tx.Exec("INSERT INTO habit_pauses(record_id,since) VALUES(?,?) ON CONFLICT(record_id,since) DO UPDATE SET until_day=NULL", h.ID, since); err != nil {
 		return err
@@ -274,7 +300,7 @@ func (h *habit) check(tx *sql.Tx, r habitRequest, now time.Time) error {
 	if err != nil {
 		return err
 	}
-	if _, err = tx.Exec(`UPDATE habit_notices AS hn SET state='cancelled' WHERE hn.record_id=? AND state='unread' AND `+HabitMetSQL("hn.record_id", "hn.date"), h.ID); err != nil {
+	if _, err = tx.Exec(`UPDATE habit_notices AS hn SET state='cancelled' WHERE hn.record_id=?1 AND state='unread' AND `+HabitMetUntilSQL("hn.record_id", "hn.date", "?2"), h.ID, habitISO(now)); err != nil {
 		return err
 	}
 	return checkChange(tx.Exec("UPDATE habit_meta SET version=version+1 WHERE record_id=?", h.ID))
@@ -287,7 +313,7 @@ func MarkHabit(tx *sql.Tx, id int64, date string, done bool) error {
 		return err
 	}
 	now := time.Now().In(loc)
-	list, err := readHabits(tx, id)
+	list, err := readHabitForWrite(tx, id, "check", date)
 	if err != nil {
 		return err
 	}

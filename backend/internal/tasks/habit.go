@@ -37,12 +37,12 @@ type habitDef struct {
 }
 type habit struct {
 	habitDef
-	ID       int64      `json:"id"`
-	Version  int64      `json:"version"`
-	Archived bool       `json:"archived"`
-	GoalFrom string     `json:"goalFrom"`
-	Day      habitDay   `json:"day"`
-	Stats    habitStats `json:"stats"`
+	ID       int64       `json:"id"`
+	Version  int64       `json:"version"`
+	Archived bool        `json:"archived"`
+	GoalFrom string      `json:"goalFrom"`
+	Day      habitDay    `json:"day"`
+	Stats    *habitStats `json:"stats,omitempty"`
 	order    int64
 	goals    []habitPlan
 	entries  map[string]habitEntry
@@ -149,15 +149,18 @@ func habitISO(d time.Time) string       { return d.Format(time.DateOnly) }
 func habitWeekday(d time.Time) int      { return (int(d.Weekday())+6)%7 + 1 }
 func habitMonday(d time.Time) time.Time { return d.AddDate(0, 0, 1-habitWeekday(d)) }
 
-// 按表批量读取，不按习惯或日期逐项查询。id 为 0 时返回完整列表。
-func readHabits(tx *sql.Tx, id int64) ([]*habit, error) {
-	return readHabitData(tx, id, nil)
-}
-
 type habitEntryRange struct{ first, last string }
 
+type habitRead struct {
+	periods     []habitEntryRange
+	today       string // 周累计截止日。完整历史保留跨区后暂时晚于今天的打卡。
+	compactDate string // 非空时只读取列表所需周及选中项的完整历史。
+	detailID    int64
+	entryDate   string // 写入前仅需单日打卡。
+}
+
 // 提供互不重叠的日期段时只读复盘所需字段，避免带出习惯正文和打卡备注。
-func readHabitData(tx *sql.Tx, id int64, periods []habitEntryRange) ([]*habit, error) {
+func readHabitData(tx *sql.Tx, id int64, opt habitRead) ([]*habit, error) {
 	list := []*habit{}
 	byID := map[int64]*habit{}
 	// 单项写入前按主键定位，避免带 OR 的可选条件扫描其他习惯的全部历史。
@@ -181,8 +184,12 @@ func readHabitData(tx *sql.Tx, id int64, periods []habitEntryRange) ([]*habit, e
 		return rows.Err()
 	}
 	body, reminders := "r.body", "h.reminders"
-	if len(periods) > 0 {
+	if len(opt.periods) > 0 {
 		body, reminders = "''", "'[]'"
+	} else if opt.compactDate != "" {
+		body = "CASE WHEN h.record_id=?1 THEN r.body ELSE '' END"
+		reminders = "CASE WHEN h.record_id=?1 THEN h.reminders ELSE '[]' END"
+		args = []any{opt.detailID}
 	}
 	err := read(`SELECT h.record_id,r.title,`+body+`,r.date,h.icon,h.color,h.sort_order,h.version,h.archived_at IS NOT NULL,
  coalesce(h.task_id,0),`+reminders+` FROM habit_meta h JOIN records r ON r.id=h.record_id
@@ -201,6 +208,9 @@ func readHabitData(tx *sql.Tx, id int64, periods []habitEntryRange) ([]*habit, e
 	})
 	if err != nil || len(list) == 0 {
 		return list, err
+	}
+	if opt.compactDate != "" {
+		args = nil
 	}
 	err = read("SELECT record_id,effective,kind,target,unit,weekdays FROM habit_goals"+where+" ORDER BY record_id,effective", func(rows *sql.Rows) error {
 		var key, target int64
@@ -240,11 +250,22 @@ func readHabitData(tx *sql.Tx, id int64, periods []habitEntryRange) ([]*habit, e
 		return nil, err
 	}
 	entries := "SELECT record_id,date,amount,note FROM habit_entries" + where
-	if len(periods) > 0 {
+	if opt.entryDate != "" {
+		entries += " AND date=?"
+		args = append(args, opt.entryDate)
+	} else if opt.compactDate != "" {
+		// 分开查询详情和其余习惯的当周数据，按复合主键定位，避免 OR 扫描完整历史。
+		monday := habitMonday(habitDate(opt.compactDate))
+		entries = `SELECT record_id,date,amount,note FROM habit_entries WHERE record_id=?1
+ UNION ALL SELECT e.record_id,e.date,e.amount,e.note FROM habit_meta h
+ CROSS JOIN habit_entries e ON e.record_id=h.record_id
+ WHERE h.record_id<>?1 AND e.date BETWEEN ?2 AND ?3`
+		args = []any{opt.detailID, habitISO(monday), habitISO(monday.AddDate(0, 0, 6))}
+	} else if len(opt.periods) > 0 {
 		// 从习惯表驱动 (record_id,date) 主键范围查询，避免为每次总览扫描历史记录。
 		var queries []string
 		args = nil
-		for _, p := range periods {
+		for _, p := range opt.periods {
 			query := `SELECT e.record_id,e.date,e.amount,'' FROM habit_meta h
  CROSS JOIN habit_entries e ON e.record_id=h.record_id WHERE e.date BETWEEN ? AND ?`
 			args = append(args, p.first, p.last)
@@ -265,7 +286,9 @@ func readHabitData(tx *sql.Tx, id int64, periods []habitEntryRange) ([]*habit, e
 		}
 		h := byID[key]
 		h.entries[date] = e
-		h.weeks[habitISO(habitMonday(habitDate(date)))] += e.amount
+		if opt.today == "" || date <= opt.today {
+			h.weeks[habitISO(habitMonday(habitDate(date)))] += e.amount
+		}
 		return nil
 	})
 	return list, err

@@ -102,26 +102,26 @@ func CreateTag(db reader, t Tag) (Tag, error) {
 	return t, err
 }
 
-func Folders(db *sql.DB) ([]Folder, error) {
+func Folders(db storage.Queryer) ([]Folder, error) {
 	return storage.Query(db, "SELECT id,name,sort_order FROM task_folders ORDER BY sort_order,id", func(r *sql.Rows, f *Folder) error {
 		return r.Scan(&f.ID, &f.Name, &f.SortOrder)
 	})
 }
 
-func Lists(db *sql.DB) ([]TaskList, error) {
+func Lists(db storage.Queryer) ([]TaskList, error) {
 	return storage.Query(db, `SELECT id,coalesce(folder_id,0),name,color,icon,sort_order,archived_at,coalesce(system_key,'')
  FROM task_lists ORDER BY system_key IS NULL,sort_order,id`, func(r *sql.Rows, l *TaskList) error {
 		return r.Scan(&l.ID, &l.FolderID, &l.Name, &l.Color, &l.Icon, &l.SortOrder, &l.ArchivedAt, &l.SystemKey)
 	})
 }
 
-func Sections(db *sql.DB) ([]Section, error) {
+func Sections(db storage.Queryer) ([]Section, error) {
 	return storage.Query(db, "SELECT id,list_id,name,sort_order FROM task_sections ORDER BY list_id,sort_order,id", func(r *sql.Rows, s *Section) error {
 		return r.Scan(&s.ID, &s.ListID, &s.Name, &s.SortOrder)
 	})
 }
 
-func Tags(db *sql.DB) ([]Tag, error) {
+func Tags(db storage.Queryer) ([]Tag, error) {
 	return storage.Query(db, "SELECT id,name,color FROM task_tags ORDER BY name,id", func(r *sql.Rows, t *Tag) error {
 		return r.Scan(&t.ID, &t.Name, &t.Color)
 	})

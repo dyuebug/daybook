@@ -18,6 +18,7 @@ export function updateDestination(select,lists,id) {
   select.value = id
 }
 const priorityOptions = options([3, 2, 1, 0].map(i => [i, priorities[i]]))
+const swipeOptions = options([['off','关闭'],['menu','更多操作'],['detail','打开详情'],['select','多选任务']])
 const dates = 'min="1900-01-01" max="9998-12-31"'
 const button = (id, name, title, attr = '') =>
   `<button type="button" class="tk-icon" ${id ? `id="${id}"` : ''} title="${title}" aria-label="${title}" ${attr}>${icon(name)}</button>`
@@ -39,6 +40,11 @@ export const workspace = `
       ${button('task-list-cancel','x','取消新建清单')}</form>
     <div id="task-lists"></div>
     <div id="task-archive"></div>
+    <details class="tk-swipes">
+      <summary>列表滑动设置</summary>
+      <label>左滑<select data-swipe="left">${swipeOptions}</select></label>
+      <label>右滑<select data-swipe="right">${swipeOptions}</select></label>
+    </details>
   </nav>
   <div class="tk-list">
     <div class="tk-heading">
@@ -155,7 +161,7 @@ export function row(t, ctx) {
   </div>`
 }
 
-export function menu(t, movement, handle, canSelect, archivedList) {
+export function menu(t, movement, handle, canSelect, archivedList, hasUnfinished) {
   const action = (op,glyph,text,disabled = false) =>
     `<button data-action="${op}" ${disabled ? 'disabled' : ''}>${icon(glyph,16)}${text}</button>`
   const moves = movement ? action('up','chevron-up','上移',!movement.up) + action('down','chevron-down','下移',!movement.down) : ''
@@ -163,8 +169,9 @@ export function menu(t, movement, handle, canSelect, archivedList) {
   const select = canSelect ? action('select','check-check','多选任务') : ''
   if (t.deletedAt) return action('restore','undo-2','恢复任务') + select + action('purge','trash-2','永久删除')
   if (t.archivedAt) return action('unarchive','undo-2','取消归档') + select
+  const complete = hasUnfinished ? action('complete-family','check-check','连同子任务完成') : ''
   return action('edit','pencil-line','编辑详情') + action('copy','copy',archivedList ? '恢复清单后可复制' : '复制任务',archivedList) +
-    select + moves + action('archive','library','归档任务') + action('delete','trash-2','移入回收站')
+    complete + select + moves + action('archive','library','归档任务') + action('delete','trash-2','移入回收站')
 }
 
 function stamp(value,zone) {

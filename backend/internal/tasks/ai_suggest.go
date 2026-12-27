@@ -36,7 +36,10 @@ func aiPrompt(op string) string {
 var aiNumbers = regexp.MustCompile(`[\p{N}%％零〇一二三四五六七八九十百千万亿两]`)
 
 // 避免把常见的定性措辞当成模型编造的统计数字。
-var aiQualitative = strings.NewReplacer("下一步", "", "进一步", "", "下一周期", "", "一致", "", "统一", "", "专一", "", "逐一", "")
+var aiQualitative = strings.NewReplacer(
+	"下一步", "", "进一步", "", "下一周期", "", "下一阶段", "",
+	"一致", "", "统一", "", "专一", "", "逐一", "", "一贯", "",
+)
 var aiMalformed = fmt.Errorf("%w：模型结果格式或字段不符合要求，请重新生成", ErrInvalid)
 
 func (s *aiSource) decode(op, answer string) ([]aiItem, error) {

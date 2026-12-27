@@ -74,6 +74,27 @@ test('搜索与高亮共用原文偏移，摘要不会切开扩展字符', () =>
   assert.equal(highlight('乙'+pair+tail+'标记','标记',true),'…'+pair+tail+'<mark>标记</mark>')
 })
 
+test('标题、描述、清单和标签搜索与 SQLite 使用相同的单码点小写', () => {
+  const m = model()
+  m.names.set(2,'École')
+  m.tags.set(6,'İstanbul')
+  const tasks = [{title:'École'}, {title:'描述',body:'İstanbul ΟΣ'}, {title:'清单',listId:2}, {title:'标签',tagIds:[6]}]
+  for (const [q,want] of Object.entries({'école':['École','清单'],ecole:[],istanbul:['描述','标签'],'οσ':['描述']})) {
+    assert.deepEqual(tasks.filter(predicate({q},m)).map(t => t.title),want)
+  }
+  assert.equal(highlight('ΟΣ','οσ'),'<mark>ΟΣ</mark>')
+})
+
+test('标题按码点及连续 ASCII 数字排序，平局按 ID，升降序与 SQLite 分页一致', () => {
+  const titles = ['任务10','任务02','任务2','任务9007199254740993','任务9007199254740992','𠮷','Ａ','École','école','İstanbul','istanbul']
+  const want = ['İstanbul','istanbul','École','école','任务02','任务2','任务10','任务9007199254740992','任务9007199254740993','Ａ','𠮷']
+  for (const direction of ['asc','desc']) {
+    const tasks = titles.map((title,id) => ({title,id}))
+    assert.deepEqual(tasks.sort(ordering({sort:'title',direction})).map(t => t.title),want)
+    want.reverse()
+  }
+})
+
 test('父子单独计数，已完成任务退出高优先级视图，保存的筛选器按原条件统计', () => {
   const m = model()
   m.filters = [{id:1,name:'全部',criteria:{}}]

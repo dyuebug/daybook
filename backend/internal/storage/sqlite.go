@@ -179,9 +179,14 @@ func Pref(db *sql.DB, key string) string {
 	return s
 }
 
-// Query 在返回前释放唯一连接。成功且无记录时返回空切片，JSON 客户端始终收到数组。
+// Queryer 允许目录的多个查询共享同一读事务。
+type Queryer interface {
+	Query(string, ...any) (*sql.Rows, error)
+}
+
+// Query 在返回前释放游标。成功且无记录时返回空切片，JSON 客户端始终收到数组。
 // scan 只做当前行的字段映射，不可在其中执行其他查询或网络请求。
-func Query[T any](db *sql.DB, query string, scan func(*sql.Rows, *T) error, args ...any) ([]T, error) {
+func Query[T any](db Queryer, query string, scan func(*sql.Rows, *T) error, args ...any) ([]T, error) {
 	rows, err := db.Query(query, args...)
 	if err != nil {
 		return nil, err

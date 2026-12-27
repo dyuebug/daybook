@@ -63,7 +63,7 @@ export function createHabits(host,{store,signal,layer,toast,openTask}) {
 
   async function load(date='',id=selected,page=0,focus=false) {
     if (!active || writing || retry || dialog.open || !m.instance) return
-    const params = new URLSearchParams({instance:m.instance})
+    const params = new URLSearchParams({instance:m.instance,compact:1})
     if (date) params.set('date',date)
     if (id) params.set('id',id)
     if (page) params.set('offset',page)
@@ -113,12 +113,13 @@ export function createHabits(host,{store,signal,layer,toast,openTask}) {
   // 保存结果未知时保留原参数和请求号，禁止改写或叠加另一笔记录。
   async function write(action,h,values={}) {
     if (!active || writing || loading || signal.aborted) return
+    const detailId = ['archive','delete','restore','create'].includes(action) ? 0 : selected
     const body = retry || {
       instance:m.instance,requestId:requestId(),action,date:data.date,...values,
+      detailId,offset:detailId && detailId!==h?.id ? offset : 0,
       ...(h ? {id:h.id,version:h.version} : {}),
     }
     const form = dialog.open ? dialog.querySelector('form') : null
-    let reloadDetail = false
     writing = true
     grid.setAttribute('aria-busy','true')
     if (form) { form.inert = true; report('正在保存…') }
@@ -128,18 +129,10 @@ export function createHabits(host,{store,signal,layer,toast,openTask}) {
       if (signal.aborted) return
       retry = null
       dirty = false
-      const id = ['archive','delete','restore','create'].includes(body.action) ? 0 : selected
       if (body.action==='create' || body.action==='restore') archived = false
       if (form) dialog.close()
-      const other = id && id!==body.id
-      reloadDetail = other && result.items.find(h=>h.id===id)?.version!==item(id)?.version
-      if (other) {
-        // 写回只带操作对象的明细，另一习惯的旧历史只能与同一版本的摘要配对。
-        result.month = reloadDetail ? [] : data.month
-        result.history = reloadDetail ? [] : data.history
-        result.more = !reloadDetail && data.more
-      }
-      apply(result,id,other ? offset : 0)
+      // 写回在同一事务中读取已打开习惯的明细，无需拼接旧版本或额外请求。
+      apply(result,body.detailId,body.offset)
       refreshNotices()
       toast(success[body.action])
     } catch(err) {
@@ -162,7 +155,6 @@ export function createHabits(host,{store,signal,layer,toast,openTask}) {
       grid.removeAttribute('aria-busy')
       if (form) form.inert = false
     }
-    if (reloadDetail && selected) return load(data.date,selected,offset)
   }
 
   const viewport = window.visualViewport

@@ -14,7 +14,7 @@ type savedFilter struct {
 	Criteria map[string]string `json:"criteria"`
 }
 
-func savedFilters(db *sql.DB) ([]savedFilter, error) {
+func savedFilters(db storage.Queryer) ([]savedFilter, error) {
 	return storage.Query(db, `SELECT value FROM prefs WHERE key GLOB 'tasks.filter.*'
         ORDER BY length(key),key`, func(r *sql.Rows, f *savedFilter) error {
 		var raw string

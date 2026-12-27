@@ -1,6 +1,7 @@
 package tasks
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 )
 
 type calendarPage struct {
+	Snapshot string            `json:"snapshot"`
 	Instance string            `json:"instance"`
 	Timezone string            `json:"timezone"`
 	Today    string            `json:"today"`
@@ -27,6 +29,10 @@ type calendarPreview struct {
 }
 
 func calendarGet(db *sql.DB, raw string, now time.Time) (calendarPage, error) {
+	return calendarContext(context.Background(), db, raw, now)
+}
+
+func calendarContext(ctx context.Context, db *sql.DB, raw string, now time.Time) (calendarPage, error) {
 	q, err := url.ParseQuery(raw)
 	if err != nil {
 		return calendarPage{}, ErrInvalid
@@ -42,10 +48,10 @@ func calendarGet(db *sql.DB, raw string, now time.Time) (calendarPage, error) {
 		return calendarPage{}, fmt.Errorf("%w：日历范围应为 1 至 42 个自然日", ErrInvalid)
 	}
 	// 在同一个读快照内取任务与系列，避免并发完成时真实后继与虚拟预览并存。
-	return transaction(db, func(tx *sql.Tx) (calendarPage, error) {
+	return transactionContext(ctx, db, func(tx *sql.Tx) (calendarPage, error) {
 		page := calendarPage{Items: []taskView{}, Previews: []calendarPreview{}}
 		var err error
-		page.Instance, err = instanceID(tx)
+		page.Instance, page.Snapshot, err = workspaceState(tx)
 		if err != nil {
 			return page, err
 		}
@@ -58,10 +64,10 @@ func calendarGet(db *sql.DB, raw string, now time.Time) (calendarPage, error) {
 		}
 		now = now.In(loc)
 		page.Timezone, page.Today, page.Now, page.NowUnix = loc.String(), now.Format(time.DateOnly), now.Format("15:04"), now.Unix()
-		if err = page.readScheduled(tx, from, until, now); err != nil {
+		if err = page.readScheduled(ctx, tx, from, until, now); err != nil {
 			return page, err
 		}
-		err = page.readPreviews(tx, from, until, now)
+		err = page.readPreviews(ctx, tx, from, until, now)
 		return page, err
 	})
 }
@@ -74,12 +80,10 @@ const calendarScheduled = projection + `m.record_id IN (
    UNION ALL
    SELECT record_id FROM task_meta WHERE archived_at IS NULL AND deleted_at IS NULL
      AND due_date='' AND start_date>=?1 AND start_date<?2)
- AND (m.series_id IS NULL OR NOT EXISTS(
-   SELECT 1 FROM task_occurrences o WHERE o.record_id=m.record_id AND o.skipped=1))
  ORDER BY m.record_id`
 
-func (page *calendarPage) readScheduled(tx *sql.Tx, from, until string, now time.Time) error {
-	rows, err := tx.Query(calendarScheduled, from, until)
+func (page *calendarPage) readScheduled(ctx context.Context, tx *sql.Tx, from, until string, now time.Time) error {
+	rows, err := tx.QueryContext(ctx, calendarScheduled, from, until)
 	if err != nil {
 		return err
 	}
@@ -108,7 +112,7 @@ const calendarHeads = `SELECT s.id,s.head_id,s.first_index,s.anchor_day,s.rule,
  o.ordinal,o.planned_day,coalesce(nullif(m.due_date,''),nullif(m.start_date,''),o.planned_day),
  (SELECT json_group_array(coalesce(nullif(h.due_date,''),h.start_date))
    FROM task_occurrences prev JOIN task_meta h ON h.record_id=prev.record_id
-   WHERE prev.series_id=s.id AND prev.ordinal<o.ordinal AND prev.skipped=0
+   WHERE prev.series_id=s.id AND prev.ordinal<o.ordinal
      AND h.deleted_at IS NULL AND h.archived_at IS NULL
      AND coalesce(nullif(h.due_date,''),h.start_date)>=?1),
  json_set(s.template,'$.ListID',coalesce(l.id,1),'$.SectionID',coalesce(g.id,0),
@@ -125,9 +129,9 @@ const calendarHeads = `SELECT s.id,s.head_id,s.first_index,s.anchor_day,s.rule,
  WHERE s.stopped=0 AND m.status<>'done' AND m.deleted_at IS NULL AND m.archived_at IS NULL
    AND o.skipped=0 ORDER BY s.id`
 
-func (page *calendarPage) readPreviews(tx *sql.Tx, from, until string, now time.Time) error {
+func (page *calendarPage) readPreviews(ctx context.Context, tx *sql.Tx, from, until string, now time.Time) error {
 	start, end := naturalDate(from), naturalDate(until)
-	rows, err := tx.Query(calendarHeads, from)
+	rows, err := tx.QueryContext(ctx, calendarHeads, from)
 	if err != nil {
 		return err
 	}
@@ -157,7 +161,7 @@ func (page *calendarPage) readPreviews(tx *sql.Tx, from, until string, now time.
 		if p.rule.Mode == "completion" {
 			p.planned = max(page.Today, current)
 		}
-		if err = page.previewSeries(p, series, occupied, start, end, now); err != nil {
+		if err = page.previewSeries(ctx, p, series, occupied, start, end, now); err != nil {
 			return err
 		}
 	}
@@ -195,7 +199,7 @@ func firstPreview(p repeatPlan, from time.Time) (time.Time, int) {
 	return day.AddDate(0, 0, cycles*length), ordinal + cycles*slots
 }
 
-func (page *calendarPage) previewSeries(p repeatPlan, series int64, occupied map[string]bool, from, until, now time.Time) error {
+func (page *calendarPage) previewSeries(ctx context.Context, p repeatPlan, series int64, occupied map[string]bool, from, until, now time.Time) error {
 	r := p.rule
 	if r.Interval < 1 {
 		return ErrInvalid
@@ -212,6 +216,9 @@ func (page *calendarPage) previewSeries(p repeatPlan, series int64, occupied map
 	day, ordinal := firstPreview(p, from)
 	first := from.Format(time.DateOnly)
 	for day.Before(until) && day.Year() <= 9998 {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		date := day.Format(time.DateOnly)
 		if r.Count > 0 && ordinal-p.first >= r.Count || r.Until != "" && date > r.Until {
 			break

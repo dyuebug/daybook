@@ -24,8 +24,7 @@ type habitResult struct {
 func habitHTTP(db *sql.DB, w http.ResponseWriter, r *http.Request, now time.Time) (any, error) {
 	var req habitRequest
 	var err error
-	var offset int
-	var notices bool
+	var notices, compact bool
 	switch r.Method {
 	case http.MethodGet, http.MethodHead:
 		q, e := url.ParseQuery(r.URL.RawQuery)
@@ -41,6 +40,11 @@ func habitHTTP(db *sql.DB, w http.ResponseWriter, r *http.Request, now time.Time
 				req.Instance = vals[0]
 			case "date":
 				req.Date = vals[0]
+			case "compact":
+				if vals[0] != "1" {
+					return nil, ErrInvalid
+				}
+				compact = true
 			case "notices":
 				if vals[0] != "1" {
 					return nil, ErrInvalid
@@ -52,8 +56,8 @@ func habitHTTP(db *sql.DB, w http.ResponseWriter, r *http.Request, now time.Time
 					return nil, ErrInvalid
 				}
 			case "offset":
-				offset, err = strconv.Atoi(vals[0])
-				if err != nil || offset < 0 || offset > 10000000 {
+				req.Offset, err = strconv.Atoi(vals[0])
+				if err != nil {
 					return nil, ErrInvalid
 				}
 			default:
@@ -65,10 +69,11 @@ func habitHTTP(db *sql.DB, w http.ResponseWriter, r *http.Request, now time.Time
 			return nil, habitInvalid(err.Error())
 		}
 		notices = req.Action == "read" || req.Action == "dismiss"
+		compact = req.DetailID != nil
 	default:
 		return nil, ErrNotFound
 	}
-	if req.Date != "" && !ValidDate(req.Date) {
+	if req.Date != "" && !ValidDate(req.Date) || req.Offset < 0 || req.Offset > 10000000 || req.DetailID != nil && *req.DetailID < 0 {
 		return nil, ErrInvalid
 	}
 	return transaction(db, func(tx *sql.Tx) (any, error) {
@@ -92,17 +97,27 @@ func habitHTTP(db *sql.DB, w http.ResponseWriter, r *http.Request, now time.Time
 		if req.Date == "" {
 			req.Date = habitISO(now)
 		}
-		list, err := readHabits(tx, 0)
+		opt := habitRead{today: habitISO(now), detailID: req.ID}
+		if compact {
+			opt.compactDate = req.Date
+			if req.DetailID != nil {
+				opt.detailID = *req.DetailID
+			}
+		}
+		list, err := readHabitData(tx, 0, opt)
 		if err != nil {
 			return nil, err
 		}
 		result := habitResult{Instance: instance, Today: habitISO(now), Date: req.Date, ID: req.ID, Items: list, History: []habitDay{}, Month: []habitDay{}}
 		for _, h := range list {
 			h.Day = h.day(req.Date)
-			h.Stats = h.stats(req.Date, result.Today)
-			if h.ID == req.ID {
+			if !compact || h.ID == opt.detailID {
+				stats := h.stats(req.Date, result.Today)
+				h.Stats = &stats
+			}
+			if h.ID == opt.detailID {
 				result.Month = h.month(req.Date)
-				result.History, result.More = h.history(offset)
+				result.History, result.More = h.history(req.Offset)
 			}
 		}
 		if req.ID != 0 && r.Method != http.MethodPost && len(result.Month) == 0 {

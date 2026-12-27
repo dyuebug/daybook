@@ -6,8 +6,8 @@ import (
 	"time"
 )
 
-// 只认真实任务和仍然有效的完成时间。子任务独立计数，归档保留历史，跳过的槽位永不计入。
-const insightTaskBase = `m.deleted_at IS NULL AND (m.series_id IS NULL OR NOT EXISTS
+// skipped 防止再次消费已跳过的槽位。恢复后按真实任务计数，再次完成后归档也保留贡献。
+const insightTaskBase = `m.deleted_at IS NULL AND (m.archived_at IS NULL OR m.status='done' OR m.series_id IS NULL OR NOT EXISTS
  (SELECT 1 FROM task_occurrences o WHERE o.record_id=m.record_id AND o.skipped=1))`
 const insightPending = `m.archived_at IS NULL AND m.status<>'done'`
 const insightDue = insightPending + ` AND m.due_date<>'' AND m.due_date<=?`

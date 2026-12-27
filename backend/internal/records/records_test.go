@@ -17,7 +17,8 @@ func TestHabitWeeklyHomeAndArchive(t *testing.T) {
 	if _, err := db.Exec("INSERT INTO habit_entries(record_id,date,amount) VALUES(?,'2024-02-27',2000)", h.ID); err != nil {
 		t.Fatal(err)
 	}
-	for day, want := range map[string]bool{"2024-03-03": true, "2024-03-04": false} {
+	// 周二达标后回看周一，仍按这周的实际进度显示。
+	for day, want := range map[string]bool{"2024-02-26": true, "2024-03-03": true, "2024-03-04": false} {
 		list, err := records.List(db, records.Filter{Day: day})
 		if err != nil || len(list) != 1 || !list[0].HabitManaged || list[0].Done != want {
 			t.Fatalf("weekly %s: %+v %v", day, list, err)

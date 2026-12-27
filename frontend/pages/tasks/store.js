@@ -78,7 +78,7 @@ export function createStore(changed, signal, editing = () => false) {
     if (!t.deletedAt) model.missing.delete(t.id)
     changed(t.id)
   }
-  let reading
+  let reading, activeSnapshot
   function refresh() {
     const scope = viewScope(model.view)
     if (reading && reading.scope === scope) return reading.promise
@@ -89,7 +89,7 @@ export function createStore(changed, signal, editing = () => false) {
     })
     return current.promise
   }
-  async function loadScope(scope) {
+  async function loadScope(scope, attempt = 0) {
     if (signal.aborted) return
     load?.abort()
     const controller = load = new AbortController()
@@ -99,21 +99,34 @@ export function createStore(changed, signal, editing = () => false) {
     changed()
     try {
       const items = []
+      const retry = () => {
+        if (attempt >= 2) throw Object.assign(new Error('同步期间任务持续变化，请重试'),{status:409})
+        return loadScope(scope,attempt+1)
+      }
+      const check = scope === 'active' && !attempt && !editing() && !locked.size && !model.drafts?.pending() &&
+        activeSnapshot?.revision === started && nextDay() > 0
+      const token = check ? activeSnapshot.token : 'new'
       let result, header
       do {
-        result = await request(`?limit=200&scope=${scope}&offset=${items.length}${items.length ? '&compact=1' : ''}`, undefined, controller.signal)
+        result = await request(`?limit=200&scope=${scope}&offset=${items.length}${items.length ? '&compact=1' : ''}&sync=${items.length ? 'new' : token}`, undefined, controller.signal)
         if (controller !== load || signal.aborted) return
         if (!result.instance || (model.instance && model.instance !== result.instance)) {
           model.error = '数据目录已切换，请先保留输入并重新加载页面'
           return
         }
+        if (result.unchanged) {
+          if (!check || started !== revision || result.today !== model.today || result.snapshot !== token) return retry()
+          timeOffset = result.nowUnix*1000 - Date.now()
+          return
+        }
+        if (header && header.snapshot !== result.snapshot) return retry()
         header ||= result
         model.instance = result.instance
         items.push(...result.items)
       } while (result.more && result.items.length)
       if (started !== revision) {
         // 仅已提交写入使查询过期，键入草稿由 sync 合并。
-        return loadScope(scope)
+        return retry()
       }
       model.today = header.today
       model.layoutVersion = Math.max(model.layoutVersion,header.layoutVersion || 0)
@@ -148,6 +161,9 @@ export function createStore(changed, signal, editing = () => false) {
       }
       model.missing = new Set(model.drafts.missing())
       revision++
+      // 编辑器或锁定项跳过合并时不能把旧内容记作最新快照。
+      activeSnapshot = scope === 'active' && header.snapshot && !focused && !locked.size && !model.drafts.pending()
+        ? {token:header.snapshot,revision} : null
     } catch(e) {
       if (controller === load && !signal.aborted) model.error = message(e)
     } finally {
@@ -272,9 +288,16 @@ export function createStore(changed, signal, editing = () => false) {
     }
   }
   // 范围查询补入其他窗口已写入的任务。保留正在编辑的字段和失去响应的原请求版本。
-  function mergeCalendar(items) {
+  function mergeCalendar({items,snapshot,from,until}) {
+    // 缺席可能来自改期、归档或删除。用版本一致的整个范围重新核对，不能直接删除草稿。
     const field = editing()
     const focused = field === true ? model.selected : Number(field)
+    const seen = new Set(items.map(t=>t.id))
+    const missing = snapshot && snapshot !== activeSnapshot?.token && [...model.items.values()].some(t =>
+      scopeOf(t)==='active' && t.id !== focused && !seen.has(t.id) && !locked.has(t.id) && model.drafts.state(t.id).status==='saved' &&
+      (t.startDate || t.dueDate) < until && (t.dueDate || t.startDate) >= from &&
+      !(t.startDate && t.startDate < from && t.dueDate === from && t.dueTime === '00:00'))
+    if (missing && !model.loading && !model.error) refresh()
     let merged = false
     for (const t of items) {
       const old = model.items.get(t.id)

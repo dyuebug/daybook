@@ -18,14 +18,19 @@ func HabitScheduledSQL(id, date string) string {
  AND hp.since<=%[2]s AND (hp.until_day IS NULL OR hp.until_day>%[2]s)))`, id, date)
 }
 
-// 按当日有效的目标和自然周累加数量。外部提醒与站内提醒使用同一达标口径。
+// 调度只累计到触发日，避免切换时区后把明天的记录提前算入本周。
 func HabitMetSQL(id, date string) string {
+	return HabitMetUntilSQL(id, date, date)
+}
+
+// HabitMetUntilSQL 供首页回看和补卡核销使用。周目标累计到本地今天或当周周日，日目标保留原始日期。
+func HabitMetUntilSQL(id, date, until string) string {
 	return fmt.Sprintf(`EXISTS(SELECT 1 FROM habit_goals hg
  WHERE hg.record_id=%[1]s AND hg.effective=(SELECT max(hg2.effective) FROM habit_goals hg2
  WHERE hg2.record_id=hg.record_id AND hg2.effective<=%[2]s)
  AND hg.target<=(SELECT sum(he.amount) FROM habit_entries he WHERE he.record_id=hg.record_id
  AND he.date BETWEEN CASE WHEN hg.kind='weekly' THEN date(%[2]s,'-6 days','weekday 1') ELSE %[2]s END
- AND CASE WHEN hg.kind='weekly' THEN date(%[2]s,'weekday 0') ELSE %[2]s END))`, id, date)
+ AND CASE WHEN hg.kind='weekly' THEN min(%[3]s,date(%[2]s,'weekday 0')) ELSE %[2]s END))`, id, date, until)
 }
 
 type HabitNotice struct {

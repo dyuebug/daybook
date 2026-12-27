@@ -1,6 +1,7 @@
 package tasks
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -16,6 +17,7 @@ type Filter struct {
 	ParentID                 *int64 // 0 只取顶层任务
 	Priority                 *int
 	Status, Search           string
+	syncToken                string // 工作区选择性校验，同一库内有效
 	Scope                    string // 空或 active、archived、trash
 	DueFrom, DueUntil        string // 截止日期的左闭右开范围
 	StartFrom, StartUntil    string
@@ -141,13 +143,14 @@ func (f Filter) query() (string, []any, error) {
 	}
 	if term := strings.TrimSpace(f.Search); term != "" {
 		// 先按名称找到相关清单和标签。IN 子查询与外层无关联，不因一项多个标签而重复任务。
-		q += ` AND (instr(lower(r.title),lower(?)) OR instr(lower(r.body),lower(?))
-			OR m.list_id IN (SELECT id FROM task_lists WHERE instr(lower(name),lower(?)))
+		term = strings.ToLower(term)
+		q += ` AND (daybook_task_contains(r.title,?) OR daybook_task_contains(r.body,?)
+			OR m.list_id IN (SELECT id FROM task_lists WHERE daybook_task_contains(name,?))
 			OR m.record_id IN (SELECT record_id FROM task_tag_links WHERE tag_id IN
-				(SELECT id FROM task_tags WHERE instr(lower(name),lower(?)))))`
+				(SELECT id FROM task_tags WHERE daybook_task_contains(name,?))))`
 		args = append(args, term, term, term, term)
 	}
-	field := map[string]string{"": "m.sort_order", "manual": "m.sort_order", "created": "m.created_at", "updated": "r.updated", "priority": "m.priority", "title": "r.title COLLATE NOCASE", "due": "m.due_time"}[f.Sort]
+	field := map[string]string{"": "m.sort_order", "manual": "m.sort_order", "created": "m.created_at", "updated": "r.updated", "priority": "m.priority", "title": "r.title COLLATE daybook_task_title", "due": "m.due_time"}[f.Sort]
 	if field == "" {
 		return "", nil, ErrInvalid
 	}
@@ -171,10 +174,13 @@ func (f Filter) query() (string, []any, error) {
 
 // List 只有一条 SQL，标签按关联表主键在库内聚合，避免分页被多条关联记录放大。
 func List(db *sql.DB, f Filter) ([]Task, error) {
-	return list(db, f, false)
+	return list(context.Background(), db, f, false)
 }
 
-func list(db *sql.DB, f Filter, probeNext bool) ([]Task, error) {
+func list(ctx context.Context, db interface {
+	reader
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}, f Filter, probeNext bool) ([]Task, error) {
 	if f.Limit == 0 {
 		f.Limit = 50
 	}
@@ -196,7 +202,7 @@ func list(db *sql.DB, f Filter, probeNext bool) ([]Task, error) {
 		}
 		f.now = time.Now().In(loc)
 	}
-	rows, err := db.Query(q, args...)
+	rows, err := db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err
 	}

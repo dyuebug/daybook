@@ -85,7 +85,7 @@ func habitInsights(tx *sql.Tx, w insightWindow, details bool) (habitReport, erro
 	if end.After(today) {
 		end = today.AddDate(0, 0, 1)
 	}
-	list, err := readHabitData(tx, 0, habitRanges(start, end, today, details))
+	list, err := readHabitData(tx, 0, habitRead{periods: habitRanges(start, end, today, details)})
 	if err != nil {
 		return out, err
 	}

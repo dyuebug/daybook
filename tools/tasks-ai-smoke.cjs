@@ -78,7 +78,8 @@ module.exports = async function taskAI(browser,url,shots) {
     }
     await p.route('**/api/tasks/ai',loseResponse)
     await click('apply')
-    await ready()
+    await p.getByRole('button',{name:'重试保存',exact:true}).waitFor()
+    assert.ok(await p.isDisabled('#task-ai article [data-key=title]'))
     assert.equal(await p.inputValue('article [data-key=title]'),'验收会议')
     assert.ok(await find('验收会议'))
     await apply()

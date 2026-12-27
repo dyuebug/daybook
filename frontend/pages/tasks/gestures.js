@@ -8,7 +8,7 @@ export function grip() {
 }
 
 // 只在手柄上接管拖动，正文保留浏览器滚动。持久化成功前不重排节点。
-export function bindGestures(root, {signal, move, select}) {
+export function bindGestures(root, {signal, move, select, swipe}) {
   let press, marker, frame, suppressClick = false
   const capture = {signal, capture:true}
 
@@ -79,6 +79,7 @@ export function bindGestures(root, {signal, move, select}) {
     if (!row || (!handle && !(touch && e.target.closest('.tk-row .tk-open:enabled')))) return
     press = {
       row, handle, pointerId:e.pointerId, x:e.clientX, y:e.clientY, touch,
+      canSwipe:!handle && e.pointerType === 'touch' && root.classList.contains('tk-can-swipe'),
       scroll:row.closest('.tk-scroll,.tk-detail-scroll'),
       timer:touch ? setTimeout(activate,420) : null
     }
@@ -87,9 +88,15 @@ export function bindGestures(root, {signal, move, select}) {
   window.addEventListener('pointermove', e => {
     if (e.pointerId !== press?.pointerId) return
     if (!press.dragging) {
-      if (Math.hypot(e.clientX - press.x, e.clientY - press.y) < (press.touch ? 10 : 5)) return
+      const dx = e.clientX - press.x, dy = Math.abs(e.clientY - press.y)
+      if (Math.hypot(dx,dy) < (press.touch ? 10 : 5)) return
       if (press.touch) {
         suppressClick = true
+        if (press.canSwipe && dy <= 32 && Math.abs(dx) > dy*2 && (!press.direction || press.direction === Math.sign(dx))) {
+          clearTimeout(press.timer)
+          press.direction = Math.sign(dx)
+          return
+        }
         return cancel()
       }
       activate()
@@ -102,6 +109,13 @@ export function bindGestures(root, {signal, move, select}) {
 
   window.addEventListener('pointerup', e => {
     if (e.pointerId !== press?.pointerId) return
+    if (press.direction) {
+      const {row,direction,x,y} = press
+      cancel()
+      const distance = (e.clientX-x)*direction, dy = Math.abs(e.clientY-y)
+      if (row.isConnected && distance >= 60 && dy <= 32 && distance > dy*2) swipe(row,direction < 0 ? 'left' : 'right')
+      return
+    }
     if (!press.dragging || !press.row.isConnected) return cancel()
     press.x = e.clientX
     press.y = e.clientY

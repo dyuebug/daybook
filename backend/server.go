@@ -2,6 +2,7 @@ package backend
 
 import (
 	"context"
+	"crypto/tls"
 	"flag"
 	"fmt"
 	"log"
@@ -40,6 +41,20 @@ func (c Config) Serve(wrap func(api http.Handler, local bool) http.Handler) erro
 		return err
 	}
 	defer listener.Close()
+	// 两个入口全部就绪后再打开数据库并启动调度器。
+	var shared net.Listener
+	var certificate tls.Certificate
+	if c.Share != "" {
+		certificate, err = tls.LoadX509KeyPair(c.Cert, c.Key)
+		if err != nil {
+			return fmt.Errorf("加载共享 HTTPS 证书: %w", err)
+		}
+		shared, err = net.Listen("tcp", c.Share)
+		if err != nil {
+			return fmt.Errorf("监听共享地址: %w", err)
+		}
+		defer shared.Close()
+	}
 	if err := os.MkdirAll(c.Data, 0700); err != nil {
 		return err
 	}
@@ -65,9 +80,10 @@ func (c Config) Serve(wrap func(api http.Handler, local bool) http.Handler) erro
 	}
 	a := newApp(db, true)
 	local := server(listener.Addr().String(), a)
-	if c.Share != "" {
-		remote := server(c.Share, newApp(db, false))
-		go func() { log.Fatal(remote.ListenAndServeTLS(c.Cert, c.Key)) }()
+	var remote *http.Server
+	if shared != nil {
+		remote = server(c.Share, newApp(db, false))
+		remote.TLSConfig = &tls.Config{Certificates: []tls.Certificate{certificate}}
 	}
 	a.assistant.RestoreWechat()
 	defer a.assistant.StopWechat()
@@ -79,5 +95,15 @@ func (c Config) Serve(wrap func(api http.Handler, local bool) http.Handler) erro
 	go finance.Scheduler(ctx, db)
 	go knowledge.BackupScheduler(ctx, db, assets)
 	log.Println("日序已启动 http://" + local.Addr)
-	return local.Serve(listener)
+	if remote == nil {
+		return local.Serve(listener)
+	}
+	stopped := make(chan error, 2)
+	go func() { stopped <- remote.ServeTLS(shared, "", "") }()
+	go func() { stopped <- local.Serve(listener) }()
+	err = <-stopped
+	local.Close()
+	remote.Close()
+	<-stopped
+	return err
 }

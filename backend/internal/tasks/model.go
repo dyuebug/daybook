@@ -2,6 +2,7 @@
 package tasks
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"strings"
@@ -95,8 +96,12 @@ func validText(s string, max int) bool {
 func validStatus(status string) bool { return status == Todo || status == Doing || status == Done }
 
 func transaction[T any](db *sql.DB, run func(*sql.Tx) (T, error)) (T, error) {
+	return transactionContext(context.Background(), db, run)
+}
+
+func transactionContext[T any](ctx context.Context, db *sql.DB, run func(*sql.Tx) (T, error)) (T, error) {
 	var zero T
-	tx, err := db.Begin()
+	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return zero, err
 	}

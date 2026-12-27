@@ -2,6 +2,7 @@ import { esc, icon } from '../../shared/ui.js'
 import { createStore, preference, message, scopeOf, viewScope, groupOf } from './store.js'
 import { workspace, row, navButton, menu, empty, snapshot } from './views.js'
 import { createQuick } from './quick.js'
+import { canLeaveAI } from './pending.js'
 import { createDetail } from './detail.js'
 import { actions } from './actions.js'
 import { createChildren } from './children.js'
@@ -35,6 +36,7 @@ export function mountTasks(view) {
   const find = q => root.querySelector(q)
   const panel = find('#task-detail'), popup = find('#task-menu'), sort = find('#task-sort')
   const listForm = find('#task-list-create')
+  const listPending = () => !!listForm.elements.name.value.trim()
   const store = createStore(draw,signal,() => panel.contains(document.activeElement) &&
     document.activeElement.matches('input,textarea,select') &&
     (+document.activeElement.closest('.tk-child')?.dataset.id || true))
@@ -65,7 +67,30 @@ export function mountTasks(view) {
     },
   })
   const ops = actions(root,{store,signal,draw,toast,closeDetail,childDrafts:children})
-  bindGestures(root,{signal,move:ops.move,select:ops.select})
+  const swipes = {}
+  for (const field of root.querySelectorAll('[data-swipe]')) {
+    const direction = field.dataset.swipe
+    swipes[direction] = field
+    field.value = preference('swipe.'+direction) || 'off'
+    if (!field.value) field.value = 'off'
+    listen(field,'change',() => {
+      preference('swipe.'+direction,field.value)
+      syncSwipes()
+    })
+  }
+  function syncSwipes() {
+    root.classList.toggle('tk-can-swipe',Object.values(swipes).some(field => field.value !== 'off'))
+  }
+  syncSwipes()
+  bindGestures(root,{signal,move:ops.move,select:ops.select,swipe(row,direction) {
+    const id = Number(row.dataset.id)
+    if (m.selecting || m.layout !== 'list' || layer.active() || !ops.matches(id)) return
+    switch (swipes[direction].value) {
+      case 'menu': return openMenu(row.querySelector('.tk-more'),id)
+      case 'detail': return openDetail(id)
+      case 'select': return ops.select(id)
+    }
+  }})
   const filters = createFilters(root,{store,signal,switchView,toast,layer})
   const catalog = createCatalog(root,{store,signal,toast,switchView,edit,draw,filter:filters.open})
   const quick = createQuick(find('#task-quick'), {
@@ -502,7 +527,8 @@ export function mountTasks(view) {
     const child = !!btn.closest('.tk-child')
     const list = m.layout === 'list'
     const movement = list || child ? ops.neighbors(id,child) : null
-    popup.innerHTML = menu(task,movement,btn.matches('.tk-grip'),list && ops.matches(id),archivedList(task))
+    const hasUnfinished = !task.parentId && task.status !== 'done' && ops.children(id).some(t => t.status !== 'done')
+    popup.innerHTML = menu(task,movement,btn.matches('.tk-grip'),list && ops.matches(id),archivedList(task),hasUnfinished)
     popup.hidden = false
     layer.menuOpen(true)
     popup.style.left = Math.max(8, Math.min(innerWidth-popup.offsetWidth-8,rect.right-popup.offsetWidth))+'px'
@@ -511,6 +537,7 @@ export function mountTasks(view) {
   }
   async function operate(id,op) {
     if (op === 'select') return ops.select(id)
+    if (op === 'complete-family') return ops.completeFamily(id)
     if (op === 'up' || op === 'down') {
       const target = ops.neighbors(id,!!menuOwner?.closest('.tk-child'))?.[op]
       if (target) return ops.move(id,target,op === 'down',!!menuOwner?.closest('.tk-child'))
@@ -716,7 +743,7 @@ export function mountTasks(view) {
     }
   })
   listen(window,'beforeunload',e => {
-    if (board.pending() || board.busy() || calendar.pending() || calendar.busy() || children.pending() || children.busy() || quick.pending() || store.busy() || listBusy) { e.preventDefault(); e.returnValue = true }
+    if (board.pending() || board.busy() || calendar.pending() || calendar.busy() || children.pending() || children.busy() || quick.pending() || store.busy() || listBusy || listPending()) { e.preventDefault(); e.returnValue = true }
   })
   const timer = setInterval(() => { if (!document.hidden && m.today) draw() },30000)
   return {
@@ -734,9 +761,12 @@ export function mountTasks(view) {
       }
       // 等待保存时，用户仍可能开始新输入或写入，必须以此刻的内容为准。
       if (m.drafts?.pending() || store.busy() || children.busy() || quick.busy() || listBusy) return false
-      if ((children.pending() || quick.pending()) && !confirm('放弃尚未添加的任务标题并离开？')) return false
+      if (!canLeaveAI(root)) return false
+      if (listPending() && !confirm('放弃尚未保存的清单名称并离开？')) return false
+      if ((children.pending() || quick.pending()) && !confirm(quick.uncertain() ?
+        '任务可能已创建。放弃核对和未保存的输入并离开？' : '放弃尚未添加的任务标题并离开？')) return false
       children.cancel()
-      if (quick.pending()) quick.cancel()
+      if (quick.pending()) quick.cancel(true)
       return true
     },
     destroy() {

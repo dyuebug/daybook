@@ -67,6 +67,11 @@
   padding: 0 13px 18px;
 }
 #task-nav > * { flex: none; }
+.tk-swipes { margin-top:10px; padding:0 12px; color:var(--sub); font-size:14px; }
+.tk-swipes summary { cursor:pointer; line-height:44px; }
+.tk-swipes label { display:flex; align-items:center; justify-content:space-between; }
+.tk-swipes select { min-height:44px; color:var(--ink); }
+#tasks.tk-can-swipe .tk-row .tk-open { touch-action:pan-y pinch-zoom; }
 #tasks.tk-fold #task-nav, #task-nav-close, #task-quick-close, #task-add { display:none; }
 .tk-brand, .tk-group, .tk-heading, .tk-detail-top, .tk-property, .tk-picks, .tk-quick-line,
 .tk-pick, .tk-sort, .tk-filter, .tk-detail-title, .tk-duration, #task-list-create, .tk-date-pair {

@@ -102,7 +102,7 @@ func parseQuery(raw string) (Filter, bool, error) {
 			return Filter{}, false, ErrInvalid
 		}
 		switch k {
-		case "limit", "offset", "scope", "sort", "direction", "compact":
+		case "limit", "offset", "scope", "sort", "direction", "compact", "sync":
 			if values[0] == "" {
 				return Filter{}, false, ErrInvalid
 			}
@@ -114,7 +114,14 @@ func parseQuery(raw string) (Filter, bool, error) {
 	if err != nil {
 		return f, false, err
 	}
+	f.syncToken = q.Get("sync")
+	if f.syncToken != "" && (len(f.syncToken) > 100 || len(criteria) != 0 || q.Has("sort") || q.Has("direction")) {
+		return f, false, ErrInvalid
+	}
 	f.Scope, f.Sort = q.Get("scope"), q.Get("sort")
+	if f.syncToken != "" && f.Scope != "active" && f.Scope != "archived" && f.Scope != "trash" {
+		return f, false, ErrInvalid
+	}
 	if d := q.Get("direction"); d != "" && d != "asc" && d != "desc" {
 		return f, false, ErrInvalid
 	}
@@ -125,7 +132,7 @@ func parseQuery(raw string) (Filter, bool, error) {
 	f.Limit = 50
 	if q.Has("limit") {
 		f.Limit, err = strconv.Atoi(q.Get("limit"))
-		if err != nil || f.Limit < 1 {
+		if err != nil || f.Limit < 1 || f.Limit > 200 {
 			return f, false, ErrInvalid
 		}
 	}

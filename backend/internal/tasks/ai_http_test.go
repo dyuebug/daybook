@@ -351,6 +351,12 @@ func TestTaskAIHTTPReview(t *testing.T) {
 	f.post(q, 400)
 	f.model.answer = `{"items":[{"title":"整理待办","reason":"已完成三项"}]}`
 	f.post(q, 400)
+	f.model.answer = `{"items":[{"title":"整理下一阶段计划","reason":"保持每天一贯的节奏"}]}`
+	f.post(q, 200)
+	f.model.answer = `{"items":[{"title":"整理下一阶段计划","reason":"完成率90%"}]}`
+	f.post(q, 400)
+	f.model.answer = `{"items":[{"title":"整理下一阶段计划","reason":"完成一项"}]}`
+	f.post(q, 400)
 	f.model.answer = `{"items":[{"title":"整理待办","reason":"下一步为重点任务预留时间"}]}`
 	preview := f.post(q, 200)
 	if !strings.Contains(preview["facts"].(string), "当前未完成 1 项") || f.number("SELECT count(*) FROM task_meta") != 1 {

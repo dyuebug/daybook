@@ -101,6 +101,16 @@ export function actions(root,{store,signal,draw,toast,closeDetail,childDrafts}) 
       !parents.has(t.id) && t.status !== 'done')
     return !left.length || confirm('还有 '+left.length+' 个未完成的子任务。保留其状态并完成所选任务？')
   }
+  function completeFamily(id) {
+    const parent = m.items.get(id)
+    if (m.loading || m.error || !parent || scopeOf(parent) !== 'active' || parent.status === 'done') {
+      return toast('任务列表尚未就绪或已变化，请刷新后重试')
+    }
+    if (childDrafts.pending(id)) return toast('请先保存或清空新增子任务的草稿')
+    const pending = children(id).filter(t => t.status !== 'done')
+    if (!pending.length) return toast('已没有待完成的子任务')
+    return run('complete',[id,...pending.map(t => t.id)])
+  }
   function feedback(text,token,ids) {
     if (!token) return toast(text)
     toast(text,async () => {
@@ -182,5 +192,5 @@ export function actions(root,{store,signal,draw,toast,closeDetail,childDrafts}) 
     if (!childPanel && m.direction === 'desc') ids.reverse()
     return run('reorder',ids).catch(err => toast(message(err)))
   }
-  return {paint,select,cancel,chosen,matches,all,children,completedPrompt,feedback,run,apply,empty,neighbors,move}
+  return {paint,select,cancel,chosen,matches,all,children,completedPrompt,completeFamily,feedback,run,apply,empty,neighbors,move}
 }

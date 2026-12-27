@@ -73,6 +73,9 @@ func route(path string) (string, int64, error) {
 	if path == "/api/tasks/catalog" {
 		return "catalog", 0, nil
 	}
+	if path == "/api/tasks/alerts" {
+		return "alerts", 0, nil
+	}
 	raw, op, hasOp := strings.Cut(strings.TrimPrefix(path, "/api/tasks/"), "/")
 	id, err := strconv.ParseInt(raw, 10, 64)
 	if err != nil || id <= 0 || strconv.FormatInt(id, 10) != raw {
@@ -82,7 +85,7 @@ func route(path string) (string, int64, error) {
 		return "item", id, nil
 	}
 	switch op {
-	case "copy", "delete", "restore":
+	case "copy", "delete", "restore", "repeat", "alerts":
 		return op, id, nil
 	default:
 		return "", 0, ErrNotFound
@@ -101,6 +104,10 @@ func handle(db *sql.DB, w http.ResponseWriter, r *http.Request) (any, error) {
 	now := time.Now().In(loc)
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
 		switch op {
+		case "alerts":
+			return alertGet(db, id, id == 0 && r.URL.Query().Get("unread") == "1")
+		case "repeat":
+			return repeatInfo(db, id)
 		case "collection":
 			return collection(db, r, now)
 		case "catalog":
@@ -127,6 +134,12 @@ func handle(db *sql.DB, w http.ResponseWriter, r *http.Request) (any, error) {
 	}
 	if r.Method != http.MethodPost {
 		return nil, ErrNotFound
+	}
+	if op == "alerts" {
+		return alertPost(db, w, r, id)
+	}
+	if op == "repeat" {
+		return repeatPost(db, w, r, id)
 	}
 	if op == "catalog" {
 		return catalogPost(db, w, r)

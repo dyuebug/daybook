@@ -96,7 +96,7 @@ func TestTaskLegacyMigration(t *testing.T) {
 		t.Cleanup(func() { db.Close() })
 		taskCount(t, db, "SELECT count(*) FROM (SELECT * FROM expected_records EXCEPT SELECT * FROM records)", 0)
 		taskCount(t, db, "SELECT count(*) FROM (SELECT * FROM records EXCEPT SELECT * FROM expected_records)", 0)
-		taskCount(t, db, "SELECT count(*) FROM task_migrations", 3)
+		taskCount(t, db, "SELECT count(*) FROM task_migrations", 5)
 		taskCount(t, db, "SELECT count(*) FROM task_meta", 5)
 		taskCount(t, db, `SELECT count(*) FROM records r JOIN task_meta m ON m.record_id=r.id
 			WHERE r.kind='task' AND m.list_id=1 AND m.created_at IS NULL AND m.completed_at IS NULL
@@ -142,11 +142,11 @@ func TestTaskMigrationRollback(t *testing.T) {
 		t.Fatal(err)
 	}
 	taskCount(t, db, "SELECT count(*) FROM task_meta WHERE record_id=42", 1)
-	taskSQL(t, db, "INSERT INTO task_migrations VALUES(4,unixepoch())")
+	taskSQL(t, db, "INSERT INTO task_migrations VALUES(6,unixepoch())")
 	if err := initRecordMetadata(db); err == nil {
 		t.Fatal("不应接受未来版本")
 	}
-	taskCount(t, db, "SELECT max(version) FROM task_migrations", 4)
+	taskCount(t, db, "SELECT max(version) FROM task_migrations", 6)
 }
 
 func TestTaskV2Upgrade(t *testing.T) {
@@ -173,7 +173,7 @@ func TestTaskV2Upgrade(t *testing.T) {
 		if err := initRecordMetadata(db); err != nil {
 			t.Fatal(err)
 		}
-		taskCount(t, db, "SELECT count(*) FROM task_migrations", 3)
+		taskCount(t, db, "SELECT count(*) FROM task_migrations", 5)
 		taskCount(t, db, "SELECT count(*) FROM task_meta WHERE record_id=91 AND version=7 AND status='doing' AND due_time='12:00'", 1)
 		taskCount(t, db, "SELECT count(*) FROM task_tag_links WHERE record_id=91", 1)
 		got := Pref(db, "tasks.instance")
@@ -209,7 +209,7 @@ func TestTaskV3Upgrade(t *testing.T) {
 		if err = initRecordMetadata(db); err != nil {
 			t.Fatal(err)
 		}
-		taskCount(t, db, "SELECT count(*) FROM task_migrations", 3)
+		taskCount(t, db, "SELECT count(*) FROM task_migrations", 5)
 		taskCount(t, db, "SELECT count(*) FROM task_requests WHERE request_id='saved' AND result_id=55 AND result_version=4", 1)
 		taskCount(t, db, "SELECT count(*) FROM task_meta WHERE record_id=55 AND deleted_at=789 AND version=4", 1)
 		taskCount(t, db, "SELECT count(*) FROM task_tag_links WHERE record_id=55", 1)
@@ -219,8 +219,43 @@ func TestTaskV3Upgrade(t *testing.T) {
 	}
 }
 
+func TestTaskV5Upgrade(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	taskSQL(t, db, schema+recordTasks+taskRequests+taskBatches+`
+		CREATE TABLE task_migrations(version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL);
+		INSERT INTO task_migrations VALUES(1,123),(2,456),(3,789);
+		INSERT INTO records VALUES(82,'task','旧任务','2024-02-29','10:00','正文','普通',0,0,0,1,1,134);
+		INSERT INTO deliveries(record,date,time,channel,state) VALUES(82,'2024-02-29','10:00','test','sent');
+		CREATE TEMP TRIGGER block_v5 BEFORE INSERT ON task_migrations WHEN NEW.version=5
+		BEGIN SELECT RAISE(ABORT,'stop v5'); END;`)
+	if err = initRecordMetadata(db); err == nil || !strings.Contains(err.Error(), "stop v5") {
+		t.Fatal(err)
+	}
+	taskCount(t, db, "SELECT count(*) FROM sqlite_schema WHERE name IN ('task_series','task_occurrences','task_alerts')", 0)
+	taskCount(t, db, "SELECT count(*) FROM task_migrations", 3)
+	taskSQL(t, db, "DROP TRIGGER block_v5")
+	for range 2 {
+		if err = initRecordMetadata(db); err != nil {
+			t.Fatal(err)
+		}
+		taskCount(t, db, "SELECT count(*) FROM task_migrations", 5)
+		taskCount(t, db, "SELECT count(*) FROM task_meta WHERE record_id=82 AND due_date='2024-02-29' AND status='done' AND series_id IS NULL", 1)
+		taskCount(t, db, "SELECT count(*) FROM records WHERE id=82 AND remind=1 AND done=1 AND body='正文'", 1)
+		taskCount(t, db, "SELECT count(*) FROM deliveries WHERE record=82 AND state='sent'", 1)
+		taskCount(t, db, "SELECT count(*) FROM task_alerts", 0)
+		taskCount(t, db, "SELECT count(*) FROM pragma_foreign_key_check", 0)
+	}
+}
+
 func TestTaskIncompleteSchema(t *testing.T) {
-	for _, damage := range []string{"DROP TRIGGER task_created", "DROP INDEX task_by_parent"} {
+	for _, damage := range []string{
+		"DROP TRIGGER task_created", "DROP INDEX task_by_parent", "DROP TRIGGER task_alerts_lifecycle",
+		"DROP INDEX task_alerts_due", "DROP INDEX task_series_head", "DROP INDEX task_alerts_by_record",
+	} {
 		t.Run(damage, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "incomplete.db")
 			db, err := Open(path)

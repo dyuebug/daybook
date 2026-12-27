@@ -15,6 +15,10 @@ export function layers(root, signal, onClose) {
       return
     }
     if (current && !state?.taskLayer) history.pushState({taskLayer:current.name}, '', location.href)
+    // 提醒中心从抽屉跳转到详情时，回退可能刚好落在原抽屉历史项。
+    if (current && state?.taskLayer && state.taskLayer !== current.name) {
+      history.replaceState({...state,taskLayer:current.name}, '', location.href)
+    }
     if (menu && !history.state?.taskMenu) history.pushState({...history.state,taskMenu:true}, '', location.href)
     if (filter && !history.state?.taskFilter) history.pushState({...history.state,taskFilter:true}, '', location.href)
   }
@@ -85,7 +89,7 @@ export function layers(root, signal, onClose) {
     }
     if (filter && !history.state?.taskFilter) {
       filter = false
-      root.querySelector('#task-filter-dialog[open]')?.close()
+      root.querySelector('#task-filter-dialog[open],#task-schedule-dialog[open],#task-notices[open]')?.close()
     }
     if (menu && !history.state?.taskMenu) {
       menu = false

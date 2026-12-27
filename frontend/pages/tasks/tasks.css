@@ -2,6 +2,8 @@
 @import './children.css';
 @import './catalog.css';
 @import './query.css';
+@import './schedule-panel.css';
+@import './notices.css';
 
 /* 只在待办工作区收窄全局导航。其他页面继续使用日序原有外壳。 */
 .tk-page { overflow: hidden; }

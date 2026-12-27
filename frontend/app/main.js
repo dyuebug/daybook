@@ -11,6 +11,7 @@ import { saveSettings, settingsAction, tests } from '../pages/settings/channels.
 import { closeBinding, error, modal, show, toast } from './dialog.js'
 import { activeCounts, activeNotebook, go, navigate, render } from './navigation.js'
 import { countEvents } from '../pages/countdown/api.js'
+import { startNotices } from '../pages/tasks/notices.js'
 import { bookAction, canLeave, changeMonth, dirty, edited, financialForm, ledgerAction, ledgerSubmit, openMoney } from '../pages/ledger/ledger.js'
 
 let editing, writing
@@ -19,6 +20,7 @@ async function init(code) {
   Object.assign(s, await startSession(code))
   modal.close()
   await navigate(location.hash.slice(1))
+  startNotices()
 }
 
 // 首页刷新会替换整个列表，保留等待请求期间键入的下一条待办。

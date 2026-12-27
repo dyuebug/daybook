@@ -174,6 +174,21 @@ func Update(db *sql.DB, id, version int64, p Patch) (Task, error) {
 }
 
 func update(tx *sql.Tx, t Task, p Patch) (Task, error) {
+	return updateScoped(tx, t, p, nil)
+}
+
+func updateScoped(tx *sql.Tx, t Task, p Patch, future *edits) (Task, error) {
+	if future != nil && t.SeriesID == 0 {
+		return Task{}, ErrInvalid
+	}
+	if future != nil && t.Status == Done {
+		return Task{}, ErrConflict
+	}
+	if t.SeriesID != 0 && p.ListID != nil && *p.ListID != t.ListID {
+		if err := checkActiveChildren(tx, idSet([]int64{t.ID})); err != nil {
+			return Task{}, err
+		}
+	}
 	previous, parent, listID, version := t.Status, t.ParentID, t.ListID, t.Version
 	checkSchedule := p.Schedule != nil || (p.Remind != nil && *p.Remind && !t.Remind)
 	p.apply(&t)
@@ -206,6 +221,16 @@ func update(tx *sql.Tx, t Task, p Patch) (Task, error) {
 		t.Title, t.Body, day, clock, t.Status == Done, t.Remind, now, p.Priority != nil, p.TagIDs != nil, priorities[t.Priority], t.ID)
 	if err != nil {
 		return Task{}, err
+	}
+	if t.SeriesID != 0 {
+		if future != nil {
+			if err = updateTemplate(tx, t, *future); err != nil {
+				return Task{}, err
+			}
+		}
+		if err = repeatTransition(tx, t, previous); err != nil {
+			return Task{}, err
+		}
 	}
 	return Get(tx, t.ID)
 }

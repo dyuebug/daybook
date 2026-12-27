@@ -1,8 +1,10 @@
 import { checkbox, detail, listsHTML } from './views.js'
 import { esc } from '../../shared/ui.js'
+import { createSchedule } from './schedule-panel.js'
 
 // 输入期间只更新状态、关联控件和时间戳，避免替换正在组合输入的 DOM。
-export function createDetail(panel, { edit, flush, selected, signal }) {
+export function createDetail(panel, { edit, flush, selected, signal, store, layer, toast }) {
+  const planner = createSchedule(panel, { selected, signal, store, layer, toast })
   const find = q => panel.querySelector(q)
   const field = name => find(`[name="${name}"]`)
   let timed = false, composing = false, id, lastSchedule, lastLists
@@ -56,7 +58,8 @@ export function createDetail(panel, { edit, flush, selected, signal }) {
     }
     field('remind').disabled = !(t.dueDate ? t.dueTime : t.startTime)
     find('.tk-help').textContent = field('allDay').checked ? '取消全天后可设置具体时间' :
-      field('remind').disabled ? '设置具体时间后可开启提醒' : '使用已连接的通知渠道'
+      field('remind').disabled ? '设置具体时间后可开启渠道提醒' : '到期时使用已连接的通知渠道'
+    planner.paint(t,reset)
     const fmt = seconds => {
       if (seconds == null) return '未知'
       const date = new Date(seconds * 1000)
@@ -85,7 +88,7 @@ export function createDetail(panel, { edit, flush, selected, signal }) {
       timed = !value
       if (!value) {
         field('startTime').disabled = field('dueTime').disabled = false
-        find('.tk-help').textContent = '设置具体时间后可开启提醒'
+        find('.tk-help').textContent = '设置具体时间后可开启渠道提醒'
         return
       }
       if (!t.startDate && !t.dueDate) patch.dueDate = panel.dataset.today
@@ -124,5 +127,5 @@ export function createDetail(panel, { edit, flush, selected, signal }) {
       flush(id)
     }
   }, { signal })
-  return { paint, resize }
+  return { paint, resize, scope:planner.scope }
 }

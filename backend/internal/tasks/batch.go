@@ -15,15 +15,16 @@ type taskRef struct {
 }
 
 type batchRequest struct {
-	Action    string    `json:"action"`
-	Items     []taskRef `json:"items"`
-	Instance  string    `json:"instance"`
-	RequestID string    `json:"requestId"`
-	Priority  *int      `json:"priority"`
-	ListID    *int64    `json:"listId"`
-	DueDate   *string   `json:"dueDate"`
-	Confirm   bool      `json:"confirm"`
-	UndoToken string    `json:"undoToken"`
+	Action      string    `json:"action"`
+	Items       []taskRef `json:"items"`
+	Instance    string    `json:"instance"`
+	RequestID   string    `json:"requestId"`
+	Priority    *int      `json:"priority"`
+	ListID      *int64    `json:"listId"`
+	DueDate     *string   `json:"dueDate"`
+	Confirm     bool      `json:"confirm"`
+	UndoToken   string    `json:"undoToken"`
+	RepeatScope string    `json:"repeatScope,omitempty"`
 }
 
 type batchResponse struct {
@@ -39,6 +40,9 @@ type receipt struct {
 }
 
 func (b batchRequest) validate() error {
+	if b.RepeatScope != "" && (b.Action != "move" || b.RepeatScope != "one" && b.RepeatScope != "future") {
+		return ErrInvalid
+	}
 	if b.Instance == "" || !requestKey.MatchString(b.RequestID) || len(b.Items) > 10000 {
 		return ErrInvalid
 	}
@@ -255,12 +259,20 @@ func (b batchRequest) apply(tx *sql.Tx, loc *time.Location) (ids, removed []int6
 			err = fallbackInbox(tx, set)
 		}
 	case "complete", "reopen":
+		var transitions []repeatStatus
+		transitions, err = repeatStatuses(tx, "SELECT value FROM json_each(?)", set)
+		if err != nil {
+			return
+		}
 		done := b.Action == "complete"
 		_, err = tx.Exec(`UPDATE task_meta SET status=CASE WHEN ?1 THEN 'done' WHEN status='done' THEN 'todo' ELSE status END,
 			completed_at=CASE WHEN ?1 AND status='done' THEN completed_at WHEN ?1 THEN unixepoch() END
 			WHERE record_id IN (SELECT value FROM json_each(?2))`, done, set)
 		if err == nil {
 			_, err = tx.Exec("UPDATE records SET done=? WHERE id IN (SELECT value FROM json_each(?))", done, set)
+		}
+		if err == nil {
+			err = applyTransitions(tx, transitions)
 		}
 	case "priority":
 		_, err = tx.Exec("UPDATE task_meta SET priority=? WHERE record_id IN (SELECT value FROM json_each(?))", *b.Priority, set)
@@ -279,6 +291,9 @@ func (b batchRequest) apply(tx *sql.Tx, loc *time.Location) (ids, removed []int6
 		}
 		_, err = tx.Exec(`UPDATE task_meta SET list_id=?1,section_id=CASE WHEN list_id=?1 THEN section_id END
 			WHERE record_id IN (SELECT value FROM json_each(?2))`, *b.ListID, set)
+		if err == nil && b.RepeatScope == "future" {
+			err = moveTemplates(tx, set, token)
+		}
 	}
 	if err == nil {
 		err = touch(tx, set)

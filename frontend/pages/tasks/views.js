@@ -132,7 +132,7 @@ export function row(t, ctx) {
         <span class="tk-meta">${summary}</span>
       </span>
       <span class="tk-aside">
-        ${t.seriesId ? icon('repeat-2',15) : ''}${t.remind ? icon('bell',15) : ''}
+        ${t.repeating ? icon('repeat-2',15) : ''}${t.remind || t.alertCount ? icon('bell',15) : ''}
         <span class="tk-flag" title="${priorities[t.priority]}" aria-label="${priorities[t.priority]}">${icon('flag',14)}<span>${['无','低','中','高'][t.priority]}</span></span>
         ${when ? `<span class="tk-date ${due ? 'tk-late' : ''}">${due ? due+' · ' : ''}${dateLabel(when,ctx.today)} ${esc(clock)}</span>` : ''}
       </span>
@@ -168,7 +168,8 @@ export function snapshot(t,m) {
     ['标签',(t.tagIds || []).map(id => m.tags.get(id)).join('、')],
     ['开始',[t.startDate,t.startTime].join(' ').trim()],['截止',[t.dueDate,t.dueTime].join(' ').trim()],
     ['全天',t.allDay && '是'],['预计耗时',t.estimateMinutes && t.estimateMinutes+' 分钟'],
-    ['提醒',t.remind && '已设置'],['创建时间',stamp(t.createdAt,m.zone)],['更新时间',stamp(t.updatedAt,m.zone)],
+    ['重复',t.seriesId && '系列任务'],['提醒', (t.remind || t.alertCount) && '已暂停'],
+    ['创建时间',stamp(t.createdAt,m.zone)],['更新时间',stamp(t.updatedAt,m.zone)],
     ['完成时间',t.status === 'done' && stamp(t.completedAt,m.zone)],
     ['归档时间',t.archivedAt && stamp(t.archivedAt,m.zone)],['删除时间',t.deletedAt && stamp(t.deletedAt,m.zone)]
   ]
@@ -188,6 +189,8 @@ export function detail(t, lists) {
     <div class="tk-detail-scroll"><fieldset class="tk-fields" aria-label="任务属性">
       <div class="tk-save-error" hidden><span></span>
         <button id="task-retry">重试</button><button id="task-discard">载入最新</button></div>
+      <div class="tk-property" id="task-scope-line" hidden><span>${icon('repeat-2',16)}编辑范围</span>
+        <select id="task-repeat-scope" aria-label="重复任务编辑范围"><option value="one">仅本次</option><option value="future">本次及后续</option></select></div>
       <div class="tk-detail-title">${checkbox(t)}<textarea name="title" maxlength="120" rows="1" placeholder="任务标题" aria-label="任务标题"></textarea></div>
       <textarea name="body" rows="4" aria-label="任务描述" placeholder="添加描述…"></textarea>
       <div id="task-properties"></div>
@@ -199,7 +202,9 @@ export function detail(t, lists) {
       ${line('sun','全天','<label class="tk-hit"><input type="checkbox" name="allDay" aria-label="全天任务"></label>')}
       ${dateLine('start','开始')}
       ${dateLine('due','截止')}
-      ${line('bell','到时提醒','<label class="tk-hit"><input type="checkbox" name="remind" aria-label="到时提醒"></label>')}
+      ${line('repeat-2','重复',`<button type="button" class="tk-schedule-open" id="task-repeat" aria-label="重复规则" aria-haspopup="dialog"><span>不重复</span>${icon('chevron-down',14)}</button>`)}
+      ${line('bell','站内提醒',`<button type="button" class="tk-schedule-open" id="task-alerts" aria-label="管理站内提醒" aria-haspopup="dialog"><span>添加提醒</span>${icon('chevron-down',14)}</button>`)}
+      ${line('bell','渠道提醒','<label class="tk-hit"><input type="checkbox" name="remind" aria-label="到时提醒"></label>')}
       <small class="tk-help"></small>
       ${line('timer','预计耗时','<div class="tk-duration"><input name="estimateMinutes" aria-label="预计耗时（分钟）" aria-describedby="task-estimate-error" type="number" min="0" step="1" inputmode="numeric"> 分钟</div>')}
       <small id="task-estimate-error" role="alert" hidden>请输入非负整数分钟，无效输入不会保存</small>

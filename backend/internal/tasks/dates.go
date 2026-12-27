@@ -43,8 +43,21 @@ func SetTimezone(db *sql.DB, name string) error {
 	if _, err := taskZone(name); err != nil {
 		return err
 	}
-	_, err := db.Exec(`INSERT INTO prefs(key,value) VALUES('tasks.timezone',?)
-		ON CONFLICT(key) DO UPDATE SET value=excluded.value`, name)
+	_, err := transaction(db, func(tx *sql.Tx) (int, error) {
+		// 旧库可能只有 prefs。先建立默认值，确保初次设置也经过改区触发器。
+		if _, err := tx.Exec(`INSERT INTO prefs(key,value) VALUES('tasks.timezone','Local')
+			ON CONFLICT(key) DO NOTHING`); err != nil {
+			return 0, err
+		}
+		res, err := tx.Exec("UPDATE prefs SET value=? WHERE key='tasks.timezone' AND value<>?", name, name)
+		if err != nil {
+			return 0, err
+		}
+		if n, err := res.RowsAffected(); err != nil || n == 0 {
+			return 0, err
+		}
+		return 0, pauseInvalidAlerts(tx)
+	})
 	return err
 }
 

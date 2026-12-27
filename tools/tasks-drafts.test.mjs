@@ -42,6 +42,24 @@ function fixture(t) {
   return { start, fire, tick, browser, store, clock, calls, events }
 }
 
+test('重复任务连续编辑时每次在途保存都保留未来范围，撤回全部输入不发送空范围', async t => {
+  const { start, tick, calls } = fixture(t)
+  const d = start()
+  d.sync(item())
+  d.edit(1,{title:'第一批',repeatScope:'future'})
+  const pending = d.flush(1)
+  await tick()
+  d.edit(1,{body:'第二批',repeatScope:'future'})
+  calls[0].resolve({...item(1,2),title:'第一批'})
+  await tick()
+  assert.deepEqual(calls.map(c => c.patch.repeatScope),['future','future'])
+  calls[1].resolve({...item(1,3),title:'第一批',body:'第二批'})
+  await pending
+  d.edit(1,{title:'新标题',repeatScope:'future'})
+  d.edit(1,{title:'第一批',repeatScope:'future'})
+  assert.equal(d.pending(),false)
+})
+
 test('永久删除尚未加载的任务只清理对应草稿，刷新后不再出现', t => {
   const { start } = fixture(t)
   const first = start()

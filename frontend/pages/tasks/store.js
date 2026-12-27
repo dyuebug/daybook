@@ -1,6 +1,7 @@
 import { api } from '../../shared/api.js'
 import { createDrafts, requestId } from './drafts.js'
 import { views, sortNames, dateBucket } from './query.js'
+import { refreshNotices } from './notices.js'
 
 export const message = e => e.message === 'PAIR' ? '配对已失效，请重新连接' :
   e.status ? e.message : '无法连接服务，请检查网络后重试'
@@ -123,6 +124,9 @@ export function createStore(changed, signal, editing = () => false) {
           save:async (id, patch) => {
             const saved = await request('/'+id,{...patch,instance:model.instance})
             revision++
+            // 服务器可能创建下一期或收回未修改的后继。当前草稿仍由保存队列确认。
+            if (saved.seriesId && patch.status) refresh()
+            if (saved.seriesId || saved.alertCount || model.items.get(id)?.alertCount) refreshNotices()
             return saved
           },
           change:(id,t) => { if (!signal.aborted) put(t,false) },
@@ -170,6 +174,7 @@ export function createStore(changed, signal, editing = () => false) {
       const result = await write('/'+id+'/'+op,{version:t.version},op+id)
       if (signal.aborted) return
       put(result.deletedAt ? result : model.drafts.sync(result))
+      if (t.alertCount || result.alertCount) refreshNotices()
       return result
     } catch (err) {
       conflict = err.status === 409
@@ -187,6 +192,7 @@ export function createStore(changed, signal, editing = () => false) {
     if (ids.some(id => !model.items.has(id))) fail('任务列表已变化，请刷新')
     if (action === 'undo' && ids.some(id => model.drafts.state(id).status !== 'saved')) fail('任务已有新修改，无法撤销')
     let conflict = false
+    const series = ids.some(id => model.items.get(id)?.seriesId)
     ids.forEach(id => locked.add(id))
     changed()
     try {
@@ -197,6 +203,7 @@ export function createStore(changed, signal, editing = () => false) {
       if (action !== 'undo') body.items = ids.map(id => ({id,version:model.items.get(id).version}))
       const result = await write('/batch',body,'batch:'+action)
       if (signal.aborted) return
+      if (!['reorder','priority','move'].includes(action)) refreshNotices()
       revision++
       for (const id of result.removed || []) {
         countChange(model.items.get(id),null)
@@ -218,8 +225,46 @@ export function createStore(changed, signal, editing = () => false) {
       throw err
     } finally {
       ids.forEach(id => locked.delete(id))
-      if (conflict && !signal.aborted) refresh()
+      if ((conflict || series && ['complete','reopen','undo'].includes(action)) && !signal.aborted) refresh()
       else changed()
+    }
+  }
+  async function schedule(id,kind,data) {
+    if (locked.has(id) || managing) throw Object.assign(new Error('正在保存，请稍后重试'),{status:409})
+    locked.add(id)
+    changed(id)
+    let result
+    try {
+      const current = await model.drafts.flush(id)
+      const body = {version:current.version,...data}
+      result = await write('/'+id+'/'+kind,body,kind+id)
+      revision++
+    } catch (error) {
+      if (error.status === 409) refresh()
+      throw error
+    } finally {
+      locked.delete(id)
+      changed(id)
+    }
+    if (!signal.aborted) {
+      refreshNotices()
+      if (kind === 'repeat') await refresh()
+      else await syncItem(id)
+    }
+    return result
+  }
+  async function syncItem(id) {
+    try {
+      const t = await request('/'+id+'?instance='+encodeURIComponent(model.instance))
+      if (signal.aborted || locked.has(id) || model.items.get(id)?.version > t.version) return
+      const task = model.drafts.sync(t)
+      put(task)
+      return task
+    } catch (err) {
+      if (!signal.aborted) {
+        model.error = '提醒列表已变化，请刷新任务。'+message(err)
+        changed()
+      }
     }
   }
   async function create(input) {
@@ -255,6 +300,7 @@ export function createStore(changed, signal, editing = () => false) {
         if (model.error) throw Object.assign(new Error(model.error),{status:503})
       }
       mutations.delete('catalog')
+      if (payload.kind === 'list' && payload.action === 'delete') refreshNotices()
       return out
     } catch (err) {
       if (committed) {
@@ -302,5 +348,5 @@ export function createStore(changed, signal, editing = () => false) {
   }
   signal.addEventListener('abort', () => { load?.abort(); model.drafts?.destroy() })
   const nextDay = () => model.nextDayUnix*1000 - (Date.now()+timeOffset)
-  return { model, refresh, create, newList, manage, nextDay, operate, batch, discard, tick, locked:id => locked.has(id), busy:() => managing || locked.size > 0 }
+  return { model, request, schedule, syncItem, refresh, create, newList, manage, nextDay, operate, batch, discard, tick, locked:id => locked.has(id), busy:() => managing || locked.size > 0 }
 }

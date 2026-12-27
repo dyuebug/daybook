@@ -1,6 +1,6 @@
 // 每个任务只有一条保存队列。未确认的请求必须原样重发，后续输入单独保留。
 const fields = new Set(['title', 'body', 'status', 'priority', 'listId', 'sectionId', 'tagIds', 'estimateMinutes',
-  'startDate', 'startTime', 'dueDate', 'dueTime', 'allDay', 'remind'])
+  'startDate', 'startTime', 'dueDate', 'dueTime', 'allDay', 'remind','repeatScope'])
 const saved = { status: 'saved', message: '已保存' }
 const dirty = { status: 'dirty', message: '待保存' }
 const conflict = { status: 'conflict', message: '其他页面已修改此任务，本地输入已保留' }
@@ -95,8 +95,9 @@ export function createDrafts({ instance, save, change }) {
     if (e.state.status === 'conflict') return notify(e, conflict)
     const baseline = { ...e.base, ...e.sent?.patch }
     for (const field of Object.keys(incoming)) {
-      if (e.patch[field] === baseline[field]) delete e.patch[field]
+      if (field !== 'repeatScope' && e.patch[field] === baseline[field]) delete e.patch[field]
     }
+    if (Object.keys(e.patch).every(key => key === 'repeatScope')) delete e.patch.repeatScope
     if (!hasChanges(e)) {
       clearTimeout(e.timer)
       return notify(e, saved)
@@ -120,7 +121,7 @@ export function createDrafts({ instance, save, change }) {
       e.sent = null
     }
     if (err.status === 409 || (e.remote && e.remote.version > e.base.version && !retryable)) {
-      notify(e, conflict)
+      notify(e, err.status === 409 && err.message ? {...conflict,message:err.message+'，本地输入已保留'} : conflict)
       return
     }
     const retry = retryable && e.failures < 2

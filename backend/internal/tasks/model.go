@@ -36,6 +36,8 @@ type Task struct {
 	SortOrder       int64   `json:"sortOrder"`
 	EstimateMinutes int     `json:"estimateMinutes"`
 	SeriesID        int64   `json:"seriesId"`
+	Repeating       bool    `json:"repeating"`
+	AlertCount      int     `json:"alertCount"`
 	TagIDs          []int64 `json:"tagIds"`
 	Remind          bool    `json:"remind"`
 	CreatedAt       *int64  `json:"createdAt"`

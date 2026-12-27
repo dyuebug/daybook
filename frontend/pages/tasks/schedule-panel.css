@@ -1,0 +1,89 @@
+#tasks .tk-schedule-open {
+  min-height:44px;
+  justify-content:flex-end;
+  color:var(--green);
+  text-align:right;
+  font-size:14px;
+  max-width:70%;
+}
+#tasks .tk-schedule-open span { line-height:1.6; white-space:normal; overflow-wrap:anywhere; }
+#tasks .tk-schedule-open svg { flex:none; }
+#tasks .tk-schedule-open:disabled { color:var(--muted); }
+#tasks .tk-schedule-open:disabled svg { display:none; }
+#tasks #task-repeat-scope { color:var(--green); }
+#tasks #task-schedule-dialog {
+  width:min(420px,94vw);
+  max-height:92dvh;
+  padding:14px 20px max(20px,env(safe-area-inset-bottom));
+  background:var(--paper);
+  color:var(--ink);
+  overflow:auto;
+  overscroll-behavior:contain;
+  font-size:14px;
+}
+#task-schedule-dialog :is(.ts-head,.ts-actions,.ts-alert,label) {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
+}
+#task-schedule-dialog h2 { font-size:17px; margin:0; }
+#task-schedule-dialog h3 { font-size:14px; margin:12px 0 0; font-weight:600; }
+#tasks #task-schedule-dialog :is(button,select,input:not([type=checkbox])) {
+  min-height:44px;
+  padding:6px 10px;
+  font-size:14px;
+  min-width:44px;
+}
+#task-schedule-dialog form { display:flex; flex-direction:column; gap:10px; margin-top:8px; }
+#task-schedule-dialog form label { color:var(--sub); }
+#tasks #task-schedule-dialog :is(select,input:not([type=checkbox])) {
+  background:var(--canvas);
+  color:var(--ink);
+  border-radius:9px;
+  width:65%;
+  min-width:0;
+}
+#tasks #task-schedule-dialog input[type=number] { width:40%; margin-left:auto; text-align:right; }
+#task-schedule-dialog [data-when=fixed] { display:grid; gap:10px; }
+#task-schedule-dialog [data-when=week] { display:flex; justify-content:space-between; gap:4px; flex-wrap:wrap; }
+#task-schedule-dialog [data-when=week] label { position:relative; flex:auto; cursor:pointer; }
+#tasks #task-schedule-dialog input[type=checkbox] { position:absolute; opacity:0; inset:0; width:100%; height:100%; cursor:pointer; }
+#tasks #task-schedule-dialog input[type=checkbox] + span {
+  display:grid;
+  place-items:center;
+  min-width:44px;
+  min-height:44px;
+  width:100%;
+  color:var(--sub);
+  background:var(--canvas);
+  border-radius:10px;
+}
+#tasks #task-schedule-dialog input:checked + span { color:var(--paper); background:var(--green); font-weight:700; }
+#tasks #task-schedule-dialog input:focus-visible + span { outline:2px solid var(--green); outline-offset:2px; }
+#task-schedule-dialog p, #task-schedule-dialog output {
+  margin:0;
+  line-height:1.65;
+  font-size:13px;
+  color:var(--sub);
+  overflow-wrap:anywhere;
+}
+#task-schedule-dialog output:not(:empty) { display:block; margin-top:12px; color:var(--tk-red); }
+#task-schedule-dialog :is(.ts-alert,.ts-actions) { flex-wrap:wrap; gap:4px; border-top:1px solid var(--line); padding-top:8px; }
+#task-schedule-dialog .ts-alert div { flex:1 1 145px; min-width:0; }
+#task-schedule-dialog .ts-alert strong { font-weight:500; }
+#task-schedule-dialog [data-plan], #task-schedule-dialog [data-retry] { color:var(--green); }
+#task-schedule-dialog [data-plan]:is([data-plan=cancel],[data-plan=delete],[data-plan=deleteFuture],[data-plan=stop]) { color:var(--tk-red); }
+@media (max-width:740px) {
+  #tasks #task-schedule-dialog {
+    width:100vw;
+    max-width:100vw;
+    margin:auto 0 0;
+    border-radius:20px 20px 0 0;
+    padding:12px max(16px,env(safe-area-inset-right)) max(20px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));
+  }
+}
+@media (max-width:370px) {
+  #task-schedule-dialog [data-when=week] { justify-content:flex-start; }
+  #task-schedule-dialog [data-when=week] label { flex:0 0 calc(25% - 3px); }
+}

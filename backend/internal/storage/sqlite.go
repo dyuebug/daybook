@@ -55,6 +55,12 @@ var taskRequests string
 //go:embed migrations/005_record_task_batches.sql
 var taskBatches string
 
+//go:embed migrations/006_record_repeat.sql
+var taskRepeat string
+
+//go:embed migrations/007_record_alerts.sql
+var taskAlerts string
+
 // 任务独立编号，不占用全库 user_version。脚本与版本记录随外层事务一起提交。
 func migrateTasks(tx *sql.Tx) error {
 	if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS task_migrations(
@@ -65,7 +71,7 @@ func migrateTasks(tx *sql.Tx) error {
 	if err := tx.QueryRow("SELECT coalesce(max(version),0),count(*) FROM task_migrations").Scan(&version, &count); err != nil {
 		return err
 	}
-	scripts := []string{recordTasks, taskRequests, taskBatches}
+	scripts := []string{recordTasks, taskRequests, taskBatches, taskRepeat, taskAlerts}
 	if version != count || version > len(scripts) {
 		return fmt.Errorf("不支持或不连续的任务数据库版本 %d", version)
 	}
@@ -83,6 +89,14 @@ func migrateTasks(tx *sql.Tx) error {
 		(SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN
 		 ('task_folders','task_lists','task_sections','task_tags','task_tag_links','task_meta','task_requests',
 		  'task_batches','task_cascades','task_undo'))=10
+		AND (SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN
+		 ('task_series','task_occurrences','task_alerts'))=3
+		AND (SELECT count(*) FROM sqlite_schema WHERE type='trigger' AND name IN
+		 ('task_alerts_lifecycle','task_alerts_schedule','task_alerts_zone'))=3
+		AND (SELECT count(*) FROM sqlite_schema WHERE type='index' AND tbl_name='task_alerts'
+		 AND name IN ('task_alerts_due','task_alerts_dirty','task_alerts_unread','task_alerts_by_record'))=4
+		AND EXISTS(SELECT 1 FROM sqlite_schema WHERE type='index' AND name='task_series_head' AND tbl_name='task_series')
+		AND EXISTS(SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name='task_series_cleanup' AND tbl_name='task_occurrences')
 		AND EXISTS(SELECT 1 FROM prefs WHERE key='tasks.instance' AND length(value)=32)
 		AND EXISTS(SELECT 1 FROM sqlite_schema WHERE type='index' AND name='task_by_parent' AND tbl_name='task_meta')
 		AND EXISTS(SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name='task_created' AND tbl_name='records')

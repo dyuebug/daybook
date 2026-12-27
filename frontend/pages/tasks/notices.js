@@ -1,0 +1,280 @@
+import { api } from '../../shared/api.js'
+import { icon, esc } from '../../shared/ui.js'
+import { requestId } from './drafts.js'
+
+// 定时器只检查服务器已投递的站内消息。离开页面后由 Go 调度器继续处理。
+let started, timer, reading, again, target, workspace, banner, current, instance
+const seen = new Set()
+const settings = new Map()
+const key = 'daybook.taskNotices.'
+const unread = item => item.state === 'sent' && !item.read && !item.dismissed
+function setting(name,value) {
+  if (value !== undefined) settings.set(name,value)
+  try {
+    if (value === undefined) return localStorage.getItem(key+name) ?? settings.get(name)
+    localStorage.setItem(key+name,value)
+  } catch { return settings.get(name) }
+}
+function permission() {
+  if (!window.isSecureContext || typeof window.Notification !== 'function' ||
+      typeof Notification.requestPermission !== 'function') return 'unsupported'
+  return Notification.permission
+}
+function openTask(item,instance) {
+  if (document.querySelector('dialog[open]')) return
+  const to = {id:item.taskId,instance}
+  if (workspace && location.hash === '#task') workspace.open(to)
+  else {
+    target = to
+    location.hash = 'task'
+    setTimeout(() => { if (target === to) target = null },15000)
+  }
+}
+
+function clearBanner() {
+  current = target = null
+  banner.hidden = true
+  banner.querySelector('span').textContent = ''
+}
+function announce(data) {
+  // 主页也会轮询。先校验实例，再更新横幅、系统通知和去重记录。
+  const owner = workspace?.instance()
+  if (!data.instance || (instance && data.instance !== instance) || (owner && data.instance !== owner)) {
+    clearBanner()
+    workspace?.failed({status:409,message:'数据已切换，请重新加载页面'})
+    return
+  }
+  instance = data.instance
+  const items = data.items.filter(unread)
+  workspace?.update(data)
+  const next = items[0]
+  if (!next) {
+    banner.hidden = true
+    current = null
+    return
+  }
+  const keys = items.map(item => item.id+'-'+item.sentAt)
+  const batch = data.instance+'.shown'
+  let previous
+  try { previous = new Set(JSON.parse(setting(batch) || '[]')) } catch { previous = new Set() }
+  const fresh = items.filter((item,i) => !previous.has(keys[i]) && !seen.has(data.instance+':'+keys[i]))
+  if (fresh.length) {
+    seen.clear()
+    keys.forEach(id => seen.add(data.instance+':'+id))
+    setting(batch,JSON.stringify(keys))
+    banner.hidden = false
+    // 同批补发合并为一条，系统通知不显示任务正文。
+    if (permission() === 'granted' && setting(data.instance+'.enabled') === '1') {
+      try {
+        const notice = new Notification('日序 · 任务提醒',{
+          body:fresh.length > 1 ? fresh.length+' 条新提醒' : fresh[0].title,
+          tag:'daybook-'+data.instance+'-'+fresh[0].id+'-'+fresh[0].sentAt,
+        })
+        notice.onclick = () => { window.focus(); openTask(fresh[0],data.instance); notice.close() }
+      } catch { setting(data.instance+'.enabled','unsupported') }
+    }
+  }
+  current = {item:fresh[0] || next,instance:data.instance}
+  banner.querySelector('strong').textContent = items.length+' 条未读提醒'
+  banner.querySelector('span').textContent = current.item.title
+}
+async function poll() {
+  if (reading) { again = true; return }
+  clearTimeout(timer)
+  const ctl = reading = new AbortController()
+  const stop = setTimeout(() => ctl.abort(),15000)
+  try {
+    const data = await api('tasks/alerts'+(workspace?.isOpen() ? '' : '?unread=1'),undefined,undefined,ctl.signal)
+    if (!ctl.signal.aborted && !again) announce(data)
+  } catch (err) {
+    if (again) return
+    if (err.message === 'PAIR') clearBanner()
+    workspace?.failed(err)
+  } finally {
+    clearTimeout(stop)
+    reading = null
+    const delay = again ? 60 : 20000
+    again = false
+    timer = setTimeout(() => {
+      if (!document.hidden || permission() === 'granted') poll()
+    },delay)
+  }
+}
+export function refreshNotices() {
+  if (!started) return
+  clearTimeout(timer)
+  timer = setTimeout(poll,100)
+}
+export function startNotices() {
+  if (started) {
+    clearBanner()
+    instance = null
+    return poll()
+  }
+  started = true
+  banner = document.createElement('aside')
+  banner.id = 'task-arrival'
+  banner.hidden = true
+  banner.setAttribute('aria-live','polite')
+  banner.innerHTML = '<button type="button"><strong></strong><span></span></button><button type="button" aria-label="暂时隐藏提示">'+icon('x',18)+'</button>'
+  banner.firstElementChild.onclick = () => {
+    if (current) openTask(current.item,current.instance)
+    banner.hidden = true
+  }
+  banner.lastElementChild.onclick = () => { banner.hidden = true }
+  document.body.append(banner)
+  window.addEventListener('online',refreshNotices)
+  window.addEventListener('focus',refreshNotices)
+  window.addEventListener('pageshow',refreshNotices)
+  document.addEventListener('visibilitychange',() => { if (!document.hidden) refreshNotices() })
+  poll()
+}
+
+function itemHTML(a) {
+  const isSent = a.state === 'sent', failed = a.state === 'failed'
+  const state = failed ? a.reason || '未送达' : isSent ? a.read ? '已读' : '未读' :
+    a.reason || (a.snoozed ? '已延后' : a.state === 'processing' ? '处理中' : '待触发')
+  const button = (action,text) => '<button type="button" data-notice="'+action+'">'+text+'</button>'
+  const ops = (unread(a) ? button('read','标为已读') : '')+
+    (isSent || failed ? button('snooze','延后 10 分钟')+button('dismiss','关闭提醒') : '')
+  return '<li data-alert="'+a.id+'"><button type="button" data-notice="open"><strong>'+esc(a.title)+
+    '</strong><small>'+esc((a.date ? a.date+' '+a.time+' · ' : '')+state)+'</small></button>'+
+    (ops ? '<div>'+ops+'</div>' : '')+'</li>'
+}
+
+export function bindNotices(root,{store,signal,layer,openTask,toast}) {
+  const entry = document.createElement('button')
+  entry.id = 'task-inbox-alerts'
+  entry.type = 'button'
+  entry.setAttribute('aria-haspopup','dialog')
+  entry.innerHTML = icon('bell',17)+'提醒中心<small></small>'
+  root.querySelector('#task-global-search').after(entry)
+  const dialog = document.createElement('dialog')
+  dialog.id = 'task-notices'
+  dialog.setAttribute('aria-labelledby','task-notices-title')
+  dialog.innerHTML = '<header><h2 id="task-notices-title">提醒中心</h2><button type="button" aria-label="关闭提醒中心">'+icon('x',18)+'</button></header>'+
+    '<div><button type="button" id="task-permission"></button><small></small></div>'+
+    '<output role="status"></output><button type="button" data-retry hidden>重新加载</button><ul></ul>'
+  root.append(dialog)
+  const find = q => dialog.querySelector(q)
+  const auth = find('#task-permission'), list = find('ul'), status = find('output')
+  const model = store.model
+  let items = [], busy = false, retry
+  function authState() {
+    const state = permission(), enabled = setting(model.instance+'.enabled')
+    const asked = state === 'default' && setting('asked')
+    const unavailable = state === 'unsupported' || enabled === 'unsupported'
+    const on = state === 'granted' && enabled === '1'
+    auth.disabled = !!(unavailable || asked || state === 'denied')
+    auth.textContent = auth.disabled ? '仅站内提醒' : on ? '停用浏览器通知' : '开启浏览器通知'
+    auth.nextElementSibling.textContent = unavailable ? '当前浏览器或连接无法显示系统通知。' :
+      auth.disabled ? '通知权限未授予，可在浏览器站点设置中更改。' :
+        '此设备须保持页面打开。关闭页面后，可回来查看站内提醒。'
+  }
+  auth.onclick = async () => {
+    auth.disabled = true
+    const key = model.instance+'.enabled'
+    try {
+      let value = permission()
+      if (value === 'default' && !setting('asked')) {
+        setting('asked','1')
+        value = await Notification.requestPermission()
+      }
+      if (value === 'granted') setting(key,setting(key) === '1' ? '0' : '1')
+    } catch { setting(key,'unsupported') }
+    authState()
+  }
+  function clearList() {
+    items = []
+    list.innerHTML = list._html = ''
+  }
+  function failed(err) {
+    clearList()
+    entry.querySelector('small').textContent = ''
+    if (err.message === 'PAIR') clearBanner()
+    if (!dialog.open) return
+    status.textContent = err.message === 'PAIR' ? '配对已失效' : err.status ? err.message : '无法连接，请重试'
+    find('[data-retry]').hidden = false
+  }
+  function update(data) {
+    if (!model.instance) return
+    const count = data.items.filter(unread).length
+    entry.querySelector('small').textContent = count || ''
+    if (!dialog.open || busy) return
+    items = data.items
+    authState()
+    find('[data-retry]').hidden = true
+    status.textContent = items.length ? count+' 条未读 · 共 '+items.length+' 条 · '+data.timezone : '暂无待处理提醒'
+    const html = items.map(itemHTML).join('')
+    if (list._html === html) return
+    const old = document.activeElement
+    const id = old?.closest('[data-alert]')?.dataset.alert
+    list.innerHTML = list._html = html
+    if (id) (find('[data-alert="'+id+'"] [data-notice="open"]') || auth).focus({preventScroll:true})
+  }
+  entry.disabled = true
+  entry.onclick = () => {
+    clearList()
+    find('[data-retry]').hidden = true
+    status.textContent = '正在读取…'
+    authState()
+    dialog.showModal()
+    layer.filterOpen(true)
+    poll()
+  }
+  find('header button').onclick = () => dialog.close()
+  find('[data-retry]').onclick = () => poll()
+  dialog.onclose = () => {
+    if (dialog.open) return
+    layer.filterOpen(false)
+    if (entry.isConnected) entry.focus({preventScroll:true})
+  }
+  layer.navMode.addEventListener('change',() => {
+    if (dialog.open) layer.filterOpen(layer.navMode.matches)
+  },{signal})
+  list.onclick = async event => {
+    const btn = event.target.closest('[data-notice]')
+    if (!btn || busy) return
+    const item = items.find(a => a.id === +btn.closest('li').dataset.alert)
+    if (!item) return
+    const action = btn.dataset.notice
+    if (action === 'open') {
+      dialog.close()
+      return openTask(item.taskId)
+    }
+    busy = true
+    list.inert = true
+    const token = [item.id,item.version,item.revision,action].join('-')
+    if (retry?.token !== token) retry = {token,id:requestId()}
+    try {
+      await store.request('/alerts',{action,alertId:item.id,revision:item.revision,version:item.version,
+        instance:model.instance,requestId:retry.id,...(action==='snooze' ? {minutes:10} : {})})
+      retry = null
+      if (action === 'dismiss') await store.syncItem(item.taskId)
+      if (!signal.aborted) {
+        clearList()
+        status.textContent = '正在更新…'
+        poll()
+      }
+    } catch (err) { failed(err) }
+    finally { busy = false; list.inert = false }
+  }
+  const local = workspace = {
+    update,failed,isOpen:() => dialog.open,instance:() => model.instance,
+    open:to => {
+      if (to.instance !== model.instance) return toast('数据已切换，无法打开原任务')
+      openTask(to.id)
+    },
+  }
+  signal.addEventListener('abort',() => { if (workspace === local) workspace = null })
+  return {ready() {
+    if (entry.disabled) {
+      entry.disabled = false
+      if (started) refreshNotices()
+    }
+    if (!target) return
+    const to = target
+    target = null
+    queueMicrotask(() => { if (!signal.aborted) local.open(to) })
+  }}
+}

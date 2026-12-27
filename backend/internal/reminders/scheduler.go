@@ -91,6 +91,10 @@ func (a *Service) retireReminders(now time.Time, taskLoc *time.Location) error {
 
 // 同一条提醒按日期、时间和渠道去重。停机后补发最近 10 分钟内的提醒。
 func (a *Service) Dispatch(now time.Time, send sender) error {
+	// 站内通知独立于旧的外部渠道。局部数据库错误留待下一轮重试。
+	if err := tasks.DispatchAlerts(a.DB, now); err != nil {
+		log.Println("站内提醒处理失败", err)
+	}
 	var active bool
 	if e := a.DB.QueryRow("SELECT EXISTS(SELECT 1 FROM channels)").Scan(&active); e != nil || !active {
 		return e

@@ -26,17 +26,19 @@ type edits struct {
 	DueTime         *string `json:"dueTime"`
 	AllDay          *bool   `json:"allDay"`
 	// 省略未提供的新字段，保持旧请求的幂等指纹。
-	SectionID *int64   `json:"sectionId,omitempty"`
-	TagIDs    *[]int64 `json:"tagIds,omitempty"`
+	SectionID   *int64   `json:"sectionId,omitempty"`
+	TagIDs      *[]int64 `json:"tagIds,omitempty"`
+	RepeatScope *string  `json:"repeatScope,omitempty"`
 }
 
 type mutation struct {
 	edits
-	RequestID string  `json:"requestId"`
-	Instance  string  `json:"instance"`
-	Version   int64   `json:"version"`
-	Name      *string `json:"name"`
-	ParentID  *int64  `json:"parentId,omitempty"`
+	RequestID string        `json:"requestId"`
+	Instance  string        `json:"instance"`
+	Version   int64         `json:"version"`
+	Name      *string       `json:"name"`
+	ParentID  *int64        `json:"parentId,omitempty"`
+	Repeat    *repeatChange `json:"repeatChange,omitempty"`
 }
 
 func (e edits) patch(s Schedule) Patch {
@@ -58,6 +60,19 @@ func (e edits) patch(s Schedule) Patch {
 var requestKey = regexp.MustCompile(`^[a-zA-Z0-9_.:-]{1,128}$`)
 
 func (m mutation) validate(op string, id int64) error {
+	if (op == "repeat") != (m.Repeat != nil) || op == "repeat" && (m.RequestID == "" || m.Instance == "") {
+		return ErrInvalid
+	}
+	if m.RepeatScope != nil {
+		if op != "item" || (*m.RepeatScope != "one" && *m.RepeatScope != "future") {
+			return ErrInvalid
+		}
+		fields := m.edits
+		fields.RepeatScope = nil
+		if fields == (edits{}) {
+			return ErrInvalid
+		}
+	}
 	if m.ParentID != nil && (op != "collection" || *m.ParentID < 0) {
 		return ErrInvalid
 	}
@@ -207,6 +222,10 @@ func applyMutation(tx *sql.Tx, op string, id int64, m mutation) (result, error) 
 	if m.Version != current.Version {
 		return result{}, ErrConflict
 	}
+	if op == "repeat" {
+		changed, err := m.Repeat.apply(tx, current)
+		return result{task: changed}, err
+	}
 	if op == "copy" {
 		// 只复制当前项，不重发原提醒，也不继承历史状态和父子关系。
 		title := []rune(current.Title)
@@ -224,7 +243,16 @@ func applyMutation(tx *sql.Tx, op string, id int64, m mutation) (result, error) 
 			return result{}, err
 		}
 	}
-	changed, err := update(tx, current, m.patch(current.Schedule))
+	var future *edits
+	if m.RepeatScope != nil && *m.RepeatScope == "future" {
+		future = &m.edits
+	}
+	if future != nil && token != "" {
+		if err = rememberTemplates(tx, token, m.ListID != nil && *m.ListID != current.ListID, m.Priority != nil); err != nil {
+			return result{}, err
+		}
+	}
+	changed, err := updateScoped(tx, current, m.patch(current.Schedule), future)
 	if err == nil && token != "" && (m.SectionID != nil || m.TagIDs != nil) {
 		err = preserveCatalogEdits(tx, token, current, changed)
 	}

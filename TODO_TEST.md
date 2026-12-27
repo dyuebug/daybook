@@ -37,6 +37,49 @@ node tools/smoke.cjs (Join-Path $stage 'backend.exe') (Join-Path $stage 'fronten
 
 竞态检测需要可用的 C 编译器。浏览器回归复用 tools 内已有 Playwright 和 Edge。脚本使用随机端口、模拟渠道以及新建的 smoke 数据目录。不要使用默认构建脚本替换正在运行的正式程序来做这一轮验证。
 
+## 第五阶段验收
+
+沿用上方隔离构建命令。整站脚本自动执行 tools/tasks-5-smoke.cjs，单程序额外运行 `node tools/smoke.cjs (Join-Path $stage 'single.exe')`。只跑后端专项可执行 `go test -buildvcs=false -count=1 -run 'TestRepeat|TestAlerts|TestSiteAlerts|TestTaskV5Upgrade|TestTaskIncompleteSchema' -v ./backend ./backend/internal/tasks ./backend/internal/reminders ./backend/internal/storage`。
+
+| 用例 | 核心断言 |
+|---|---|
+| backend/internal/storage/tasks_test.go | 模拟 V3 数据库，V5 登记失败时 V4 和 V5 都回滚。重试两次，原任务、完成状态、渠道开关、投递记录保留。损坏关键索引或触发器后拒绝启动。 |
+| backend/internal/tasks/repeat_dates_test.go | 月底、2 月 29 日、跨年、工作日、隔周多选、按月指定日、跨日区间与夏令时跳时。 |
+| backend/tasks_repeat_test.go | 12 路同版本完成只有一个成功。验证重放、模板编辑、计数重设、结束日、提前及延期、时区、历史与后继保护、跳过、软删、恢复、撤销、批量、旧入口、重启以及提醒复制失败时整笔回滚。 |
+| backend/internal/tasks/alerts_test.go、backend/internal/reminders/alerts_test.go | 8 路调度竞争、失败回滚与下轮重试、离线窗口、改期及改区、固定时刻、延后后再次触发、已读与关闭、生命周期、无外部渠道时入箱。 |
+| tools/tasks-drafts.test.mjs | 连续输入期间前后两次保存都带 future，撤回全部输入后不单独提交范围字段。 |
+| tools/tasks-5-smoke.cjs | 使用真实 API 与 SQLite，修改本次及后续、月末生成、仅相对提醒继承、撤销、停止、拒绝授权、模拟重新激活、已读、延后、关闭、从提醒打开详情和移动端返回。 |
+
+### 本轮执行结果
+
+- 三个程序构建、全仓 Go 测试、go vet、七包竞态检测和 104 个 Node 测试全部通过。整站测试中发现从提醒抽屉跳转详情后历史仍为 nav，修复为复用同一历史项并更新层名称。补测一次返回关闭详情且仍停留在 #task。
+- Windows Edge 单程序版 smoke-R07iYd 和前后端分离版 smoke-Bm5mdT 全部通过。含任务 A、B、第四及第五阶段，原有九种布局宽度及深浅主题，财务、笔记、统计等现有业务和五个模拟渠道。第五阶段专项使用桌面 1366 及触控 320 像素。
+- 停服后 sqlite3 -readonly 核对两库均为 224 条任务、224 条元数据，迁移版本 1 至 5，integrity_check 为 ok。外键错误、重复序号、系列与实例不一致、结束任务仍待投递均为 0。2032-01-31 已完成且保留时间，2032-02-29 待处理，原提醒已取消。另有三条分别为已读、已关闭及已延后。
+- 独立重启实验 smoke-OSXFJu 在未触发状态停服，再用相同隔离目录启动新进程，立即读取到一条站内提醒。受控模拟浏览器已授权时，重新激活及刷新没有再次构造通知，点击首页提示打开正确详情。不支持 Notification 时保留站内操作。该实验未向桌面或真实外部渠道发送通知。
+- 额外触控专项 smoke-2GmTjq 用 320 像素深色页面回读 2027-01-31、02-28、03-31、04-30 四条实例，完成 1、跳过归档 1、软删 2。smoke-JfL09J 在取消提醒写入成功后丢弃响应，重试复用同一请求号，三条中只有目标项被移除。
+
+### 仍需现场验收
+
+1. 升级前执行本文件开头的停服备份。新版会在首次打开数据目录时自动升级到任务版本 5。回退须使用匹配旧程序和升级前整目录备份。测试未打开个人数据目录。
+2. 在 Android Chrome 与实际使用的 WebView 中检查中文输入、键盘收起、触屏日期选择、横竖屏及系统返回。依次打开抽屉、提醒中心、任务详情、重复面板，逐层返回确认焦点及滚动位置。
+3. 在正式使用的浏览器与系统上主动授权，用测试任务核对系统通知、勿扰模式及权限关闭后的站内回退。仅模拟构造成功、拒绝及缺失 API，不承诺网页关闭或系统挂起时的通知。站内入箱和浏览器轮询各有调度间隔。
+
+## 第五阶段独立复查
+
+本轮基于 e8e5c10 之后的工作区，用单独构建目录和临时 SQLite 重跑。重复前述后端专项命令时将正则补入 `|TestTaskLocation`，共 22 个顶层用例。全仓 Go 测试、go vet、七包竞态检查、104 个 Node 测试、三种构建和查询计划测试均通过。
+
+Windows Edge 整站回归通过。单程序版 smoke-gz7I6Z、分离版 smoke-QMQktN 均覆盖原有任务功能、记账、笔记、日历、统计和五个模拟通知渠道。停服后通过 sqlite3 -readonly 核对，两库各有 224 条任务与 224 条元数据，任务迁移 1 至 5 连续，integrity_check 为 ok。外键错误、重复系列序号、任务和系列实例不匹配、已结束任务仍排队均为 0。2032 年 1 月 31 日保留完成时间，后继为 2 月 29 日。已读、已关闭和延后状态均已持久化。
+
+| 场景 | 复现与回归结果 |
+|---|---|
+| 仅本次临时改期，随后只改系列时刻 | 原先把临时日期和开始时刻带到后续。现在保留原锚点和跨日跨度。模板缺日期时返回 400，整笔回滚。见 TestRepeatScheduleScope 和 TestRepeatInvalidFutureScheduleRollsBack。 |
+| 提醒改期、暂停、参数混用 | 调度前按新时间排序。改期后立即完成不再显示 1970 年。拒绝在已读、延后、关闭与取消时混入无关设置。见 TestAlertsProjectedOrder 和 TestAlertsActionArguments。 |
+| 夏令时与启动校验 | 跳时失败后先归档、改回有效时区再恢复，提醒重新入箱。注入暂停失败时改区回滚。缺失 task_series_head 时拒绝启动。见 TestAlertsDSTGapRestore 和 TestTaskIncompleteSchema。 |
+| 提醒中心 | smoke-0JlBBL 复现跨窗口旧标题、断网重开残留 4 个按钮、模拟另一实例的标题出现在横幅。smoke-9afZMu 复测显示新标题、残留 0 个按钮、跨库横幅 0 条。tools/tasks-5-smoke.cjs 已加入断言和重试检查。 |
+| 面板与移动返回 | smoke-VBtQEW 通过快速关闭重开、1366 切到 390 后两次返回依次关闭设置与详情、320 触控提醒操作。分离服务另测九档宽度和深浅模式，含 320×190 短视口。模拟丢失写入响应后重试，SQLite 仅一条提醒。 |
+| 月末历史与取消 | smoke-oH9JFk 在 320 深色触控模拟中取消提醒、跳过本次、删除本次、完成、删除后续。2027 年 1 月 31 日至 4 月 30 日保留四期，归档 1、完成 1、软删 2。 |
+| 重启与授权 | smoke-pa8WRJ 实际重启进程，补发 1 条。模拟授权后激活与刷新未重复弹出，首页跳转成功。模拟不支持时回退站内。系统真实通知和 Android 真机仍按上方现场步骤验收。 |
+
 ## 第四阶段验收
 
 先按上方命令构建隔离版。整站 smoke 自动串联第三阶段 A、B 与第四阶段。单程序版可用同一脚本仅传 single.exe。所有删除、清空和恢复测试只对脚本自建的合成数据执行。

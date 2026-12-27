@@ -7,6 +7,7 @@ import { actions } from './actions.js'
 import { createChildren } from './children.js'
 import { bindGestures } from './gestures.js'
 import { layers } from './layers.js'
+import { bindNotices } from './notices.js'
 
 import { createCatalog } from './catalog.js'
 import { createFilters } from './filters.js'
@@ -51,7 +52,7 @@ export function mountTasks(view) {
   const flush = id => {
     if (m.drafts.state(id).status === 'dirty') m.drafts.flush(id).catch(() => {})
   }
-  const editor = createDetail(panel, {edit,flush,selected,signal})
+  const editor = createDetail(panel, {edit,flush,selected,signal,store,layer,toast})
   const children = createChildren(panel,{
     signal,edit,toast,menu:openMenu,
     remove:id => operate(id,'delete').catch(e => toast(message(e))),
@@ -80,6 +81,16 @@ export function mountTasks(view) {
     find('#task-nav-toggle').setAttribute('aria-expanded',String(expanded))
   }
   navMode()
+  const notices = bindNotices(root,{store,signal,layer,toast,openTask:async id => {
+    if (layer.active()) layer.dismiss()
+    const reload = viewScope(m.view) !== 'active'
+    switchView('all')
+    // 提醒来自实时查询，列表可能尚未同步另一窗口的编辑或删除。
+    const task = reload ? await store.refresh().then(() => !m.error && m.items.get(id)) : await store.syncItem(id)
+    if (signal.aborted || m.view !== 'all' || m.selected || layer.active() || m.searching) return
+    if (task && scopeOf(task) === 'active') openDetail(id)
+    else toast('无法打开任务，请刷新后重试')
+  }})
   listen(layer.navMode,'change',navMode)
   let searchTimer, midnight, previousDay
   const collapsed = new Set()
@@ -159,6 +170,7 @@ export function mountTasks(view) {
     if (signal.aborted) return
     notice()
     const ready = !!m.drafts
+    if (ready) notices.ready()
     find('#task-quick').inert = !ready
     for (const sel of ['#task-add','#task-new-list']) find(sel).disabled = !ready
     if (!ready) return
@@ -336,8 +348,10 @@ export function mountTasks(view) {
     if (patch.status === 'done' && !ops.completedPrompt([id])) return drawDetail()
     if (patch.listId) {
       drawDetail()
-      return ops.run('move',[id],patch).catch(e => toast(message(e)))
+      const move = old.repeating && editor.scope(id) === 'future' ? {...patch,repeatScope:'future'} : patch
+      return ops.run('move',[id],move).catch(e => toast(message(e)))
     }
+    if (old.repeating && editor.scope(id) === 'future') patch = {...patch,repeatScope:'future'}
     m.drafts.edit(id,patch)
     const key = ['status','priority'].find(k => k in patch && old[k] !== patch[k])
     if (!key) return

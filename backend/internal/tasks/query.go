@@ -35,7 +35,9 @@ const projection = `SELECT r.id,r.title,r.body,r.remind,r.updated,
  coalesce(m.series_id,0),m.created_at,m.completed_at,m.archived_at,m.deleted_at,m.version,
  (SELECT json_group_array(l.tag_id) FROM task_tag_links l WHERE l.record_id=m.record_id),
  (SELECT count(*) FROM task_meta c INDEXED BY task_by_parent WHERE c.parent_id=m.record_id AND c.deleted_at IS NULL AND c.archived_at IS NULL),
- (SELECT count(*) FROM task_meta c INDEXED BY task_by_parent WHERE c.parent_id=m.record_id AND c.deleted_at IS NULL AND c.archived_at IS NULL AND c.status='done')
+ (SELECT count(*) FROM task_meta c INDEXED BY task_by_parent WHERE c.parent_id=m.record_id AND c.deleted_at IS NULL AND c.archived_at IS NULL AND c.status='done'),
+ m.status<>'done' AND EXISTS(SELECT 1 FROM task_series s WHERE s.id=m.series_id AND s.head_id=m.record_id AND s.stopped=0),
+ (SELECT count(*) FROM task_alerts a WHERE a.record_id=m.record_id AND a.enabled=1 AND a.state<>'cancelled' AND a.dismissed=0)
  FROM task_meta m CROSS JOIN records r ON r.id=m.record_id AND r.kind='task' WHERE `
 
 type scanner interface{ Scan(...any) error }
@@ -46,7 +48,8 @@ func scanTask(row scanner) (Task, error) {
 	err := row.Scan(&t.ID, &t.Title, &t.Body, &t.Remind, &t.UpdatedAt,
 		&t.ListID, &t.SectionID, &t.ParentID, &t.Priority, &t.Status,
 		&t.StartDate, &t.StartTime, &t.DueDate, &t.DueTime, &t.AllDay, &t.SortOrder, &t.EstimateMinutes,
-		&t.SeriesID, &t.CreatedAt, &t.CompletedAt, &t.ArchivedAt, &t.DeletedAt, &t.Version, &tags, &t.ChildCount, &t.ChildDone)
+		&t.SeriesID, &t.CreatedAt, &t.CompletedAt, &t.ArchivedAt, &t.DeletedAt, &t.Version, &tags, &t.ChildCount, &t.ChildDone,
+		&t.Repeating, &t.AlertCount)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Task{}, ErrNotFound
 	}

@@ -57,6 +57,10 @@ func undo(tx *sql.Tx, token string) ([]int64, error) {
 		return nil, err
 	}
 	// 每行都必须仍是原操作产生的版本。任一行丢失或变化，整个事务连同令牌消费一起回滚。
+	transitions, err := repeatStatuses(tx, "SELECT json_extract(value,'$.id') FROM json_each(?)", snapshot)
+	if err != nil {
+		return nil, err
+	}
 	rows, err := tx.Query(`UPDATE task_meta AS m SET list_id=json_extract(j.value,'$.list'),
 		section_id=json_extract(j.value,'$.section'),status=json_extract(j.value,'$.status'),
 		completed_at=json_extract(j.value,'$.completed'),priority=json_extract(j.value,'$.priority'),
@@ -96,5 +100,11 @@ func undo(tx *sql.Tx, token string) ([]int64, error) {
 	_, err = tx.Exec(`UPDATE records AS r NOT INDEXED SET done=json_extract(j.value,'$.status')='done',
 		tag=json_extract(j.value,'$.tag'),updated=unixepoch() FROM json_each(?) j
 		WHERE r.id=json_extract(j.value,'$.id') AND r.kind='task'`, snapshot)
+	if err == nil && len(transitions) > 0 {
+		err = restoreTemplates(tx, snapshot)
+		if err == nil {
+			err = applyTransitions(tx, transitions)
+		}
+	}
 	return ids, err
 }

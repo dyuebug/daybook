@@ -20,6 +20,8 @@ func New(addr string, handler http.Handler) *http.Server {
 				}
 			}
 			switch r.Method + " " + r.URL.Path {
+			case "POST /api/tasks/ai":
+				_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(105 * time.Second))
 			case "POST /api/knowledge/ai/test", "POST /api/knowledge/ai/generate":
 				// 本机代理和 API 都需覆盖模型最长 300 秒及请求传输时间。
 				_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(6 * time.Minute))

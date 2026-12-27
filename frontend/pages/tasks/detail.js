@@ -34,6 +34,8 @@ export function createDetail(panel, { edit, flush, selected, signal, store, laye
     }
     lastLists = lists
     panel.dataset.p = t.priority
+    const ai = find('[data-ai=split]')
+    if (ai) ai.hidden = t.status==='done'||lists.some(l=>l.id===t.listId&&l.archivedAt)
     const badge = find('#task-save-state')
     badge.dataset.status = state.status
     badge.textContent = ({saved:'已保存', dirty:'待保存', saving:'保存中…', conflict:'版本冲突', error:'未保存'})[state.status]

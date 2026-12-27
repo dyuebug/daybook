@@ -41,7 +41,7 @@ export function createStore(changed, signal, editing = () => false) {
     const abort = () => ctl.abort()
     if (parent.aborted) throw new DOMException('已取消','AbortError')
     parent.addEventListener('abort',abort,{once:true})
-    const timer = setTimeout(abort, 15000)
+    const timer = setTimeout(abort, path==='/ai' && data?.action==='generate' ? 95000 : 15000)
     try {
       return await api('tasks'+path, data, undefined, ctl.signal)
     } finally {
@@ -394,6 +394,10 @@ export function createStore(changed, signal, editing = () => false) {
   }
   signal.addEventListener('abort', () => { load?.abort(); model.drafts?.destroy() })
   const nextDay = () => model.nextDayUnix*1000 - (Date.now()+timeOffset)
-  return { model, request, schedule, syncItem, refresh, create, newList, manage, nextDay, operate, batch, discard, tick,
+  async function afterAdvice() {
+    revision++
+    await refresh()
+  }
+  return { model, request, schedule, syncItem, refresh, afterAdvice, create, newList, manage, nextDay, operate, batch, discard, tick,
     mergeCalendar, applySchedule, moveCard, revision:() => revision, locked:id => locked.has(id), busy:() => managing || locked.size > 0 }
 }

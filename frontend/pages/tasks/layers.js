@@ -7,7 +7,7 @@ export function layers(root, signal, onClose) {
   let current, previous, frame, menu = false, filter = false, returning = false
   // 弹层关闭触发的 back 是异步的，期间若已打开新层，按最新界面补齐历史项。
   function alignHistory() {
-    if (returning || signal.aborted || !/^#(?:task|habit|focus)(?:\/|$)/.test(location.hash)) return
+    if (returning || signal.aborted || !/^#(?:task|habit|focus|insights)(?:\/|$)/.test(location.hash)) return
     const state = history.state
     if ((state?.taskMenu && !menu) || (state?.taskLayer && !current) || (state?.taskFilter && !filter)) {
       returning = true
@@ -89,7 +89,9 @@ export function layers(root, signal, onClose) {
     }
     if (filter && !history.state?.taskFilter) {
       filter = false
-      root.querySelector('#task-filter-dialog[open],#task-schedule-dialog[open],#task-notices[open],#task-calendar-plan[open],#tc-drawer[open],#tc-preview[open],.tb-dialog[open],#tb-menu[open],#th-dialog[open]')?.close()
+      const ai = root.querySelector('#task-ai[open]')
+      if (ai) ai.dispatchEvent(new Event('ai-back'))
+      else root.querySelector('#task-filter-dialog[open],#task-schedule-dialog[open],#task-notices[open],#task-calendar-plan[open],#tc-drawer[open],#tc-preview[open],.tb-dialog[open],#tb-menu[open],#th-dialog[open]')?.close()
     }
     if (menu && !history.state?.taskMenu) {
       menu = false

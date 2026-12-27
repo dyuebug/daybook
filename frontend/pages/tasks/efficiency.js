@@ -35,6 +35,16 @@ export function mountEfficiency(view,page,id,day) {
   const banner = root.querySelector('#task-toast')
   const store = createStore(()=>{},signal)
   const layer = layers(root,signal,()=>{})
+  if (insights) root.addEventListener('click',async e=>{
+    if (!e.target.closest('[data-ai="review"]')) return
+    if (!store.model.instance) return toast('请先加载统计数据，失败时请重试')
+    try {
+      const {openAI} = await import('./ai.js')
+      openAI(root,{store,signal,layer,toast,op:'review',refresh})
+    } catch (err) {
+      if (!signal.aborted) toast(message(err))
+    }
+  },{signal})
   let component, timer
   function toast(text) {
     clearTimeout(timer)

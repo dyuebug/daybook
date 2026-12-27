@@ -229,7 +229,7 @@ export function mountTasks(view) {
     const ready = !!m.drafts
     if (ready) notices.ready()
     find('#task-quick').inert = !ready
-    for (const el of root.querySelectorAll('#task-add,#task-new-list,#task-calendar,[data-layout]')) {
+    for (const el of root.querySelectorAll('#task-add,#task-new-list,#task-calendar,[data-layout],[data-ai=tools]')) {
       el.disabled = !ready
       if (el.dataset.layout) el.setAttribute('aria-pressed',String(m.layout === el.dataset.layout))
     }
@@ -548,6 +548,17 @@ export function mountTasks(view) {
     draw()
   }
   async function click(btn) {
+    if (btn.dataset.ai && m.instance) {
+      if (quick.busy() || children.pending() || children.busy() || store.busy() || calendar.busy() || board.busy()) return toast('请先完成正在编辑的内容')
+      const target = btn.dataset.ai==='split'?m.selected:0
+      if (m.drafts?.pending()) await m.drafts.flushAll()
+      const op = btn.dataset.ai==='tools' ? (m.layout==='calendar'||['today','tomorrow','week','late','undated'].includes(m.view)?'plan':'classify') : btn.dataset.ai
+      const {openAI} = await import('./ai.js')
+      if (op==='split'&&(!target||target!==m.selected)) return
+      openAI(root,{store,signal,layer,toast,op,id:target,
+        quick:op==='parse'?find('#task-quick [name=title]'):null,refresh:store.afterAdvice})
+      return
+    }
     if (btn.dataset.layout) return switchLayout(btn.dataset.layout)
     if (btn.hasAttribute('data-bucket-toggle')) {
       const key = btn.closest('[data-bucket]').dataset.bucket

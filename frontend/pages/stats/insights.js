@@ -16,7 +16,7 @@ const controls = `<div class="ir-tools">
 <form class="ir-custom" hidden><label>开始日期<input name="from" type="date" min="1900-01-01" required></label>
   <label>结束日期<input name="to" type="date" min="1900-01-01" required></label>
   <button class="soft">应用</button><small>含首尾两天，最晚至今天，最多 3660 天</small></form>
-<div class="ir-caption"></div><div class="ir-status" role="status" hidden></div>
+<div class="ta-summary"><div class="ir-caption"></div><button data-ai="review">AI 复盘</button></div><div class="ir-status" role="status" hidden></div>
 <div class="ir-report"></div><div class="ir-drill" hidden></div>`
 
 function previous() {

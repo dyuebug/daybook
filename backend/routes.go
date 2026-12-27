@@ -56,6 +56,14 @@ func (a *App) routes() http.Handler {
 }
 
 func (a *App) api(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == "/api/tasks/ai" {
+		var provider tasks.AIProvider
+		if a.local && a.assistant != nil {
+			provider = a.assistant
+		}
+		tasks.ServeAI(a.db, provider, w, r)
+		return
+	}
 	if r.URL.Path == "/api/tasks" || strings.HasPrefix(r.URL.Path, "/api/tasks/") {
 		tasks.ServeHTTP(a.db, w, r)
 		return

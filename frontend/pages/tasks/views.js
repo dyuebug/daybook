@@ -57,6 +57,7 @@ export const workspace = `
       <button data-layout="board"><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="1" y="2" width="3.5" height="11" rx="1"/><rect x="6.25" y="2" width="3.5" height="7" rx="1"/><rect x="11.5" y="2" width="3.5" height="9" rx="1"/></svg>看板</button>
       <button id="task-calendar-switch" data-layout="calendar">${icon('calendar-days',16)}日历</button>
       <button data-layout="matrix"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="1.5" y="1.5" width="13" height="13" rx="2"/><path d="M8 2v12M2 8h12"/></svg>四象限</button>
+      <button data-ai="tools" aria-label="AI 整理与排期" title="智能整理与排期">AI</button>
     </div>
     <div id="task-criteria" hidden></div>
     <div class="tk-filter" hidden>${icon('search',16)}<input type="search" id="task-keyword" placeholder="标题、描述、标签或清单" maxlength="120" aria-label="搜索任务"><label><input type="checkbox" id="task-include-done">含已完成</label>${button('task-search-close','x','关闭搜索')}</div>
@@ -75,6 +76,7 @@ export const workspace = `
     <div class="tk-compose">
       <form id="task-quick" aria-label="快速添加任务">
         <div class="tk-quick-line">${icon('plus',21)}<input name="title" maxlength="120" autocomplete="off" required placeholder="添加任务，按 Enter 保存" aria-label="任务标题">
+          <button type="button" data-ai="parse">智能识别</button>
           ${button('task-quick-close','x','关闭快速添加')}</div>
         <div class="tk-picks">
           <label class="tk-pick">${icon('calendar',15)}<span>日期</span><input type="date" name="dueDate" aria-label="截止日期" ${dates}></label>
@@ -205,6 +207,7 @@ export function detail(t, lists) {
         <select id="task-repeat-scope" aria-label="重复任务编辑范围"><option value="one">仅本次</option><option value="future">本次及后续</option></select></div>
       <div class="tk-detail-title">${checkbox(t)}<textarea name="title" maxlength="120" rows="1" placeholder="任务标题" aria-label="任务标题"></textarea></div>
       <textarea name="body" rows="4" aria-label="任务描述" placeholder="添加描述…"></textarea>
+      ${!t.parentId?'<button type="button" data-ai="split">AI 拆解任务</button>':''}
       <div id="task-properties"></div>
       <div id="task-children" role="group" aria-label="子任务"></div>
       ${line('circle-check','状态', `<select name="status" aria-label="任务状态">${options([['todo','待处理'],['doing','进行中'],['done','已完成']])}</select>`)}

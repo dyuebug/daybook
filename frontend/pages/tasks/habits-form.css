@@ -1,0 +1,43 @@
+/* 仅用于习惯新增、编辑与手动打卡弹层。 */
+#th-dialog :is(.th-name,.th-appearance,.th-pair,.th-amounts,.th-options) {
+  display:grid;
+  align-items:end;
+  gap:10px;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+}
+#th-dialog .th-name { grid-template-columns:48px minmax(0,1fr); }
+#th-dialog .th-name .th-symbol {
+  width:48px;
+  height:48px;
+  border-radius:15px;
+  align-self:end;
+}
+#th-dialog .th-appearance { grid-template-columns:minmax(0,1fr) 64px minmax(0,1.25fr); }
+#th-dialog .th-amounts { grid-template-columns:repeat(3,minmax(0,1fr)); }
+#th-dialog .th-options { grid-template-columns:minmax(0,1fr) auto; }
+#th-dialog .th-pin {
+  display:flex;
+  flex-direction:row;
+  align-items:center;
+  min-height:44px;
+  gap:7px;
+  padding:0 8px;
+  cursor:pointer;
+}
+#tasks #th-dialog input[type=color] { padding:5px; cursor:pointer; }
+#th-dialog input[type=color]::-webkit-color-swatch-wrapper { padding:0; }
+#th-dialog input[type=color]::-webkit-color-swatch { border:0; border-radius:7px; }
+#th-dialog :is(.th-alarms,output):empty { display:none; }
+#th-dialog .th-limit-help { line-height:1.6; }
+#th-dialog form > .th-line { z-index:1; }
+#tasks #th-dialog button[data-th=close] { color:var(--ink); }
+#tasks #th-dialog button[data-th=alarm] { color:var(--green); }
+#tasks #th-dialog form > .th-line .primary { min-width:100px; }
+@media (max-width:390px) {
+  #tasks #th-dialog .th-dates input { padding-inline:6px; font-size:15px; }
+  #th-dialog :is(.th-appearance,.th-dates,.th-amounts) { gap:7px; }
+}
+@media (max-width:349px) {
+  #th-dialog .th-dates { grid-template-columns:minmax(0,1fr); }
+  #th-dialog .th-appearance { grid-template-columns:minmax(0,1fr) 48px minmax(0,1fr); }
+}

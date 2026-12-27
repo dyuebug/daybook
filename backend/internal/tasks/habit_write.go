@@ -26,6 +26,7 @@ type habitRequest struct {
 	Note       *string   `json:"note"`
 	DetailID   *int64    `json:"detailId,omitempty"`
 	Offset     int       `json:"offset,omitempty"`
+	Home       bool      `json:"home,omitempty"`
 }
 
 func (r habitRequest) save(tx *sql.Tx, now time.Time) (int64, error) {
@@ -33,8 +34,8 @@ func (r habitRequest) save(tx *sql.Tx, now time.Time) (int64, error) {
 		return 0, ErrInvalid
 	}
 	// habitHTTP 已在同一事务内核对实例，写请求还必须携带非空实例号。
-	// 详情选择和历史页只改变响应投影，不参与请求去重。
-	r.DetailID, r.Offset = nil, 0
+	// 首页、详情选择和历史页只改变响应投影，不参与请求去重。
+	r.DetailID, r.Offset, r.Home = nil, 0, false
 	raw, err := json.Marshal(r)
 	if err != nil {
 		return 0, err

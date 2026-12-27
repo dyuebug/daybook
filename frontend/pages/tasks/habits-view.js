@@ -1,5 +1,4 @@
 import { esc, icon } from '../../shared/ui.js'
-import { add, cn } from '../../shared/dates.js'
 import { firstDay, period } from './calendar-time.js'
 
 export const icons = {
@@ -16,52 +15,51 @@ export const button = (action,label,glyph='',attrs='',text='') =>
   '<button type="button" data-th="'+action+'" aria-label="'+esc(label)+'" title="'+esc(label)+'" '+attrs+'>'+
     (glyph ? icon(glyph,18) : '')+esc(text || (glyph ? '' : label))+'</button>'
 
-function symbol(h) {
+export function symbol(h) {
   return '<span class="th-symbol" style="--th-color:'+shade(h.color)+'">'+
     icon(Object.hasOwn(icons,h.icon) ? h.icon : 'sprout',21)+'</span>'
 }
 
-function status(h) {
+export function status(h) {
   const d = h.day, g = d.goal || h.goal
-  if (!d.planned) return d.date < h.startDate ? h.startDate+' 开始' : '非计划日'
+  if (!d.planned) return ({paused:'已暂停',ended:'已结束',skipped:'已跳过',before_start:h.startDate+' 开始'})[d.state] || '非计划日'
+  if (['limit','quit'].includes(g.recordType)) return !d.recorded ? '待确认' : d.done ? '已达标' : '已超出上限'
   const progress = (d.progress ?? d.amount)+' / '+g.target+(g.unit || '次')
   return (g.kind === 'weekly' ? '本周 ' : '')+progress+(d.done?' · 已达标':'')
 }
 
-function quick(h) {
-  if (h.archived || !h.day.planned) return ''
-  const done = h.day.done
-  return button(done?'entry':'check',(done?'已达标，查看记录 ':'打卡加一 ')+h.name,
-    done?'check':'plus','class="th-quick'+(done?' th-done':'')+'"')
+function eventTime(e) {
+  if (!e.occurredAt) return '时间未记录'
+  const instant = new Date(e.occurredAt*1000)
+  if (e.timezone && e.timezone!=='Local') {
+    try {
+      return instant.toLocaleTimeString('zh-CN',{timeZone:e.timezone,hour:'2-digit',minute:'2-digit'})
+    } catch { /* 缺少原时区时展示精确 UTC 时间。 */ }
+  }
+  return instant.toISOString().slice(11,16)+' UTC'
 }
 
-export function habitList(data,selected,archived) {
-  const items = data.items.filter(h=>!!h.archived===archived)
-  const planned = items.filter(h=>h.day.planned)
-  const complete = planned.filter(h=>h.day.done).length
-  const label = archived ? '已归档 · '+items.length :
-    (data.today===data.date?'今日':'当日')+'达标 '+complete+' / '+planned.length
-  const next = add(data.date,1)
-  const controls = '<div class="th-tools">'+
-    button('prev','前一天','chevron-left',data.date<=firstDay?'disabled':'')+
-    '<label class="th-date">'+esc(data.date.slice(5).replace('-','月')+'日')+'<span class="th-weekday"> · 周'+cn(data.date).slice(-1)+
-    '</span><input type="date" aria-label="选择打卡日期" id="th-date" value="'+data.date+'" min="'+firstDay+'" max="'+data.today+'"></label>'+
-    button('next','后一天','chevron-right',next>data.today?'disabled':'')+
-    button('today','今天','',data.date===data.today?'disabled':'')+
-    button('add','新建习惯','plus','id="th-add" class="primary"','新建')+'</div>'
-  const rows = items.map(h=>{
-    const d = h.day, g = d.goal || h.goal
-    const amount = d.progress ?? d.amount
-    return '<div class="th-row" data-th-id="'+h.id+'"'+(selected===h.id?' data-current':'')+'>'+
-      '<button type="button" data-th="open" aria-expanded="'+(selected===h.id)+'">'+symbol(h)+
-      '<span class="th-copy"><strong>'+esc(h.name)+'</strong><small>'+esc(status(h))+'</small>'+
-      (d.planned?'<progress value="'+Math.min(amount,g.target)+'" max="'+g.target+'" aria-label="目标进度"></progress>':'')+
-      '</span></button>'+
-      (!archived && d.planned && !d.done ? button('entry','记录数量和备注 '+h.name,'pencil-line') : '')+quick(h)+'</div>'
-  }).join('')
-  return controls+'<div class="th-summary"><span>'+label+'</span>'+
-    button('archived',archived?'进行中':'已归档','','id="th-archive" aria-pressed="'+archived+'"')+'</div>'+
-    (rows || '<div class="tk-empty">'+icon('sprout',32)+'<strong>'+(archived?'还没有归档习惯':'新建习惯，开始第一次打卡')+'</strong></div>')
+function eventList(data,h) {
+  if (h.archived || !data.events?.length) return ''
+  const labels={check:'增加',set:'校正',confirm:'明确为零',skip:'跳过',legacy_daily:'历史合计'}
+  return '<div class="hh-events"><small>当日明细 · '+data.events.length+' 笔</small>'+data.events.map(e=>{
+    const editable = !['confirm','skip'].includes(e.action)
+    const text = (labels[e.action]||'打卡')+(editable?' '+e.amount+(h.day.goal.unit||'次'):'')
+    const attr = 'data-event="'+e.id+'"'
+    return '<div class="th-line"><span>'+esc(text)+'<small>'+esc(eventTime(e))+(e.note?' · '+esc(e.note):'')+'</small></span>'+
+      (editable ? button('editEvent','修改这笔记录','pencil-line',attr):'')+
+      button('revokeEvent','撤销这笔记录','undo-2',attr)+'</div>'
+  }).join('')+'</div>'
+}
+
+function entryActions(data,h) {
+  const d=h.day, link=data.home.cards[h.id].link
+  if (h.archived || !d.planned) return ''
+  const limit=['limit','quit'].includes(d.goal.recordType)
+  const quick=limit ? (d.recorded?'':button('confirm','确认零值','','','确认 0')) :
+    (d.done || link ? '' : button('check','快速打卡','plus','class="th-quick"'))
+  return button('entry',link?'管理健康记录':'记录数量和备注','pencil-line')+quick+
+    (!link && d.recorded ? button('cancel','取消当日打卡','undo-2'):'')
 }
 
 export function habitCalendar(data) {
@@ -70,10 +68,10 @@ export function habitCalendar(data) {
   const cells = period('month',data.date).map(day=>{
     if (!day.startsWith(month)) return '<span></span>'
     const d = dayMap.get(day)
-    const value = d?.amount ? d.amount+(d.goal?.unit || '次') : ''
-    const state = day>data.today ? '未来' : !d?.planned ? '非计划日' : d.done?'已达标':value?'部分完成':'未完成'
+    const value = d?.recorded ? d.amount+(d.goal?.unit || '次') : ''
+    const state = d?.state==='skipped'?'已跳过':d?.state==='failed'?'未达标':day>data.today ? '未来' : !d?.planned ? '非计划日' : d.done?'已达标':value?'部分完成':'未完成'
     const label = day+' '+state+' '+value
-    const cls = d?.amount ? d.done ? 'complete' : 'partial' : d?.planned?'planned':'off'
+    const cls = d?.recorded ? d.state==='done' ? 'complete' : d.state==='failed'?'failed':'partial' : d?.planned?'planned':'off'
     return '<button type="button" data-th-day="'+day+'" data-status="'+cls+'" aria-label="'+esc(label)+
       '" title="'+esc(label)+'" aria-pressed="'+(day===data.date)+'"'+(day>data.today?' disabled':'')+'>'+Number(day.slice(8))+'</button>'
   })
@@ -95,7 +93,7 @@ function metrics(h) {
 
 function history(data,offset) {
   const rows = (data.history || []).map(d=>{
-    const label = d.amount+(d.goal?.unit || '次')
+    const label = d.state==='skipped'?'已跳过':d.amount+(d.goal?.unit || '次')
     return '<button type="button" data-th-day="'+d.date+'" class="th-record"><span>'+d.date+'</span>'+
       '<span>'+esc(d.note)+'</span><strong>'+esc(label)+'</strong></button>'
   })
@@ -105,8 +103,9 @@ function history(data,offset) {
 }
 
 export function habitDetail(data,h,tasks,offset) {
-  const index = data.items.filter(v=>!v.archived).findIndex(v=>v.id===h.id)
-  const last = index === data.items.filter(v=>!v.archived).length-1
+  const group = data.items.filter(v=>!v.archived && !!v.pinned===!!h.pinned)
+  const index = group.findIndex(v=>v.id===h.id)
+  const last = index === group.length-1
   const d = h.day, g = d.goal || h.goal
   const task = tasks.get(h.taskId)
   const link = task && !task.deletedAt && !task.archivedAt
@@ -115,15 +114,16 @@ export function habitDetail(data,h,tasks,offset) {
     button('down','下移','chevron-down',last?'disabled':'')+button('archive','归档')
   return '<div class="th-line">'+button('back','返回习惯列表','arrow-left')+actions+
     button('delete','删除习惯','trash-2','class="th-delete"')+'</div>'+
-    '<div class="th-title">'+symbol(h)+'<h2>'+esc(h.name)+'</h2></div>'+
+    '<div class="th-title">'+symbol(h)+'<h2>'+esc(h.name)+'</h2>'+
+    (h.archived?'':h.paused?button('resume','继续'):button('pause','暂停'))+'</div>'+
+    (data.date===data.today?'':button('today','回到今天','calendar-days','','回到今天'))+
     (h.description?'<p>'+esc(h.description)+'</p>':'')+
     '<small>'+esc(goalLabel(g))+' · '+h.startDate+' 开始</small>'+
     (goalLabel(h.goal)!==goalLabel(g)?'<small>最新目标 · '+esc(goalLabel(h.goal))+(h.goalFrom?' · '+h.goalFrom+' 生效':'')+'</small>':'')+
     (h.taskId ? link ? button('task','打开关联任务','link-2','class="th-task"',task.title) : '<small>关联任务暂不可用</small>':'')+
     (h.reminders || []).map(r=>'<small>'+icon('bell',14)+' '+esc(weekdays(r.weekdays))+' '+esc(r.time)+'</small>').join('')+
     '<div class="th-entry"><div><strong>'+data.date+' · '+esc(status(h))+'</strong>'+
-    '<small>当日记录 '+d.amount+esc(g.unit || '次')+'</small>'+(d.note?'<p>'+esc(d.note)+'</p>':'')+'</div>'+
-    (!h.archived && d.planned ? (d.done?'':button('entry','记录数量和备注','pencil-line'))+quick(h):'')+
-    (!h.archived && d.amount ? button('cancel','取消当日打卡','undo-2'):'')+'</div>'+
+    '<small>'+(d.recorded?'当日合计 '+d.amount+esc(g.unit || '次'):'当日暂无记录')+(data.home.cards[h.id].link?' · 来自健康记录':'')+'</small>'+(d.note?'<p>'+esc(d.note)+'</p>':'')+'</div>'+
+    entryActions(data,h)+'</div>'+eventList(data,h)+
     metrics(h)+habitCalendar(data)+history(data,offset)
 }

@@ -20,7 +20,7 @@ export function mountEfficiency(view,page,id,day) {
     <div class="tk-list">
       <div class="te-heading">
         <button data-act="menu" aria-label="打开导航" class="mobile">${icon('menu')}</button>
-        <h1>${insights ? '效率复盘' : focus ? '番茄专注' : '习惯打卡'}</h1>
+        <h1>${insights ? '效率复盘' : focus ? '番茄专注' : '习惯与健康'}</h1>
         <button data-act="go:task">${icon('list-checks',17)}待办</button>
         ${insights ? '<button data-act="go:stats">'+icon('chart-no-axes-combined',17)+'日常统计</button>' :
           `<button data-act="go:${focus?'habit':'focus'}">${icon(focus?'target':'timer',17)}${focus?'习惯':'专注'}</button>`}

@@ -1,6 +1,6 @@
 # 习惯与健康后端交付记录
 
-本轮在原有 Daybook 服务内完成模型、迁移、判定、写入与读取。原审计和后续路线见[改造方案](habit-health-refactor-plan.md)。前端仅适配快捷喝水、提醒和软删除提示。新记录类型、关联管理、回收站等完整交互尚无页面。
+本轮在原有 Daybook 服务内完成模型、迁移、判定、写入与读取。原审计和后续路线见[改造方案](habit-health-refactor-plan.md)。后端阶段的变更及验证记录保留在下文。后续首页已接入打卡、健康原件和历史明细，详见[首页实施记录](habit-health-refactor-plan.md#93-首页实施记录)。
 
 ## 数据升级与回退
 
@@ -19,6 +19,17 @@
 使用原有同源请求，附 `X-Daybook: 1`，共享端另需配对授权。POST 使用 JSON。`GET /api/info` 新增 `habitHealthVersion=1`、`instance`、`habitToday`、`habitTimezone`。旧 `today` 仍是服务器日。习惯和健康接口的 `today` 按个人时区，日期用 YYYY-MM-DD，支持 1900 至 9998 年，范围含首尾。习惯 `weekStart=1` 表示周一。
 
 每个新动作使用不同 `requestId`（1–128 位英数字、点、下划线、冒号或短横线），带本库 `instance`。修改时携带当前 `id`、`version`。同号同内容先查回执，再查版本。原包重放不会再写记录，同号异内容、过期版本、实例不匹配返回 409。无效参数返回 400，资源缺失返回 404。收到 409 后重新读取核对，不能换号盲目覆盖。首次成功、请求回执和联动写在同一事务中。
+
+## 首页批量接口
+
+首页沿用 SQLite v8，无新增迁移。前后端一起更新。旧请求不带首页选项时保持原有响应。
+
+- `GET /api/tasks/habits?view=home&compact=1&instance=INSTANCE` 读取个人时区当天。可加 `date` 回看历史，`id` 同时读取所选习惯的目标版本、原始事件、月历和历史，`offset` 翻页。未选中的卡片省略详细统计、说明和提醒内容，打开详情后再编辑完整配置。
+- `home` 包含 `hour/clock`、`planned/done/remaining` 和整数百分比 `rate`。没有计划时返回 null。健康摘要 `health` 按当日汇总饮水、步数、运动和睡眠分钟，体重取当日最近一次。未测量返回 null，隐藏项按 `hidden` 排除。
+- `home.cards[习惯ID]` 返回连续值及单位、当日有效的健康关联、最近可撤销事件 ID 和 `days`。每卡 168 个自然日，从周一排到所选周的周日。日格含日期、状态、实际量、单位、是否记录及当日完成度。周目标的当日贡献与本周累计分开展示。
+- `POST /api/tasks/habits` 在原参数上增加 `home:true`，用 `detailId` 指明正在查看的习惯，列表传 0。服务端从写入事务的同一快照生成首页，视图参数不改变幂等指纹。失败时页面不预先增加进度。结果未知保留原请求号和内容，版本冲突改为重新读取。
+- 关联卡片通过 `POST /api/health` 写入原件。快捷饮水支持携带 `habitId/habitVersion`。当天直接累计且单位匹配的关联指标可用 `create` 携带日期、省略时刻，由服务端记时。成功后重新读取首页。若仅重读失败，重试只发 GET。关联日的编辑和撤销按原件 ID 与版本处理。
+- 睡眠可将 `endAt` 换为成对的 `endDate/endTime`，与 `date/time` 一样按个人时区解析。夏令时跳过或重复的本地时刻拒绝，需改用带偏移的明确时刻。睡眠仍按醒来日入账。
 
 ## 习惯接口
 
@@ -88,7 +99,7 @@
 ```
 
 - `create/update` 保存完整测量，更新带原 ID 和版本。可用带偏移、秒精度的 measuredAt，或个人时区 date 和 time。跳过的本地时刻拒绝，重复小时须明确偏移。仅修改数值时省略时间可保留原时刻。除用药计划外拒绝未来测量。
-- `sleep` 必填 endAt，按实际时差计算整分钟，归醒来日，拒绝时段重叠。未提供 measuredAt 时 date 和 time 表示起点。血压同时传 amount 和 secondary。用药使用 title、tag、time、done、remind，服用与提醒互斥。
+- `sleep` 需给出 endAt 或 endDate 与 endTime，按实际时差计算整分钟，归醒来日，拒绝时段重叠。未提供 measuredAt 时 date 和 time 表示起点。血压同时传 amount 和 secondary。用药使用 title、tag、time、done、remind，服用与提醒互斥。
 - `drink` 仅需实例、请求号、date 和正 amount。当天由服务端记时，历史保留日期。`delete` 使用 ID 和版本软删除。`read` 用同样的定位字段标读到期用药提醒，不增加原件版本。
 - `metric` 传完整 definition，含 code、name、unit、aggregation、hidden、minimum、maximum、trend、sortOrder。自定义支持 sum 或 measurement。新建不带版本，更新带顶层 version，单位和汇总方式不可原地改写。趋势可选 observe（默认）、higher、lower、range，range 需上下界。
 - `sum` 要求相同规范单位与可表示的千分精度，不进行跨单位换算。`exists` 以存在有效原件为一次，多次称重仍只贡献一次。用药、限制和戒除不自动关联。健康记录不另写手动事件。解除后旧日继续按历史链接派生。

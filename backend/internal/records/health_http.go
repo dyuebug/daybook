@@ -46,15 +46,18 @@ type healthRequest struct {
 	Secondary    *float64      `json:"secondary"`
 	MeasuredAt   *time.Time    `json:"measuredAt"`
 	EndAt        *time.Time    `json:"endAt"`
-	Date         string        `json:"date"`
-	Time         string        `json:"time"`
-	Title        string        `json:"title"`
-	Body         string        `json:"body"`
-	Tag          string        `json:"tag"`
-	Done         bool          `json:"done"`
-	Remind       bool          `json:"remind"`
-	Distance     float64       `json:"distance"`
-	Kcal         float64       `json:"kcal"`
+	// 省略新字段时保持旧请求的幂等指纹。
+	EndDate  *string `json:"endDate,omitempty"`
+	EndTime  *string `json:"endTime,omitempty"`
+	Date     string  `json:"date"`
+	Time     string  `json:"time"`
+	Title    string  `json:"title"`
+	Body     string  `json:"body"`
+	Tag      string  `json:"tag"`
+	Done     bool    `json:"done"`
+	Remind   bool    `json:"remind"`
+	Distance float64 `json:"distance"`
+	Kcal     float64 `json:"kcal"`
 }
 type healthEffects struct {
 	AffectedHabits []int64  `json:"affectedHabits"`
@@ -239,8 +242,16 @@ func (q healthRequest) save(tx *sql.Tx, now time.Time) (healthResult, error) {
 }
 
 func (q healthRequest) apply(tx *sql.Tx, now time.Time, out *healthResult) error {
-	if q.Action == "drink" {
-		return q.quickWater(tx, now, out)
+	if q.EndDate != nil || q.EndTime != nil {
+		if q.Action != "create" && q.Action != "update" || q.EndDate == nil || q.EndTime == nil || q.EndAt != nil ||
+			q.MeasuredAt == nil && (q.Date == "" || q.Time == "") {
+			return tasks.ErrInvalid
+		}
+		end, err := localMeasurementTime(*q.EndDate, *q.EndTime, now.Location(), "endAt")
+		if err != nil {
+			return err
+		}
+		q.EndAt = end
 	}
 	if q.Action == "metric" {
 		if q.Definition == nil || q.ID != 0 || q.HabitID != 0 || q.HabitVersion != 0 || q.Version < 0 {
@@ -253,10 +264,36 @@ func (q healthRequest) apply(tx *sql.Tx, now time.Time, out *healthResult) error
 	}
 	var old measurement
 	var err error
+	today := now.Format(time.DateOnly)
 	switch q.Action {
+	case "drink":
+		if q != (healthRequest{Action: "drink", Instance: q.Instance, RequestID: q.RequestID, Amount: q.Amount, Date: q.Date,
+			HabitID: q.HabitID, HabitVersion: q.HabitVersion}) || !ValidDate(q.Date) || q.Date > today {
+			return tasks.ErrInvalid
+		}
+		q.Metric, q.Title = "water", "喝水"
+		if q.Date == today {
+			at := now.Truncate(time.Second)
+			q.MeasuredAt = &at
+		}
 	case "create":
 		if q.ID != 0 || q.Version != 0 {
 			return tasks.ErrInvalid
+		}
+		if q.HabitID != 0 && q.Date == today && q.Time == "" && q.MeasuredAt == nil {
+			// 只为当天直接累计的卡片补时，不能把运动分钟误填给距离或能量关联。
+			var quick bool
+			err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM habit_health_links l JOIN health_metrics m ON m.code=l.metric
+				WHERE l.record_id=? AND l.metric=? AND l.mode='sum' AND m.aggregation='sum'
+				AND l.valid_from<=? AND (l.valid_until IS NULL OR l.valid_until>?))`, q.HabitID, q.Metric, today, today).Scan(&quick)
+			if err != nil {
+				return err
+			}
+			if !quick {
+				return tasks.ErrInvalid
+			}
+			at := now.Truncate(time.Second)
+			q.MeasuredAt = &at
 		}
 	case "update", "delete", "read":
 		if q.ID <= 0 || q.Version <= 0 || q.HabitID != 0 {
@@ -300,7 +337,12 @@ func (q healthRequest) apply(tx *sql.Tx, now time.Time, out *healthResult) error
 	} else if x.Metric != "sleep" && x.Metric != "med" {
 		return tasks.ErrInvalid
 	}
-	if err = x.validateMeasurement(tx, old, now, false); err != nil {
+	// 历史快捷饮水只知道日期，不伪造时刻，保留原接口的日期精度。
+	dateOnly := q.Action == "drink" && q.Date != today
+	if dateOnly {
+		x.Timezone = now.Location().String()
+	}
+	if err = x.validateMeasurement(tx, old, now, dateOnly); err != nil {
 		return err
 	}
 	if q.HabitID != 0 {

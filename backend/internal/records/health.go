@@ -77,7 +77,23 @@ func measurementByID(tx *sql.Tx, id int64) (measurement, error) {
 	return rows[0], nil
 }
 
-// 新接口必须提供真实测量时刻。回拨小时内日期+时分不唯一，改用带偏移的时间。
+// 起止时刻使用同一套个人时区规则。旧接口保留首次出现的时刻。
+func localMeasurementTime(day, clock string, loc *time.Location, offsetField string) (*time.Time, error) {
+	t, err := tasks.TimePoint(day, clock, loc)
+	if err != nil {
+		return nil, err
+	}
+	// TimePoint 统一取第一次出现的时刻，只需检查下一次回拨。
+	if _, next := t.ZoneBounds(); offsetField != "" && !next.IsZero() {
+		_, before := t.Zone()
+		_, after := next.Zone()
+		if before > after && !t.Add(time.Duration(before-after)*time.Second).Before(next) {
+			return nil, errors.New("该时刻重复，请提供带时区偏移的 " + offsetField)
+		}
+	}
+	return &t, nil
+}
+
 func (x *measurement) resolveTime(tx *sql.Tx, now time.Time, legacy bool) error {
 	loc := now.Location()
 	localStart := x.MeasuredAt == nil
@@ -85,19 +101,15 @@ func (x *measurement) resolveTime(tx *sql.Tx, now time.Time, legacy bool) error 
 		if legacy && x.Time == "" {
 			return nil
 		}
-		t, err := tasks.TimePoint(x.Date, x.Time, loc)
+		field := "measuredAt"
+		if legacy {
+			field = ""
+		}
+		t, err := localMeasurementTime(x.Date, x.Time, loc, field)
 		if err != nil {
 			return err
 		}
-		// TimePoint 统一取第一次出现的时刻，只需检查下一次回拨。
-		if _, next := t.ZoneBounds(); !legacy && !next.IsZero() {
-			_, before := t.Zone()
-			_, after := next.Zone()
-			if before > after && !t.Add(time.Duration(before-after)*time.Second).Before(next) {
-				return errors.New("该时刻重复，请提供带时区偏移的 measuredAt")
-			}
-		}
-		x.MeasuredAt = &t
+		x.MeasuredAt = t
 	}
 	at := x.MeasuredAt.In(loc)
 	if !ValidDate(at.Format(time.DateOnly)) || at.Nanosecond() != 0 {
@@ -141,6 +153,10 @@ func (x *measurement) sameTime(old measurement, legacy bool) bool {
 	}
 	if legacy {
 		return x.Date == old.Date && x.Time == old.Time
+	}
+	// 传入结束时刻时，未带偏移的 date/time 表示起点，不能与原件的结束时分比较。
+	if x.Metric == "sleep" && x.EndAt != nil && x.MeasuredAt == nil && (x.Date != "" || x.Time != "") {
+		return false
 	}
 	if x.MeasuredAt != nil && (old.MeasuredAt == nil || !x.MeasuredAt.Equal(*old.MeasuredAt)) {
 		return false
@@ -250,25 +266,4 @@ func removeMeasurement(tx *sql.Tx, old measurement, now time.Time) ([]int64, err
 		return nil, err
 	}
 	return refreshMeasurements(tx, old.Metric, "", old.Date, now)
-}
-
-// 快捷喝水按选择日入账。历史补录只知道日期，不能用服务器此刻伪造测量时间。
-func (q healthRequest) quickWater(tx *sql.Tx, now time.Time, out *healthResult) error {
-	today := now.Format(time.DateOnly)
-	if q != (healthRequest{Action: "drink", Instance: q.Instance, RequestID: q.RequestID, Amount: q.Amount, Date: q.Date}) || q.Amount == nil || !ValidDate(q.Date) || q.Date > today {
-		return tasks.ErrInvalid
-	}
-	x := measurement{Record: Record{Title: "喝水", Date: q.Date, Amount: *q.Amount}, Metric: "water", Timezone: now.Location().String()}
-	if q.Date == today {
-		at := now.Truncate(time.Second)
-		x.MeasuredAt = &at
-	}
-	if err := x.validateMeasurement(tx, measurement{}, now, q.Date != today); err != nil {
-		return err
-	}
-	var err error
-	out.AffectedDates = []string{x.Date}
-	out.AffectedHabits, err = storeMeasurement(tx, &x, measurement{}, now)
-	out.ID, out.Version = x.ID, x.Version
-	return err
 }

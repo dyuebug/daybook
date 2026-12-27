@@ -13,6 +13,9 @@
 @import './focus.css';
 @import './habits.css';
 @import './efficiency.css';
+@import './habit-home.css';
+@import './habits-form.css';
+@import './habit-measurements.css';
 @import './ai.css';
 
 /* 只在待办工作区收窄全局导航。其他页面继续使用日序原有外壳。 */

@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"daybook/backend/internal/records"
 	"daybook/backend/internal/storage"
@@ -304,4 +305,107 @@ func TestHealthQuickWaterAndTrend(t *testing.T) {
 	a.post(200, "trend", m)
 	a.number(1, "SELECT count(*) FROM health_metrics WHERE trend='lower' AND sort_order=3")
 	a.post(400, "range", strings.Replace(m, "lower", "range", 1))
+}
+
+func TestHealthLocalSleepInterval(t *testing.T) {
+	a := newHealthAPI(t)
+	if err := tasks.SetTimezone(a.db, "America/New_York"); err != nil {
+		t.Fatal(err)
+	}
+	start := `"action":"create","metric":"sleep","date":"2024-03-09","time":"23:00"`
+	end := `,"endDate":"2024-03-10","endTime":"07:00"`
+	for i, fields := range []string{
+		start + `,"endDate":"2024-03-10"`,
+		start + `,"endTime":"07:00"`,
+		start + end + `,"endAt":"2024-03-10T07:00:00-04:00"`,
+		start + `,"endDate":"2024-03-10","endTime":"02:15"`,
+		`"action":"create","metric":"sleep","date":"2024-11-02","time":"23:00","endDate":"2024-11-03","endTime":"01:30"`,
+		`"action":"create","metric":"sleep","date":"2024-03-09"` + end,
+		`"action":"create","metric":"steps","amount":100,"date":"2024-03-09","time":"23:00"` + end,
+	} {
+		a.post(400, fmt.Sprintf("invalid-%d", i), fields)
+	}
+	a.number(0, "SELECT count(*) FROM health_details")
+	x := a.post(200, "interval", start+end)
+	if x.Item.Date != "2024-03-10" || x.Item.Time != "07:00" || x.Item.Amount != 420 ||
+		x.Item.MeasuredAt != "2024-03-10T04:00:00Z" || x.Item.EndAt != "2024-03-10T11:00:00Z" {
+		t.Fatalf("spring interval %+v", x)
+	}
+	if !a.post(200, "interval", start+end).Replayed {
+		t.Fatal("interval was not replayed")
+	}
+	a.post(409, "interval", start+strings.Replace(end, "07:00", "08:00", 1))
+	edit := fmt.Sprintf(`"action":"update","id":%d,"version":1`, x.ID)
+	a.post(400, "empty", edit+`,"date":"2024-03-10","time":"07:00"`+end)
+	y := a.post(200, "edit", edit+`,"date":"2024-11-02","time":"23:00","endDate":"2024-11-03","endTime":"07:00"`)
+	if y.Item.Amount != 540 || y.Item.Version != 2 || strings.Join(y.AffectedDates, ",") != "2024-03-10,2024-11-03" {
+		t.Fatalf("fall interval %+v", y)
+	}
+}
+
+func TestHealthLinkedQuickWater(t *testing.T) {
+	a := newHealthAPI(t)
+	h := testutil.Save(t, a.db, records.Record{Kind: "habit", Title: "饮水", Date: "2024-02-01"})
+	if _, err := a.db.Exec(`UPDATE habit_goals SET kind='quantity',unit='mL',target=2000000 WHERE record_id=?;
+		INSERT INTO habit_health_links(record_id,valid_from,valid_until,metric,mode) VALUES(?,'2024-02-10','2024-03-01','water','sum')`, h.ID, h.ID); err != nil {
+		t.Fatal(err)
+	}
+	base := `"action":"drink","amount":250,"date":"2024-02-29"`
+	fields := base + fmt.Sprintf(`,"habitId":%d,"habitVersion":1`, h.ID)
+	a.post(400, "no-version", base+fmt.Sprintf(`,"habitId":%d`, h.ID))
+	a.post(400, "no-id", base+`,"habitVersion":1`)
+	a.post(400, "expired", strings.Replace(fields, "2024-02-29", "2024-03-01", 1))
+	a.post(400, "before", strings.Replace(fields, "2024-02-29", "2024-02-09", 1))
+	a.post(400, "extra", fields+`,"time":"10:00"`)
+	w := a.post(200, "cup", fields)
+	if w.Item.MeasuredAt != "" || w.Item.Time != "" || w.Item.Date != "2024-02-29" || len(w.AffectedHabits) != 1 || w.AffectedHabits[0] != h.ID {
+		t.Fatalf("historical linked water %+v", w)
+	}
+	if retry := a.post(200, "cup", fields); !retry.Replayed || retry.ID != w.ID {
+		t.Fatal(retry)
+	}
+	a.post(409, "stale", fields)
+	a.number(1, "SELECT count(*) FROM health_details WHERE metric='water'")
+	a.number(250000, "SELECT amount FROM habit_entries WHERE record_id=? AND date='2024-02-29'", h.ID)
+	a.number(0, "SELECT count(*) FROM habit_events WHERE record_id=?", h.ID)
+}
+
+func TestHealthLinkedQuickSum(t *testing.T) {
+	a := newHealthAPI(t)
+	// 选择远离午夜的个人时区，避免测试横跨两天。
+	zone := "Asia/Shanghai"
+	if hour := time.Now().UTC().Hour(); hour == 15 || hour == 16 {
+		zone = "UTC"
+		if err := tasks.SetTimezone(a.db, zone); err != nil {
+			t.Fatal(err)
+		}
+	}
+	loc, err := time.LoadLocation(zone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().In(loc)
+	today, yesterday := now.Format(time.DateOnly), now.AddDate(0, 0, -1).Format(time.DateOnly)
+	h := testutil.Save(t, a.db, records.Record{Kind: "habit", Title: "步数", Date: yesterday})
+	if _, err := a.db.Exec(`UPDATE habit_goals SET kind='quantity',unit='步',target=1000000 WHERE record_id=?;
+		INSERT INTO habit_health_links(record_id,valid_from,metric,mode) VALUES(?,?,'steps','sum')`, h.ID, h.ID, yesterday); err != nil {
+		t.Fatal(err)
+	}
+	base := fmt.Sprintf(`"action":"create","metric":"steps","date":%q,"amount":150`, today)
+	fields := base + fmt.Sprintf(`,"habitId":%d,"habitVersion":1`, h.ID)
+	a.post(400, "unlinked", base)
+	a.post(400, "wrong-metric", strings.Replace(fields, "steps", "sport", 1))
+	a.post(400, "history", strings.Replace(fields, today, yesterday, 1))
+	a.post(400, "wrong-drink", fmt.Sprintf(`"action":"drink","amount":250,"date":%q,"habitId":%d,"habitVersion":1`, today, h.ID))
+	x := a.post(200, "walk", fields)
+	at, err := time.Parse(time.RFC3339, x.Item.MeasuredAt)
+	if err != nil || at.Unix() < now.Unix() || at.After(time.Now()) || x.Item.Date != today || x.Item.Time != at.In(loc).Format("15:04") || x.Item.Timezone != zone {
+		t.Fatalf("current stamp %+v, %v", x, err)
+	}
+	if !a.post(200, "walk", fields).Replayed {
+		t.Fatal("quick action was not replayed")
+	}
+	a.post(409, "stale", fields)
+	a.number(150000, "SELECT amount FROM habit_entries WHERE record_id=? AND date=?", h.ID, today)
+	a.number(1, "SELECT count(*) FROM health_details")
 }

@@ -1,0 +1,31 @@
+#th-dialog :is(.th-measure,.th-measure-editor) {
+  display:grid;
+  gap:12px;
+  grid-template-columns:minmax(0,1fr);
+  overflow-wrap:anywhere;
+}
+#th-dialog .th-measure-editor { scroll-margin-top:8px; }
+#th-dialog .th-measure-list:empty { display:none; }
+#th-dialog .th-measure-row {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) auto auto;
+  align-items:center;
+  gap:4px;
+  padding:8px 4px 8px 10px;
+  border-top:1px solid var(--line);
+}
+#th-dialog .th-measure-row[data-editing] {
+  background:var(--light);
+  border-radius:10px;
+  border-color:transparent;
+}
+#th-dialog .th-measure-row small {
+  display:-webkit-box;
+  -webkit-box-orient:vertical;
+  -webkit-line-clamp:2;
+  overflow:hidden;
+  line-height:1.5;
+  margin-top:3px;
+}
+#tasks #th-dialog [data-measure] { color:var(--green); }
+#tasks #th-dialog [data-measure=delete] { color:var(--tk-red); }

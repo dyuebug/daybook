@@ -12,6 +12,7 @@ import (
 )
 
 type habitResult struct {
+	Home         *habitHome         `json:"home,omitempty"`
 	WeekStart    int                `json:"weekStart"`
 	Timezone     string             `json:"timezone"`
 	Categories   []string           `json:"categories"`
@@ -49,7 +50,8 @@ func habitHTTP(db *sql.DB, w http.ResponseWriter, r *http.Request, now time.Time
 				category, categoryFilter = vals[0], true
 			case "view":
 				view = vals[0]
-				if view != "day" && view != "trash" {
+				req.Home = view == "home"
+				if !req.Home && view != "day" && view != "trash" {
 					return nil, ErrInvalid
 				}
 			case "instance":
@@ -92,7 +94,10 @@ func habitHTTP(db *sql.DB, w http.ResponseWriter, r *http.Request, now time.Time
 	if view == "day" && req.ID <= 0 || view == "trash" && (req.ID != 0 || notices) || req.Date != "" && !ValidDate(req.Date) || req.Offset < 0 || req.Offset > 10000000 || req.DetailID != nil && *req.DetailID < 0 {
 		return nil, ErrInvalid
 	}
-	return transaction(db, func(tx *sql.Tx) (any, error) {
+	if req.Home && notices {
+		return nil, ErrInvalid
+	}
+	response, err := transaction(db, func(tx *sql.Tx) (any, error) {
 		instance, err := instanceID(tx)
 		if err != nil {
 			return nil, err
@@ -117,11 +122,11 @@ func habitHTTP(db *sql.DB, w http.ResponseWriter, r *http.Request, now time.Time
 			req.Date = habitISO(now)
 		}
 		opt := habitRead{today: habitISO(now), detailID: req.ID}
-		if compact && view != "day" {
+		if compact && view != "day" && !req.Home {
 			opt.compactDate = req.Date
-			if req.DetailID != nil {
-				opt.detailID = *req.DetailID
-			}
+		}
+		if req.DetailID != nil {
+			opt.detailID = *req.DetailID
 		}
 		var selectedID int64
 		if view == "day" {
@@ -146,7 +151,10 @@ func habitHTTP(db *sql.DB, w http.ResponseWriter, r *http.Request, now time.Time
 			}
 			result.Items = append(result.Items, h)
 			h.Day = h.day(req.Date)
-			if !compact || h.ID == opt.detailID {
+			if req.Home && h.ID != opt.detailID {
+				// 只在打开详情时下发习惯说明和提醒，卡片不带整段历史备注。
+				h.Description, h.Reminders = "", []habitReminder{}
+			} else if !compact || h.ID == opt.detailID {
 				stats := h.stats(req.Date, result.Today)
 				h.Stats = &stats
 			}
@@ -162,8 +170,19 @@ func habitHTTP(db *sql.DB, w http.ResponseWriter, r *http.Request, now time.Time
 		if req.ID != 0 && r.Method != http.MethodPost && len(result.Month) == 0 {
 			return nil, ErrNotFound
 		}
+		if req.Home {
+			result.Home, err = readHabitHome(tx, result.Date, now)
+			if err != nil {
+				return nil, err
+			}
+		}
 		return result, nil
 	})
+	// 从同一个事务快照计算热力图和连续统计，避免长期占用单连接。
+	if result, ok := response.(habitResult); ok && result.Home != nil {
+		result.Home.populate(result)
+	}
+	return response, err
 }
 
 type habitGoalVersion struct {

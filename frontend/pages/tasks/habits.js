@@ -1,19 +1,29 @@
-import { add } from '../../shared/dates.js'
 import { esc } from '../../shared/ui.js'
 import { requestId } from './drafts.js'
 import { message } from './store.js'
 import { refreshNotices } from './notices.js'
 import { advance } from './calendar-time.js'
-import { habitList, habitDetail, button } from './habits-view.js'
+import { healthRequest, measurements, measurementAction, measurementBody } from './habit-measurements.js'
+import { createHome, isBinary } from './habit-home.js'
+import { habitDetail, button } from './habits-view.js'
 import { definition, entry, readDefinition, reminder, syncGoal } from './habits-form.js'
 
 const success = {
   create:'已新建习惯', update:'已保存习惯', archive:'已归档', restore:'已恢复', delete:'已删除习惯',
+  editEvent:'已修改记录', revokeEvent:'已撤销记录', confirm:'已确认零值', pause:'已暂停', resume:'已继续',
   up:'已调整顺序', down:'已调整顺序', check:'已打卡', set:'已保存记录', cancel:'已取消打卡',
 }
 
 export function createHabits(host,{store,signal,layer,toast,openTask}) {
   const m = store.model
+  const root = host.closest('#tasks')
+  root.classList.add('hh-page')
+  const heading = root.querySelector('.te-heading')
+  heading.insertAdjacentHTML('beforeend',button('add','新建习惯','plus','id="th-add" hidden'))
+  const addButton = heading.querySelector('#th-add')
+  addButton.addEventListener('click',()=>{
+    if (data && !loading && !writing && !retry) edit('add')
+  },{signal})
   host.classList.add('th-habits')
   host.innerHTML = '<div class="th-status" role="status" hidden></div>'+
     '<div class="th-grid"><div class="th-list"></div><aside id="th-details" tabindex="-1" hidden></aside></div>'+
@@ -21,6 +31,8 @@ export function createHabits(host,{store,signal,layer,toast,openTask}) {
   const find = selector => host.querySelector(selector)
   const dialog = find('#th-dialog'), list = find('.th-list'), panel = find('#th-details')
   const status = find('.th-status'), grid = find('.th-grid')
+  const home = createHome(list,host,signal)
+  let filter = 'all', category = '', scroll = 0, returnDate = '', returnCell = ''
   let active = false, archived = false, data, selected = 0, offset = 0
   let loading, writing = false, lastCheck, retry, dirty = false, composing = false, editing
   const item = id => data?.items.find(h=>h.id===id)
@@ -37,8 +49,7 @@ export function createHabits(host,{store,signal,layer,toast,openTask}) {
     const row = focus?.closest('[data-th-id]')?.dataset.thId
     const target = focus?.dataset.th
     grid.classList.toggle('th-open',!!h)
-    const html = habitList(data,selected,archived)
-    if (list._html!==html) list.innerHTML = list._html = html
+    home.render(data,selected,archived,filter,category)
     panel.hidden = !h
     const detail = h ? habitDetail(data,h,m.items,offset) : ''
     if (panel._html!==detail) panel.innerHTML = panel._html = detail
@@ -51,7 +62,10 @@ export function createHabits(host,{store,signal,layer,toast,openTask}) {
 
   function apply(out,id,page=0) {
     if (out.instance!==m.instance) throw Object.assign(new Error('数据目录已切换，请重新加载'),{status:409})
+    if (!out.home) throw Object.assign(new Error('请更新配套的习惯服务后重试'),{status:400})
     data = out
+    if (category && !data.categories?.includes(category.slice(1))) category = ''
+    addButton.hidden = false
     data.items ||= []
     const h = item(id)
     selected = h?.id || 0
@@ -61,20 +75,25 @@ export function createHabits(host,{store,signal,layer,toast,openTask}) {
     paint()
   }
 
-  async function load(date='',id=selected,page=0,focus=false) {
-    if (!active || writing || retry || dialog.open || !m.instance) return
-    const params = new URLSearchParams({instance:m.instance,compact:1})
+  function homePath(date,id,page) {
+    const params = new URLSearchParams({instance:m.instance,compact:1,view:'home'})
     if (date) params.set('date',date)
     if (id) params.set('id',id)
     if (page) params.set('offset',page)
-    if (loading?.key===String(params)) return
+    return '/habits?'+params
+  }
+
+  async function load(date='',id=selected,page=0,focus=false) {
+    if (!active || writing || retry || dialog.open || !m.instance) return
+    const path = homePath(date,id,page)
+    if (loading?.key===path) return
     loading?.abort()
     const ctl = loading = new AbortController()
-    ctl.key = String(params)
+    ctl.key = path
     grid.setAttribute('aria-busy','true')
     if (!data) notify('正在读取习惯…')
     try {
-      const result = await store.request('/habits?'+params,undefined,ctl.signal)
+      const result = await store.request(path,undefined,ctl.signal)
       if (loading!==ctl || !active || signal.aborted) return
       apply(result,id,page)
       if (focus && selected) {
@@ -87,7 +106,7 @@ export function createHabits(host,{store,signal,layer,toast,openTask}) {
           toast('该习惯已不存在，已返回习惯列表')
           return load(date,0)
         }
-        notify(message(err),button('retry','重试'))
+        notify(navigator.onLine ? message(err) : '网络已断开，连接后重试',button('retry','重试'))
         if (find('#th-date')) find('#th-date').value = data.date
         status.retry = ()=>load(date,id,page,focus)
       }
@@ -100,7 +119,7 @@ export function createHabits(host,{store,signal,layer,toast,openTask}) {
   }
   // 窗口重新激活或定时刷新不能抢占正在进行的日期、详情、历史分页请求。
   const refresh = () => {
-    if (loading) return
+    if (loading || !navigator.onLine) return
     if (!data) return status.retry?.()
     return load(data.date===data.today ? '' : data.date,selected,offset)
   }
@@ -110,45 +129,75 @@ export function createHabits(host,{store,signal,layer,toast,openTask}) {
     el.textContent = text
     if (text) el.scrollIntoView({block:'nearest'})
   }
+  window.addEventListener('offline',()=>{
+    if (!retry && !writing) {
+      notify('网络已断开，恢复连接后将同步')
+      if (dialog.open) report('网络已断开，请连接后保存')
+    }
+  },{signal})
+  window.addEventListener('online',()=>{
+    if (!retry && !writing && !loading) {
+      notify()
+      if (dialog.open) report('')
+      else refresh()
+    }
+  },{signal})
+
   // 保存结果未知时保留原参数和请求号，禁止改写或叠加另一笔记录。
   async function write(action,h,values={}) {
     if (!active || writing || loading || signal.aborted) return
+    if (!navigator.onLine) {
+      const text = '网络已断开，请连接后保存'
+      if (dialog.open) report(text)
+      else if (!retry) notify(text)
+      return
+    }
+    const health = retry?.health ?? (action==='health')
     const detailId = ['archive','delete','restore','create'].includes(action) ? 0 : selected
-    const body = retry || {
-      instance:m.instance,requestId:requestId(),action,date:data.date,...values,
+    const body = retry?.body || (health ? {instance:m.instance,requestId:requestId(),...values} : {
+      instance:m.instance,requestId:requestId(),action,date:data.date,...values,home:true,
       detailId,offset:detailId && detailId!==h?.id ? offset : 0,
       ...(h ? {id:h.id,version:h.version} : {}),
-    }
+    })
+    let saved = retry?.saved || false
     const form = dialog.open ? dialog.querySelector('form') : null
     writing = true
     grid.setAttribute('aria-busy','true')
     if (form) { form.inert = true; report('正在保存…') }
     else notify('正在保存…')
     try {
-      const result = await store.request('/habits',body)
+      if (health && !saved) {
+        await healthRequest('health',body,signal)
+        saved = true
+      }
+      const result = health ? await store.request(homePath(data.date,selected,0),undefined,signal)
+                            : await store.request('/habits',body)
       if (signal.aborted) return
+      if (!health && ['create','restore'].includes(body.action)) {
+        archived = false
+        filter = 'all'
+        category = ''
+      }
+      apply(result,health?selected:body.detailId,health?0:body.offset)
       retry = null
       dirty = false
-      if (body.action==='create' || body.action==='restore') archived = false
       if (form) dialog.close()
-      // 写回在同一事务中读取已打开习惯的明细，无需拼接旧版本或额外请求。
-      apply(result,body.detailId,body.offset)
       refreshNotices()
-      toast(success[body.action])
+      toast(health ? body.action==='delete'?'已撤销测量':'已保存测量' : success[body.action])
     } catch(err) {
       if (signal.aborted) return
-      const failed = !err.status || err.status>=500 || err.status===408
-      retry = failed ? body : null
-      const conflict = [404,409].includes(err.status)
-      const text = failed ? '保存结果尚未确认，请重试核对' : conflict ? '习惯已变化，请关闭并刷新后核对' : message(err)
+      const failed = saved || !err.status || err.status>=500 || err.status===408
+      retry = failed ? {health,body,saved} : null
+      const conflict = !saved && [404,409].includes(err.status)
+      const text = saved ? '测量已保存，请重新读取首页' : failed ? '保存结果尚未确认，请重试核对' : conflict ? (form?'记录已变化，请关闭并重新核对':'记录已变化，请刷新后核对') : message(err)
       if (form) {
         form.querySelector('fieldset').disabled = failed
-        form.querySelector('.primary').textContent = failed ? '重试保存' : '保存'
+        form.querySelector('.primary').textContent = saved ? '重新读取' : failed ? '重试保存' : '保存'
         form.querySelector('.primary').disabled = conflict
         report(text)
       } else {
         status.retry = failed ? ()=>write() : refresh
-        notify(text,button('retry',failed?'重试保存':'刷新')+(failed?button('verify','重新核对'):''))
+        notify(text,button('retry',saved?'重新读取':failed?'重试保存':'刷新')+(failed&&!saved?button('verify','重新核对'):''))
       }
     } finally {
       writing = false
@@ -172,17 +221,46 @@ export function createHabits(host,{store,signal,layer,toast,openTask}) {
     if (dialog.open) layer.filterOpen(layer.navMode.matches)
   },{signal})
 
-  function edit(action,h) {
+  async function measure(metric,h) {
+    const ctl = loading = new AbortController()
+    grid.setAttribute('aria-busy','true')
+    notify('正在读取测量记录…')
+    try {
+      const fields = await measurements(data,metric,ctl.signal,h)
+      if (ctl!==loading || signal.aborted) return
+      notify()
+      edit('health',h,null,fields)
+    } catch(err) {
+      if (ctl!==loading || signal.aborted) return
+      notify(message(err),button('retry','重新读取'))
+      status.retry = ()=>measure(metric,h)
+    } finally {
+      if (ctl===loading) {
+        loading = null
+        grid.removeAttribute('aria-busy')
+      }
+    }
+  }
+
+  function edit(action,h,event,health) {
     if (dialog.open) return
-    const record = action==='entry'
-    const title = record ? '记录打卡' : h?'编辑习惯':'新建习惯'
-    editing = {record,h}
+    const record = action==='entry' || !!event
+    const title = health?'健康记录':event?'修改这笔记录':record ? '记录打卡' : h?'编辑习惯':'新建习惯'
+    editing = {record,h,event,health:!!health}
     dirty = composing = false
     dialog.innerHTML = '<div class="th-line"><h2 id="th-title">'+title+'</h2>'+button('close','关闭','x')+
-      '</div><form><fieldset>'+(record?entry(h):definition(h,m.items,data.date))+
+      '</div><form><fieldset>'+(health || (record?entry(h):definition(h,m.items,data.date,data.items)))+
       '</fieldset><output role="alert"></output><div class="th-line">'+button('close','取消')+
       '<button type="submit" class="primary">保存</button></div></form>'
-    if (!record) syncGoal(dialog.querySelector('form'))
+    const form = dialog.querySelector('form')
+    if (!record && !health) syncGoal(form)
+    if (event) {
+      const f = form.elements
+      f.action.disabled = true
+      if (f.action.closest('label')) f.action.closest('label').hidden = true
+      f.amount.value = event.amount
+      f.note.value = event.note
+    }
     dialog.showModal()
     layer.filterOpen(true)
     fit()
@@ -194,14 +272,24 @@ export function createHabits(host,{store,signal,layer,toast,openTask}) {
   })
   dialog.addEventListener('change',event=>{
     const f = event.target.form
-    if (event.target.name==='kind') syncGoal(f)
+    if (['kind','recordType','icon','color','startDate'].includes(event.target.name) && !editing.health) syncGoal(f,event.target.name)
     if (event.target.name==='action' && !editing.amountEdited) {
       const amount = f.elements.amount
-      amount.value = event.target.value==='check' ? '1' : amount.defaultValue
+      amount.value = event.target.value==='check' ? String(editing.h.step||1) : amount.defaultValue
     }
   })
   dialog.addEventListener('click',event=>{
     if (writing) return
+    const measureButton = event.target.closest('[data-measure]')
+    if (measureButton && !retry) {
+      try {
+        const body = measurementAction(dialog.querySelector('form'),measureButton)
+        dirty = [...dialog.querySelectorAll('.th-measure-editor input,.th-measure-editor textarea')].some(el=>el.value!==el.defaultValue)
+        report('')
+        if (body && confirm((dirty?'放弃当前修改并':'')+'撤销这笔健康记录？关联习惯会同步更新。')) return write('health',null,body)
+      } catch(err) { report(err.message) }
+      return
+    }
     const el = event.target.closest('[data-th]')
     const action = el?.dataset.th
     if (action==='close') return dialog.close()
@@ -226,6 +314,12 @@ export function createHabits(host,{store,signal,layer,toast,openTask}) {
     const {record,h} = editing
     const f = e.target.elements
     try {
+      if (editing.health) return write('health',null,measurementBody(e.target))
+      if (editing.event) {
+        const values = {eventId:editing.event.id,amount:+f.amount.value}
+        if (f.note.value!==editing.event.note) values.note = f.note.value.trim()
+        return write('editEvent',h,values)
+      }
       if (record) return write(f.action.value,h,{amount:+f.amount.value,note:f.note.value.trim()})
       return write(h?'update':'create',h,{habit:readDefinition(e.target)})
     } catch(err) { report(err.message) }
@@ -233,7 +327,7 @@ export function createHabits(host,{store,signal,layer,toast,openTask}) {
   dialog.addEventListener('cancel',e=>{ if (writing || composing) e.preventDefault() })
   dialog.addEventListener('close',()=>{
     if (dialog.open || signal.aborted) return
-    if (writing || ((dirty || retry) && !confirm(retry?'保存结果未知，关闭并刷新核对？':'放弃未保存的修改？'))) {
+    if (writing || ((dirty || retry) && !confirm(retry?.saved?'已保存测量，关闭并重新读取？':retry?'保存结果未知，关闭并刷新核对？':'放弃未保存的修改？'))) {
       dialog.showModal()
       layer.filterOpen(true)
       return fit()
@@ -246,6 +340,10 @@ export function createHabits(host,{store,signal,layer,toast,openTask}) {
   })
 
   host.addEventListener('change',e=>{
+    if (e.target.id==='hh-category') {
+      category = e.target.value
+      return paint()
+    }
     if (e.target.id!=='th-date') return
     if (e.target.value && e.target.validity.valid && !writing && !retry) {
       const date = e.target.value
@@ -254,18 +352,38 @@ export function createHabits(host,{store,signal,layer,toast,openTask}) {
     }
     else e.target.value = data.date
   })
+  function openDetail(h,date,cell='') {
+    if (!selected) {
+      scroll = host.scrollTop
+      returnCell = cell
+      returnDate = data.date===data.today?'':data.date
+    }
+    return load(date,h.id,0,true)
+  }
+
+  async function back(h) {
+    if (data.date!==(returnDate||data.today)) await load(returnDate,0)
+    else {
+      selected = 0
+      paint()
+    }
+    if (selected || signal.aborted) return
+    host.scrollTop = scroll
+    home.restoreFocus(h.id,returnCell)
+  }
+
   host.addEventListener('click',e=>{
     const el = e.target.closest('button')
     if (!el || dialog.contains(el) || writing) return
     const action = el.dataset.th
-    if (action==='retry') return status.retry?.()
+    if (action==='retry' && !loading) return status.retry?.()
     if (action==='verify') { retry = null; return refresh() }
     if (!data || loading || retry) return
     const h = item(+(el.closest('[data-th-id]')?.dataset.thId || selected))
+    const info = h && data.home.cards[h.id]
+    if (el.dataset.heatDate) return openDetail(h,el.dataset.heatDate,el.dataset.heatDate)
     if (el.dataset.thDay) return load(el.dataset.thDay,selected,offset)
     switch(action) {
-      case 'prev': return load(add(data.date,-1))
-      case 'next': return load(add(data.date,1))
       case 'today': return load()
       case 'prev-month': return load(advance('month',data.date,-1))
       case 'next-month': {
@@ -274,31 +392,55 @@ export function createHabits(host,{store,signal,layer,toast,openTask}) {
       }
       case 'older': return load(data.date,selected,offset+50)
       case 'newer': return load(data.date,selected,Math.max(0,offset-50))
-      case 'open': return load(data.date,h.id,0,true)
-      case 'back':
-        selected = 0
-        paint()
-        host.scrollTop = 0
-        list.querySelector('[data-th-id="'+h.id+'"] [data-th=open]')?.focus()
-        return
+      case 'open':
+      case 'manage': return openDetail(h,data.date)
+      case 'back': return back(h)
+      case 'reset':
+        category = ''
+        filter = 'all'
+        return paint()
+      case 'filter':
+        filter = el.dataset.filter
+        return paint()
       case 'archived':
         archived = !archived
         selected = 0
         return paint()
       case 'add': return edit(action)
-      case 'edit':
-      case 'entry': return edit(action,h)
+      case 'edit': return edit(action,h)
+      case 'health': return measure(el.dataset.metric)
+      case 'entry':
+      case 'review': return info.link ? measure(info.link.metric,h) : edit('entry',h)
+      case 'editEvent': return edit(action,h,data.events.find(v=>v.id===+el.dataset.event))
+      case 'undo':
+      case 'revokeEvent': {
+        if (info.link) return measure(info.link.metric,h)
+        const eventId = +el.dataset.event || info.lastEventId
+        if (eventId && confirm('撤销「'+h.name+'」在 '+data.date+' 的这笔记录？'))
+          return write('revokeEvent',h,{eventId})
+        return
+      }
       case 'task': return openTask(h.taskId)
       case 'check':
         if (lastCheck?.id===h.id && lastCheck.date===data.date && performance.now()-lastCheck.at<550) return
         lastCheck = {id:h.id,date:data.date,at:performance.now()}
-        return write(action,h,{amount:1})
+        if (info.link) {
+          const {metric,mode} = info.link
+          if (mode==='exists' || ['sleep','distance','kcal'].includes(metric) || data.date!==data.today)
+            return measure(metric,h)
+          return write('health',h,{action:metric==='water'?'drink':'create',...(metric==='water'?{}:{metric}),
+            date:data.date,habitId:h.id,habitVersion:h.version,amount:h.step||1})
+        }
+        return write(action,h,{amount:isBinary(h.day.goal)?1:h.step||1})
       case 'cancel':
         if (confirm('取消 '+data.date+' 的全部打卡及备注？')) return write(action,h)
         return
       case 'delete':
         if (confirm('删除「'+h.name+'」？打卡历史会保留。')) return write(action,h)
         return
+      case 'pause':
+      case 'resume':
+      case 'confirm':
       case 'up':
       case 'down':
       case 'archive':

@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 154" fill="none">
+  <defs>
+    <linearGradient id="far" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#85cdc3"/><stop offset="1" stop-color="#d5eee2"/>
+    </linearGradient>
+    <linearGradient id="land">
+      <stop stop-color="#279e86" stop-opacity=".1"/><stop offset="1" stop-color="#1c8978"/>
+    </linearGradient>
+    <path id="pine" d="M0 0l-3.5 10h1.6l-4.5 9h2.5L-8 27h7v5h2v-5h7l-4-8h2.4l-4.5-9h1.6z"/>
+    <g id="grove">
+      <use href="#pine" transform="translate(0 7) scale(.72)"/><use href="#pine" x="10"/>
+      <use href="#pine" transform="translate(19 11) scale(.64)"/>
+      <use href="#pine" transform="translate(24 13) scale(.55)"/>
+    </g>
+  </defs>
+  <circle cx="292" cy="72" r="34" fill="#ffdb86" opacity=".2"/>
+  <circle cx="292" cy="72" r="23" fill="#ffda88"/>
+  <path d="M218 51q3-6 12-5c2-8 13-10 18-3q12-2 14 8zm100 24q5-8 13-6c4-7 15-6 17 2q9-1 10 4z" fill="#fff" opacity=".86"/>
+  <path d="M310 31q6 0 8 5 2-5 9-5m-1 14q4-1 6 3 3-3 6-3m-57-19q4 0 6 3 2-3 5-3" stroke="#518f82" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M30 144c49-18 94-6 154-33l50-25q7-3 12-1l13 5 18-10q6-4 12 0l27 12 36-25 17 4 29-21q7-5 13-2l40 26 33-20 36 3v97H30z" fill="url(#far)" opacity=".75"/>
+  <path d="M109 154c57-42 103-21 165-53 13-6 22-4 35-1 40 10 44-7 83-20 41-14 54 20 128-27v101" fill="#93d4be"/>
+  <path d="M132 153q71-30 112-21c37 7 79-18 139-21q78-1 137-39v82H132" fill="#c9e8bb"/>
+  <path d="M146 131c48-21 86-20 126-11 72 17 120 20 248-10v44H0z" fill="#6dc4a6" opacity=".65"/>
+  <g fill="#54ad95"><use href="#grove" transform="translate(217 102) scale(.68)"/><use href="#grove" transform="translate(246 109) scale(.45)"/><use href="#grove" transform="translate(480 78) scale(1.1)"/></g>
+  <path d="M304 154c29-14 49-9 69-21 11-7-29-7-34-12s36-8 36-8-29 5-26 7c5 4 52 4 40 16-10 10-35 13-37 18z" fill="#eff9d6"/>
+  <path d="M0 140q63-4 120-13c91-15 117 18 193 27H0zm362 14c56-31 93-6 158-58v58z" fill="url(#land)"/>
+  <g fill="#288c79"><use href="#grove" transform="translate(447 103) scale(.9)"/><use href="#grove" transform="translate(474 77) scale(1.56)"/><use href="#pine" x="513" y="75"/></g>
+</svg>

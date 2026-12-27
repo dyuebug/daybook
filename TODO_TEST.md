@@ -30,6 +30,8 @@ go test -buildvcs=false -count=1 -run '^TestCalendar' -v ./backend/internal/task
 node --test tools/tasks-calendar-time.test.mjs tools/tasks-calendar-grid.test.mjs tools/tasks-calendar-plan.test.mjs
 go test -buildvcs=false -count=1 -run '^TestLayout' -v ./backend/internal/tasks
 node --test tools/tasks-board-model.test.mjs tools/tasks-board-grid.test.mjs tools/tasks-matrix.test.mjs
+go test -buildvcs=false -count=1 -run '^Test(Focus|Habit|TaskV7|Efficiency)' -v ./backend/internal/tasks ./backend/internal/storage ./backend/internal/records ./backend/internal/reminders
+node --test tools/tasks-focus.test.mjs
 
 $stage = Join-Path (Get-Location) ("artifacts/tasks-check-" + [guid]::NewGuid())
 New-Item -ItemType Directory -Path $stage
@@ -41,6 +43,53 @@ node tools/smoke.cjs (Join-Path $stage 'single.exe')
 ```
 
 竞态检测需要可用的 C 编译器。浏览器回归复用 tools 内已有 Playwright 和 Edge。脚本使用随机端口、模拟渠道以及新建的 smoke 数据目录。不要使用默认构建脚本替换正在运行的正式程序来做这一轮验证。
+
+## 第七阶段验收
+
+升级前按文首步骤备份完整目录。任务迁移从 5 升到 7，旧二进制无法直接使用新版库。验证只使用合成库，未操作正式数据。
+
+### 独立复审回归
+
+本轮全仓 Go 测试、vet、七包竞态检查通过，任务包语句覆盖率 58.3%。定向运行 `go test -buildvcs=false -count=1 -run '^Test(Focus|Habit|TaskV7|Efficiency)' -v ./backend/internal/tasks ./backend/internal/storage ./backend/internal/records ./backend/internal/reminders`，23 项通过。Node 133 项通过。使用独立目录构建 backend、frontend 和单程序版，未部署。
+
+| 隔离库 | 最终构建实测 |
+|---|---|
+| `smoke-I5JTnC`、`smoke-AYVQQf` | 前后端分离版、单程序版整站 Edge 测试均通过。每种部署含专注 36 组、习惯 72 组布局检查，9 种宽度、深浅主题。 |
+| `smoke-SHLm3Z` | 旧首页冲突与正常写入、补卡刷新、跨页累计和关联查询专项通过。 |
+| `smoke-W8gIh5` | 360px 切至习惯页，61.8 秒后返回，1 分钟番茄已自动进入长休，结束提醒对应原会话。SQLite 仅一个 60 秒有效片段，跳过休息刷新后今日累计仍为 60 秒。 |
+| `smoke-yNiQF6` | 390px 等待实际调度器投递，在相同地址从列表点横幅重新打开详情。记录每周 3 次后未读清零，数据库状态为 cancelled。 |
+| `smoke-6WYJ2V` | 360px 深色触控模拟，首次加载失败后重试、前后日与今天、上下移、移除提醒、关联任务跳转通过。51 条打卡与 41 条合成正计时历史均可翻页返回。单习惯条目走主键检索。 |
+
+对上述六个库执行只读检查，迁移记录均为 1 至 7，`integrity_check` 全部为 ok，`foreign_key_check` 均为 0 行，结束后无活动会话。未使用正式库。浏览器触控模拟不覆盖 Android 真机、WebView、软键盘、锁屏或系统通知投递。
+
+复审先复现了旧首页返回 200 覆盖新版标题、历史日期跳回今天、另一标签页结算后任务累计停在 0 秒等问题。增加 `tools/tasks-efficiency-smoke.cjs`，使用隔离库验证过期保存、打卡和删除均返回 409，确认本地输入与服务端新标题均保留。再用有效版本写入，核对历史补卡刷新、打开同一习惯、跨页专注保存和删除后累计变化。
+
+专注脚本分别中断已提交的暂停与结束响应，验证原请求重放、无关设置修改不影响结算、同一记录备注冲突时不发覆盖请求。习惯脚本增加手输数量、详情请求与窗口激活竞争、不同习惯写回时的历史一致性检查。后端新增测试覆盖有效未读提醒保留、当日归档恢复、零数量保护和外部渠道按整周目标判断。
+
+临时库 `smoke-RL8Mir` 包含 201 个正文为 1000 个汉字的任务。完整列表两次请求重新序列化共 699851 字节，关联摘要一次请求 10492 字节，任务数一致。结果按 JSON 字节数统计，未测网络压缩和超大规模历史性能。
+
+### 首次交付记录
+
+全仓 Go 测试、vet、七包竞态检测和任务查询计划通过。任务包语句覆盖率 58.5%，本阶段定向 Go 用例 19 项通过，Node 全套 133/133 通过。检查了变更文件的 UTF-8 无 BOM、尾空格、Go 格式和 JS 语法。
+
+分离版 `smoke-z7E0N2` 和单程序版 `smoke-BpRpgo` 通过整站 Edge 回归，包含旧待办、日历、看板、四象限、备忘录、账本、统计、搜索和模拟通知渠道。随后修复从提醒中心打开详情时横幅遮挡页头的问题，两种构建重跑第七阶段专项分别通过 `smoke-97Nw3p` 和 `smoke-AZE2TN`。移动宽度 `smoke-yixzQ0` 验证两条定时提醒指向同一习惯，打开详情收起对应横幅，打卡后两条未读清零。这五个临时库只读核对迁移版本为 1 至 7，完整性检查均为 ok，外键异常均为 0。
+
+| 检查 | 实际结果 |
+|---|---|
+| 数据库 | `TestTaskV7HabitHistoryAndRollback` 在写版本 7 时注入失败，版本 6、7 的表和版本行整体回滚。解除故障后连续初始化两次，旧习惯 ID、标题、说明、提醒及两天打卡保留，缺失的打卡时间仍为空。 |
+| 会话 | 6 组 TestFocus 覆盖正计时、暂停恢复、跨日和夏令时、关闭重开数据库、离线补算、长短休切换及回滚。6 个并发开始请求仅一个生效，同号重复结束仅保留一条记录。 |
+| 习惯 | 9 组任务包 TestHabit 覆盖并发、重试、补打、撤销、周目标、指定星期、归档间隔、历史单位、排序、删除及关联任务生命周期。记录包另测旧布尔打卡与周目标首页。 |
+| 提醒 | `TestEfficiencyWithoutExternalChannel` 连续调度两次，未读箱只出现一条习惯提醒，番茄钟只结算一次。旧入口达标后清除未读，下一时刻未再提醒。 |
+| 浏览器 | `tools/tasks-focus-smoke.cjs` 与 `tools/tasks-habits-smoke.cjs` 使用真实 HTTP 写入。拦截已提交的响应后，备注和数量重试沿用原请求号。核对刷新、双标签暂停和继续、任务累计、错误记录删除、两种休息、不同单位历史、补打、归档恢复、删除习惯保留任务。 |
+| 视口 | Edge 在 320、360、390、412、480、768、1024、1366、1920 像素分别切换深浅主题，检查实际背景色和溢出。专注计时及设置共 36 组，习惯列表、新建、详情及记录表单共 72 组。 |
+
+真实计时专项使用 `smoke-GhV0X6`，设置专注 1 分钟、每轮长休后切换到习惯页面。61.5 秒后返回，专注记录、今日累计及任务累计均为 60 秒，进入长休并出现一条结束提醒。习惯提醒专项使用 `smoke-q5yUjz`，当分钟到期后在手机宽度的提醒中心点入对应习惯，达标后未读清零。两库只读检查完整性均为 ok，外键异常均为 0。
+
+### 手动验收
+
+1. Android Chrome 或实际使用的 WebView 竖屏开始短番茄，切到其他应用并锁屏，到期前后分别返回。检查进度校准、休息及任务累计。停服重启后核对同一会话只结算一次。
+2. 在窄屏使用中文输入法填写专注备注、习惯说明和数量备注，检查键盘遮挡、滚动、返回关闭弹层及未保存确认。分别验收浅色和深色。
+3. 在支持通知的安全上下文主动开启浏览器通知和专注结束提醒。检查拒绝权限后的站内提示，以及周目标提前达标后当天后续提醒停止。关闭页面或系统限制后台时不承诺准时系统通知。
 
 ## 第六阶段 B 验收
 

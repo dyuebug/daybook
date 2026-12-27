@@ -8,6 +8,34 @@ import (
 	"daybook/backend/internal/testutil"
 )
 
+func TestHabitWeeklyHomeAndArchive(t *testing.T) {
+	db := testutil.Open(t)
+	h := testutil.Save(t, db, records.Record{Kind: "habit", Date: "2024-02-26", Title: "运动"})
+	if _, err := db.Exec("UPDATE habit_goals SET kind='weekly',target=2000 WHERE record_id=?", h.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("INSERT INTO habit_entries(record_id,date,amount) VALUES(?,'2024-02-27',2000)", h.ID); err != nil {
+		t.Fatal(err)
+	}
+	for day, want := range map[string]bool{"2024-03-03": true, "2024-03-04": false} {
+		list, err := records.List(db, records.Filter{Day: day})
+		if err != nil || len(list) != 1 || !list[0].HabitManaged || list[0].Done != want {
+			t.Fatalf("weekly %s: %+v %v", day, list, err)
+		}
+	}
+	if _, err := db.Exec("UPDATE habit_meta SET archived_at=1 WHERE record_id=?", h.ID); err != nil {
+		t.Fatal(err)
+	}
+	list, err := records.List(db, records.Filter{Day: "2024-03-03"})
+	if err != nil || len(list) != 0 {
+		t.Fatalf("archived habit: %+v %v", list, err)
+	}
+	metrics, err := records.Metrics(db, "2024-02-27", "2024-02-27")
+	if err != nil || len(metrics) != 1 || metrics[0].N != 1 {
+		t.Fatalf("lost history: %+v %v", metrics, err)
+	}
+}
+
 func TestHabitAndMetrics(t *testing.T) {
 	db := testutil.Open(t)
 	const first = "2024-02-29"

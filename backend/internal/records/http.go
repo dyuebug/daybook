@@ -60,12 +60,20 @@ func ServeHTTP(db *sql.DB, w http.ResponseWriter, r *http.Request) {
 	case "POST /api/save":
 		var p struct {
 			Record
-			Tag         *string `json:"tag"`
-			Version     *int64  `json:"version"`
-			TaskVersion *int64  `json:"taskVersion"`
+			HabitVersion *int64  `json:"habitVersion"`
+			Tag          *string `json:"tag"`
+			Version      *int64  `json:"version"`
+			TaskVersion  *int64  `json:"taskVersion"`
 		}
 		if err = webapi.Decode(w, r, &p); err == nil {
 			rec := p.Record
+			if p.HabitVersion != nil {
+				if rec.Kind != "habit" || rec.ID <= 0 || *p.HabitVersion <= 0 {
+					webapi.Fail(w, 400, "习惯版本无效")
+					return
+				}
+				rec.HabitVersion = *p.HabitVersion
+			}
 			if p.TaskVersion != nil {
 				if rec.Kind != "task" || rec.ID <= 0 || *p.TaskVersion <= 0 {
 					webapi.Fail(w, 400, "待办版本无效")
@@ -91,13 +99,22 @@ func ServeHTTP(db *sql.DB, w http.ResponseWriter, r *http.Request) {
 		}
 	case "POST /api/check":
 		var p struct {
-			ID          int64
-			Date        string
-			Done        bool
-			TaskVersion *int64
+			ID           int64
+			Date         string
+			Done         bool
+			TaskVersion  *int64
+			HabitVersion *int64
 		}
 		if err = webapi.Decode(w, r, &p); err == nil {
-			if p.TaskVersion == nil {
+			if p.HabitVersion != nil {
+				if p.TaskVersion != nil || *p.HabitVersion <= 0 {
+					err = tasks.ErrInvalid
+				} else {
+					err = withHabitVersion(db, p.ID, *p.HabitVersion, func(tx *sql.Tx) error {
+						return tasks.MarkHabit(tx, p.ID, p.Date, p.Done)
+					})
+				}
+			} else if p.TaskVersion == nil {
 				err = Mark(db, p.ID, p.Date, p.Done)
 			} else if *p.TaskVersion < 1 || (p.Date != "" && !ValidDate(p.Date)) {
 				err = tasks.ErrInvalid
@@ -107,12 +124,19 @@ func ServeHTTP(db *sql.DB, w http.ResponseWriter, r *http.Request) {
 		}
 	case "POST /api/delete":
 		var p struct {
-			ID          int64
-			Version     *int64
-			TaskVersion *int64
+			ID           int64
+			Version      *int64
+			TaskVersion  *int64
+			HabitVersion *int64
 		}
 		if err = webapi.Decode(w, r, &p); err == nil {
-			if p.TaskVersion != nil && p.Version != nil {
+			if p.HabitVersion != nil {
+				if p.TaskVersion != nil || p.Version != nil || *p.HabitVersion <= 0 {
+					err = tasks.ErrInvalid
+				} else {
+					err = deleteHabitVersion(db, p.ID, *p.HabitVersion)
+				}
+			} else if p.TaskVersion != nil && p.Version != nil {
 				err = tasks.ErrInvalid
 			} else if p.TaskVersion != nil {
 				_, err = tasks.SoftDelete(db, p.ID, *p.TaskVersion)

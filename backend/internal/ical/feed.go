@@ -62,8 +62,11 @@ func calendarBatch(ctx context.Context, db *sql.DB, after, last int64, taskLoc *
 	rows, err := db.QueryContext(ctx, `SELECT id,kind,title,date,time,updated,done FROM records
  WHERE id>? AND id<=? AND kind NOT IN ('expense','income')
  AND (kind!='task' OR (date!='' AND `+tasks.VisibleRecordsSQL+`))
+ AND (kind!='habit' OR (EXISTS(SELECT 1 FROM habit_meta h WHERE h.record_id=records.id AND h.archived_at IS NULL)
+ AND (SELECT g.kind FROM habit_goals g WHERE g.record_id=records.id AND g.effective<=?
+ ORDER BY g.effective DESC LIMIT 1) NOT IN ('weekly','weekdays')))
  AND NOT EXISTS(SELECT 1 FROM countdown_meta WHERE record_id=records.id AND archived=1)
- ORDER BY id LIMIT ?`, after, last, size)
+ ORDER BY id LIMIT ?`, after, last, time.Now().In(taskLoc).Format(time.DateOnly), size)
 	if err != nil {
 		return nil, after, err
 	}
@@ -77,7 +80,7 @@ func calendarBatch(ctx context.Context, db *sql.DB, after, last int64, taskLoc *
 		if err = rows.Scan(&after, &kind, &e.Title, &e.Date, &e.Time, &stamp, &done); err != nil {
 			return nil, after, err
 		}
-		if kind == "task" && e.Time != "" {
+		if (kind == "task" || kind == "habit") && e.Time != "" {
 			e.instant, err = tasks.TimePoint(e.Date, e.Time, taskLoc)
 			if err != nil {
 				// 切换时区后，旧时刻可能落入夏令时缺口。跳过该项，不截断后续事件。

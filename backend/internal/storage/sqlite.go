@@ -61,6 +61,12 @@ var taskRepeat string
 //go:embed migrations/007_record_alerts.sql
 var taskAlerts string
 
+//go:embed migrations/008_record_focus.sql
+var taskFocus string
+
+//go:embed migrations/009_record_habits.sql
+var taskHabits string
+
 // 任务独立编号，不占用全库 user_version。脚本与版本记录随外层事务一起提交。
 func migrateTasks(tx *sql.Tx) error {
 	if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS task_migrations(
@@ -71,7 +77,7 @@ func migrateTasks(tx *sql.Tx) error {
 	if err := tx.QueryRow("SELECT coalesce(max(version),0),count(*) FROM task_migrations").Scan(&version, &count); err != nil {
 		return err
 	}
-	scripts := []string{recordTasks, taskRequests, taskBatches, taskRepeat, taskAlerts}
+	scripts := []string{recordTasks, taskRequests, taskBatches, taskRepeat, taskAlerts, taskFocus, taskHabits}
 	if version != count || version > len(scripts) {
 		return fmt.Errorf("不支持或不连续的任务数据库版本 %d", version)
 	}
@@ -91,6 +97,11 @@ func migrateTasks(tx *sql.Tx) error {
 		  'task_batches','task_cascades','task_undo'))=10
 		AND (SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN
 		 ('task_series','task_occurrences','task_alerts'))=3
+		AND (SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN
+		 ('focus_settings','focus_sessions','focus_segments','habit_meta','habit_goals','habit_entries','habit_pauses','habit_notices'))=8
+		AND EXISTS(SELECT 1 FROM sqlite_schema WHERE type='index' AND name='focus_single_active' AND tbl_name='focus_sessions')
+		AND EXISTS(SELECT 1 FROM focus_settings WHERE id=1)
+		AND (SELECT count(*) FROM sqlite_schema WHERE type='trigger' AND name IN ('habit_created','habit_edited','habit_unlinked'))=3
 		AND (SELECT count(*) FROM sqlite_schema WHERE type='trigger' AND name IN
 		 ('task_alerts_lifecycle','task_alerts_schedule','task_alerts_zone'))=3
 		AND (SELECT count(*) FROM sqlite_schema WHERE type='index' AND tbl_name='task_alerts'

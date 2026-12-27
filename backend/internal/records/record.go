@@ -10,23 +10,25 @@ import (
 )
 
 type Record struct {
-	FinanceID   int64   `json:"financeId,omitempty"`
-	ID          int64   `json:"id"`
-	Kind        string  `json:"kind"`
-	Title       string  `json:"title"`
-	Date        string  `json:"date"`
-	Time        string  `json:"time"`
-	Body        string  `json:"body"`
-	Tag         string  `json:"tag"`
-	Amount      float64 `json:"amount"`
-	Distance    float64 `json:"distance"`
-	Kcal        float64 `json:"kcal"`
-	Done        bool    `json:"done"`
-	Remind      bool    `json:"remind"`
-	Updated     int64   `json:"updated"`
-	Created     int64   `json:"created,omitempty"`
-	Version     int64   `json:"version,omitempty"`
-	TaskVersion int64   `json:"taskVersion,omitempty"`
+	FinanceID    int64   `json:"financeId,omitempty"`
+	ID           int64   `json:"id"`
+	Kind         string  `json:"kind"`
+	Title        string  `json:"title"`
+	Date         string  `json:"date"`
+	Time         string  `json:"time"`
+	Body         string  `json:"body"`
+	Tag          string  `json:"tag"`
+	Amount       float64 `json:"amount"`
+	Distance     float64 `json:"distance"`
+	Kcal         float64 `json:"kcal"`
+	Done         bool    `json:"done"`
+	Remind       bool    `json:"remind"`
+	Updated      int64   `json:"updated"`
+	Created      int64   `json:"created,omitempty"`
+	Version      int64   `json:"version,omitempty"`
+	TaskVersion  int64   `json:"taskVersion,omitempty"`
+	HabitManaged bool    `json:"habitManaged,omitempty"`
+	HabitVersion int64   `json:"habitVersion,omitempty"`
 	// 旧客户端省略这两项时保留原值，显式 false / 0 才会取消置顶或移出文件夹。
 	Pinned    *bool  `json:"pinned,omitempty"`
 	FolderID  *int64 `json:"folderId,omitempty"`

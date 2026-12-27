@@ -748,6 +748,9 @@ async function main() {
     await require('./tasks-5-smoke.cjs')(browser, url)
     await require('./tasks-6a-smoke.cjs')(browser, url)
     await require('./tasks-6b-smoke.cjs')(browser, url)
+    await require('./tasks-focus-smoke.cjs')(browser, url)
+    await require('./tasks-habits-smoke.cjs')(browser, url)
+    await require('./tasks-efficiency-smoke.cjs')(browser, url)
     reportMemory('After desktop and mobile smoke')
     console.log(
       'Smoke passed: desktop + mobile, CRUD, all ten kinds, writer, built-in and custom QQ binding, 5 mocked notification channels, calendar, settings, stats, search, reload',

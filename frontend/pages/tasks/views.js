@@ -29,6 +29,8 @@ export const workspace = `
     <div class="tk-brand">待办管理${button('task-nav-close','x','关闭清单导航')}</div>
     <button id="task-global-search">${icon('search',17)}搜索任务</button>
     <button id="task-calendar" data-view="calendar">${icon('calendar-days',17)}<span>任务日历</span></button>
+    <button data-act="go:focus" class="te-link">${icon('timer',17)}<span>番茄专注</span></button>
+    <button data-act="go:habit" class="te-link">${icon('target',17)}<span>习惯打卡</span></button>
     <div id="task-views"></div>
     <div class="tk-group">我的清单${button('task-new-list','plus','新建清单')}</div>
     <form id="task-list-create" hidden><input name="name" required maxlength="120" placeholder="清单名称" aria-label="清单名称">
@@ -217,6 +219,7 @@ export function detail(t, lists) {
       <small class="tk-help"></small>
       ${line('timer','预计耗时','<div class="tk-duration"><input name="estimateMinutes" aria-label="预计耗时（分钟）" aria-describedby="task-estimate-error" type="number" min="0" step="1" inputmode="numeric"> 分钟</div>')}
       <small id="task-estimate-error" role="alert" hidden>请输入非负整数分钟，无效输入不会保存</small>
+      ${line('timer','累计专注',`<button type="button" id="task-focus" data-act="go:focus/${t.id}" title="关联此任务开始专注"><span>读取中…</span>去专注${icon('chevron-right',14)}</button>`)}
       <div class="tk-stamps"></div>
     </fieldset></div>`
 }

@@ -33,11 +33,13 @@ type alertItem struct {
 }
 
 type alertPage struct {
-	Items    []alertItem `json:"items"`
-	Instance string      `json:"instance"`
-	Version  int64       `json:"version"`
-	Timezone string      `json:"timezone"`
-	NowUnix  int64       `json:"nowUnix"`
+	Habits   []HabitNotice `json:"habits,omitempty"`
+	Focus    *FocusArrival `json:"focus,omitempty"`
+	Items    []alertItem   `json:"items"`
+	Instance string        `json:"instance"`
+	Version  int64         `json:"version"`
+	Timezone string        `json:"timezone"`
+	NowUnix  int64         `json:"nowUnix"`
 }
 
 func (a alertItem) group() int {
@@ -54,7 +56,7 @@ func (a alertItem) group() int {
 }
 
 func alertGet(db *sql.DB, id int64, unreadOnly bool) (any, error) {
-	return transaction(db, func(tx *sql.Tx) (alertPage, error) {
+	result, err := transaction(db, func(tx *sql.Tx) (alertPage, error) {
 		page := alertPage{Items: []alertItem{}, NowUnix: time.Now().Unix()}
 		loc, err := Location(tx)
 		if err != nil {
@@ -139,8 +141,18 @@ func alertGet(db *sql.DB, id int64, unreadOnly bool) (any, error) {
 				return a.ID < b.ID
 			})
 		}
-		return page, rows.Err()
+		if err := rows.Err(); err != nil {
+			return page, err
+		}
+		if id == 0 {
+			page.Habits, err = HabitNotices(tx)
+		}
+		return page, err
 	})
+	if err == nil && id == 0 {
+		result.Focus, err = FocusNotice(db)
+	}
+	return result, err
 }
 
 type alertRequest struct {

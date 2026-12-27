@@ -42,8 +42,8 @@ export function error(e) {
       modal.querySelector('#writer output').textContent = '配对已失效，请先复制正文再重新配对。'
       return
     }
-    if (modal.open && modal.querySelector('#editor[data-task]')) {
-      e = new Error('配对已失效，请先复制待办内容，再刷新页面重新配对。')
+    if (modal.open && modal.querySelector('#editor[data-task],#editor[data-habit]')) {
+      e = new Error('配对已失效，请先复制编辑内容，再刷新页面重新配对。')
     } else {
       if (!modal.open && $('#quick input')?.value) return toast('配对已失效，请先复制待办内容，再刷新页面重新配对。')
       const retry = modal.querySelector('#pairing')

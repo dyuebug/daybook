@@ -15,6 +15,7 @@ import { shell } from './shell.js'
 import { ledger, setLedgerPage } from '../pages/ledger/ledger.js'
 
 let closeAssistant, knowledge, models, notes, counts, tasks, sequence = 0
+let efficiency, efficiencyRoute
 export const activeCounts = () => counts
 export const activeNotebook = () => notes
 
@@ -23,6 +24,16 @@ export async function render() {
   const id = ++sequence
   const page = s.page
   let rows = [], view
+  if (page === 'focus' || page === 'habit') {
+    if (efficiency) return efficiency.refresh()
+    const { mountEfficiency } = await import('../pages/tasks/efficiency.js')
+    if (id !== sequence) return
+    shell()
+    s.rows = []
+    const [,itemId,day] = efficiencyRoute.split('/')
+    efficiency = mountEfficiency($('#view'),page,Number(itemId) || 0,day)
+    return efficiency.refresh()
+  }
   if (page === 'task') {
     if (tasks) return tasks.refresh()
     const { mountTasks } = await import('../pages/tasks/page.js')
@@ -129,6 +140,16 @@ export async function render() {
 }
 
 export async function navigate(page) {
+  if (efficiency) {
+    if (page === efficiencyRoute) return efficiency.refresh()
+    if (!efficiency.leave()) {
+      history.replaceState(null, '', '#'+efficiencyRoute)
+      document.body.classList.remove('open')
+      return
+    }
+    efficiency.destroy()
+    efficiency = null
+  }
   if (tasks) {
     if (page === 'task') return tasks.refresh()
     const current = tasks
@@ -162,6 +183,10 @@ export async function navigate(page) {
   counts?.close()
   counts = null
   if (page.startsWith('knowledge/')) page = 'knowledge'
+  if (/^(?:habit(?:\/[1-9]\d*(?:\/\d{4}-\d{2}-\d{2})?)?|focus(?:\/[1-9]\d*)?)$/.test(page)) {
+    efficiencyRoute = page
+    page = page.split('/')[0]
+  }
   models?.close()
   models = null
   closeAssistant?.()

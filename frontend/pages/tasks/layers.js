@@ -7,7 +7,7 @@ export function layers(root, signal, onClose) {
   let current, previous, frame, menu = false, filter = false, returning = false
   // 弹层关闭触发的 back 是异步的，期间若已打开新层，按最新界面补齐历史项。
   function alignHistory() {
-    if (returning || signal.aborted || location.hash !== '#task') return
+    if (returning || signal.aborted || !/^#(?:task|habit|focus)(?:\/|$)/.test(location.hash)) return
     const state = history.state
     if ((state?.taskMenu && !menu) || (state?.taskLayer && !current) || (state?.taskFilter && !filter)) {
       returning = true
@@ -89,7 +89,7 @@ export function layers(root, signal, onClose) {
     }
     if (filter && !history.state?.taskFilter) {
       filter = false
-      root.querySelector('#task-filter-dialog[open],#task-schedule-dialog[open],#task-notices[open],#task-calendar-plan[open],#tc-drawer[open],#tc-preview[open],.tb-dialog[open],#tb-menu[open]')?.close()
+      root.querySelector('#task-filter-dialog[open],#task-schedule-dialog[open],#task-notices[open],#task-calendar-plan[open],#tc-drawer[open],#tc-preview[open],.tb-dialog[open],#tb-menu[open],#th-dialog[open]')?.close()
     }
     if (menu && !history.state?.taskMenu) {
       menu = false
@@ -104,7 +104,7 @@ export function layers(root, signal, onClose) {
   for (const query of [navMode, mobile]) {
     query.addEventListener('change', () => {
       if (current && !(current.name === 'nav' ? navMode.matches : mobile.matches)) dismiss(true, current.name === 'detail')
-      if (mobile.matches && !root.querySelector('#task-detail').hidden) open('detail')
+      if (mobile.matches && root.querySelector('#task-detail:not([hidden])')) open('detail')
     }, {signal})
   }
   signal.addEventListener('abort', () => { dismiss(false); cancelAnimationFrame(frame) })

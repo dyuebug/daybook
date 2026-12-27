@@ -1,0 +1,157 @@
+const assert = require('node:assert/strict')
+
+// 使用同一浏览器上下文和临时数据库，覆盖多页同步及写成功后丢失响应。
+module.exports = async function focusSmoke(browser,url) {
+  const ctx = await browser.newContext({viewport:{width:1366,height:840},hasTouch:true})
+  ctx.setDefaultTimeout(6500)
+  const errors = [], posts = []
+  ctx.on('page',page=>page.on('pageerror',e=>errors.push(e.message)))
+  const p = await ctx.newPage()
+  const api = async (path,data)=>{
+    const res = await p.request.fetch(url+'/api/tasks'+path,{method:data?'POST':'GET',data,headers:{'X-Daybook':'1',Origin:url}})
+    assert.ok(res.ok(),(await res.text()).slice(0,120))
+    return res.json()
+  }
+  p.on('request',r=>{
+    if (r.method()==='POST' && r.url().includes('/api/tasks/focus')) posts.push(r.postDataJSON())
+  })
+  const btn = (key,page=p)=>page.locator('[data-tf="'+key+'"]:visible')
+  const click = key=>btn(key).click()
+  const mode = name=>p.click('[data-tf-mode="'+name+'"]')
+  const layout = async ()=>{
+    for (const width of [320,360,390,412,480,768,1024,1366,1920]) {
+      await p.setViewportSize({width,height:740})
+      for (const colorScheme of ['dark','light']) {
+        await p.emulateMedia({colorScheme})
+        const paper = await p.locator('#tasks').evaluate(el=>getComputedStyle(el).backgroundColor)
+        assert.equal(paper==='rgb(29, 40, 38)',colorScheme==='dark')
+        const bad = await p.evaluate(()=>[...document.querySelectorAll('html,#tasks,.te-heading,.te-content,.tf-panel,.tf-work,.tf-log,.tf-settings')]
+          .filter(e=>e.offsetWidth && e.scrollWidth>e.clientWidth+1).map(e=>[e.className,e.scrollWidth,e.clientWidth]))
+        assert.deepEqual(bad,[],width+' '+colorScheme+' '+JSON.stringify(bad))
+      }
+    }
+  }
+  try {
+    const {instance} = await api('?limit=1')
+    const task = await api('',{instance,title:'梳理计划 · 关联专注'})
+    const total = ()=>api('/focus?taskId='+task.id)
+    await p.goto(url+'/#task')
+    await p.click('.tk-row[data-id="'+task.id+'"] .tk-open')
+    await p.click('#task-focus')
+    await btn('start').waitFor()
+    assert.equal(await p.inputValue('#tf-task'),String(task.id))
+    assert.equal(await p.innerText('#tf-clock'),'25:00')
+    await layout()
+    await click('settings')
+    await layout()
+    await p.fill('.tf-settings [name=work]','2')
+    await p.check('.tf-settings [name=notify]')
+    await click('commit')
+    await btn('start').waitFor()
+    await p.reload()
+    await btn('start').waitFor()
+    assert.equal(await p.inputValue('#tf-minutes'),'2')
+    await mode('countup')
+    const other = await ctx.newPage()
+    await other.goto(url+'/#focus')
+    await btn('start',other).waitFor()
+    await click('start')
+    await btn('pause',other).waitFor()
+    const active = (await api('/focus')).active
+    assert.equal(active.taskId,task.id)
+    assert.equal(active.mode,'countup')
+    await p.reload()
+    await btn('pause').waitFor()
+    await p.waitForFunction(()=>document.querySelector('#tf-clock').textContent!=='00:00')
+    await btn('pause',other).click()
+    await btn('resume').waitFor()
+    const paused = await p.innerText('#tf-clock')
+    await p.waitForTimeout(1150)
+    assert.equal(await p.innerText('#tf-clock'),paused)
+    await click('resume')
+    await btn('pause',other).waitFor()
+    await p.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')))
+    assert.equal((await api('/focus')).active.id,active.id)
+    const loseResponse = async action=>{
+      let dropped = false
+      const intercept = async route=>{
+        if (dropped || route.request().method()!=='POST' || route.request().postDataJSON().action!==action) return route.continue()
+        dropped = true
+        const res = await route.fetch()
+        assert.equal(res.status(),200)
+        await route.abort()
+      }
+      await p.route('**/api/tasks/focus?*',intercept)
+    }
+    await loseResponse('pause')
+    await click('end')
+    await click('retry')
+    await p.fill('#tf-note','验证专注记录')
+    assert.deepEqual(posts.at(-2),posts.at(-1))
+    // 另一页修改配置，未改动本次暂停的会话。
+    await btn('resume',other).waitFor()
+    await btn('settings',other).click()
+    await other.fill('.tf-settings [name=rounds]','5')
+    const updated = p.waitForResponse(r=>r.url().includes('/api/tasks/focus?') && r.request().method()==='GET')
+    await btn('commit',other).click()
+    await updated
+    await loseResponse('finish')
+    await click('save')
+    await btn('retry').waitFor()
+    assert.equal(await p.inputValue('#tf-note'),'验证专注记录')
+    await click('retry')
+    await btn('start',other).waitFor()
+    await p.getByText('验证专注记录',{exact:true}).waitFor()
+    assert.deepEqual(posts.at(-2),posts.at(-1))
+    const summary = await total()
+    assert.equal(summary.count,1)
+    assert.ok(summary.totalSeconds>0)
+    await click('edit')
+    await p.fill('#tf-note','本地草稿')
+    await btn('edit',other).click()
+    await other.fill('#tf-note','其他页面的新备注')
+    await btn('save',other).click()
+    await p.waitForSelector('.tf-note [data-tf=save]:disabled')
+    assert.equal(await p.inputValue('#tf-note'),'本地草稿')
+    const before = posts.length
+    await p.press('#tf-note','Enter')
+    assert.equal(posts.length,before)
+    assert.equal((await api('/focus')).records[0].note,'其他页面的新备注')
+    p.once('dialog',d=>d.accept())
+    await click('cancel')
+    await p.getByText('其他页面的新备注',{exact:true}).waitFor()
+    await other.close()
+    await click('task')
+    await p.waitForFunction(s=>document.querySelector('#task-focus span')?.textContent===s,summary.totalSeconds+' 秒')
+    await p.click('#task-focus')
+    await click('history')
+    await btn('delete').waitFor()
+    await p.setViewportSize({width:360,height:740})
+    p.on('dialog',d=>d.accept())
+    await click('delete')
+    await p.waitForSelector('#tf-rows article',{state:'detached'})
+    assert.equal((await total()).totalSeconds,0)
+    await mode('pomodoro')
+    await p.fill('#tf-minutes','3')
+    await click('start')
+    await btn('pause').waitFor()
+    const first = (await api('/focus')).active
+    assert.equal(first.planned,180)
+    await click('restart')
+    await p.waitForSelector('.tf-work:not([inert])')
+    assert.notEqual((await api('/focus')).active.id,first.id)
+    await click('discard')
+    await btn('start').waitFor()
+    for (const kind of ['short','long']) {
+      await mode(kind)
+      await click('start')
+      await click('skip')
+      await btn('start').waitFor()
+    }
+    const end = await api('/focus')
+    assert.equal(end.active,null)
+    assert.equal(end.todaySeconds,0)
+    assert.deepEqual(errors,[])
+    console.log('Focus smoke passed: linked tasks, reload, two tabs, retry, history, breaks, 36 layout checks')
+  } finally { await ctx.close() }
+}

@@ -89,6 +89,7 @@ function openEditor(k, r = {}) {
   }
   show(editor(k, r))
   if (k === 'task') modal.querySelector('#editor').dataset.task = ''
+  if (k === 'habit') modal.querySelector('#editor').dataset.habit = ''
 }
 async function action(act) {
   if (bookAction(act)) return ledgerAction(act)
@@ -109,20 +110,26 @@ async function action(act) {
       if (arg === 'choose') return show(chooser())
       return openEditor(arg, arg === 'task' ? { title: $('#quick input')?.value || '' } : {})
     case 'edit':
+      if (r.habitManaged) {
+        if (s.page === 'calendar' && s.day > s.today) return toast('不能提前打卡，请选择今天或过去的日期')
+        return go('habit/'+r.id+(s.page === 'calendar' && s.day ? '/'+s.day : ''))
+      }
       return openEditor(r.kind, r)
     case 'close':
       if (!canLeave()) return
       if (writing) return writing.close()
       if (!modal.querySelector('#pairing')) modal.close()
       break
-    case 'remove':
-      if (confirm(r.kind === 'habit' ? '确定删除习惯及其全部打卡历史？' : '确定删除这条记录？'))
-        return update('delete', { id: r.id, taskVersion: r.taskVersion }, '记录已删除')
+    case 'remove': {
+      const original = modal.open && editing?.kind === 'habit' && editing.id === +arg ? editing : r
+      if (confirm(original.kind === 'habit' ? '确定删除习惯及其全部打卡历史？' : '确定删除这条记录？'))
+        return update('delete', { id: original.id, taskVersion: original.taskVersion, habitVersion: original.habitVersion }, '记录已删除')
       break
+    }
     case 'mark':
       return update(
         'check',
-        { id: r.id, date: s.day, done: !r.done, taskVersion: r.taskVersion },
+        { id: r.id, date: s.day, done: !r.done, taskVersion: r.taskVersion, habitVersion: r.habitVersion },
         r.done ? '已撤销' : r.kind === 'habit' ? '打卡成功' : '已完成',
       )
     case 'drink':
@@ -212,7 +219,7 @@ async function submit(form, submitter) {
     case 'editor': {
       if (form.inert) return
       const active = () => modal.open && form.isConnected
-      if (editing.kind === 'task') form.inert = true
+      if (editing.kind === 'task' || editing.kind === 'habit') form.inert = true
       try {
         return await saveRecord(editing, v, update, active)
       } finally {
@@ -271,7 +278,7 @@ document.addEventListener('keydown', (e) => {
   }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
     e.preventDefault()
-    if (!modal.open) show(search())
+    if (!modal.open && !document.querySelector('#th-dialog[open]')) show(search())
   }
   if (e.key === 'Escape' && !e.isComposing) {
     if (!modal.open && !document.body.classList.contains('open') && e.target.type !== 'search') activeNotebook()?.escape()

@@ -20,8 +20,20 @@ function permission() {
       typeof Notification.requestPermission !== 'function') return 'unsupported'
   return Notification.permission
 }
+export function openLinkedTask(id,instance) {
+  openTask({taskId:id},instance)
+}
 function openTask(item,instance) {
   if (document.querySelector('dialog[open]')) return
+  if (item.habitId || item.focus) {
+    // 从习惯详情返回列表后，地址可能仍指向该习惯。重复设置同一 hash 不会触发导航。
+    if (item.habitId && location.hash === '#habit/'+item.habitId) {
+      window.dispatchEvent(new CustomEvent('daybook:open-habit',{detail:{id:item.habitId,instance}}))
+      return
+    }
+    location.hash = item.focus ? 'focus' : 'habit/'+item.habitId
+    return
+  }
   const to = {id:item.taskId,instance}
   if (workspace && location.hash === '#task') workspace.open(to)
   else {
@@ -45,6 +57,15 @@ function announce(data) {
     return
   }
   instance = data.instance
+  // 与任务提醒共享一次读取和权限入口。前缀隔离不同表中相同的编号。
+  const extra = (data.habits || []).map(a=>({...a,id:'h'+a.id,noticeId:a.id,
+    title:'习惯 · '+a.title,sentAt:a.at,state:'sent'}))
+  if (data.focus && setting(data.instance+'.closedFocus') !== String(data.focus.id)) {
+    const f = data.focus
+    extra.push({id:'f'+f.id,focus:true,title:f.mode==='pomodoro'?'专注已结束，该休息了':'休息结束，可以开始下一轮',
+      sentAt:f.endedAt,state:'sent'})
+  }
+  if (extra.length) data.items = [...extra,...data.items].sort((a,b)=>(b.sentAt || 0)-(a.sentAt || 0))
   const items = data.items.filter(unread)
   workspace?.update(data)
   const next = items[0]
@@ -66,7 +87,7 @@ function announce(data) {
     // 同批补发合并为一条，系统通知不显示任务正文。
     if (permission() === 'granted' && setting(data.instance+'.enabled') === '1') {
       try {
-        const notice = new Notification('日序 · 任务提醒',{
+        const notice = new Notification(fresh[0].focus ? '日序 · 专注计时' : fresh[0].habitId ? '日序 · 习惯打卡' : '日序 · 任务提醒',{
           body:fresh.length > 1 ? fresh.length+' 条新提醒' : fresh[0].title,
           tag:'daybook-'+data.instance+'-'+fresh[0].id+'-'+fresh[0].sentAt,
         })
@@ -135,14 +156,14 @@ function itemHTML(a) {
   const state = failed ? a.reason || '未送达' : isSent ? a.read ? '已读' : '未读' :
     a.reason || (a.snoozed ? '已延后' : a.state === 'processing' ? '处理中' : '待触发')
   const button = (action,text) => '<button type="button" data-notice="'+action+'">'+text+'</button>'
-  const ops = (unread(a) ? button('read','标为已读') : '')+
-    (isSent || failed ? button('snooze','延后 10 分钟')+button('dismiss','关闭提醒') : '')
+  const ops = a.focus ? button('dismiss','关闭提醒') : (unread(a) ? button('read','标为已读') : '')+
+    (isSent || failed ? (a.habitId ? '' : button('snooze','延后 10 分钟'))+button('dismiss','关闭提醒') : '')
   return '<li data-alert="'+a.id+'"><button type="button" data-notice="open"><strong>'+esc(a.title)+
     '</strong><small>'+esc((a.date ? a.date+' '+a.time+' · ' : '')+state)+'</small></button>'+
     (ops ? '<div>'+ops+'</div>' : '')+'</li>'
 }
 
-export function bindNotices(root,{store,signal,layer,openTask,toast}) {
+export function bindNotices(root,{store,signal,layer,openTask:showTask,toast}) {
   const entry = document.createElement('button')
   entry.id = 'task-inbox-alerts'
   entry.type = 'button'
@@ -235,22 +256,27 @@ export function bindNotices(root,{store,signal,layer,openTask,toast}) {
   list.onclick = async event => {
     const btn = event.target.closest('[data-notice]')
     if (!btn || busy) return
-    const item = items.find(a => a.id === +btn.closest('li').dataset.alert)
+    const item = items.find(a => String(a.id) === btn.closest('li').dataset.alert)
     if (!item) return
     const action = btn.dataset.notice
     if (action === 'open') {
       dialog.close()
-      return openTask(item.taskId)
+      if (current?.item.id === item.id) banner.hidden = true
+      if (item.habitId || item.focus) return openTask(item,model.instance)
+      return showTask(item.taskId)
     }
     busy = true
     list.inert = true
     const token = [item.id,item.version,item.revision,action].join('-')
     if (retry?.token !== token) retry = {token,id:requestId()}
     try {
-      await store.request('/alerts',{action,alertId:item.id,revision:item.revision,version:item.version,
-        instance:model.instance,requestId:retry.id,...(action==='snooze' ? {minutes:10} : {})})
+      const base = {action,instance:model.instance,requestId:retry.id}
+      if (item.focus) setting(model.instance+'.closedFocus',String(item.id).slice(1))
+      else if (item.habitId) await store.request('/habits',{...base,id:item.noticeId})
+      else await store.request('/alerts',{...base,alertId:item.id,revision:item.revision,version:item.version,
+        ...(action==='snooze' ? {minutes:10} : {})})
       retry = null
-      if (action === 'dismiss') await store.syncItem(item.taskId)
+      if (action === 'dismiss' && item.taskId) await store.syncItem(item.taskId)
       if (!signal.aborted) {
         clearList()
         status.textContent = '正在更新…'
@@ -263,7 +289,7 @@ export function bindNotices(root,{store,signal,layer,openTask,toast}) {
     update,failed,isOpen:() => dialog.open,instance:() => model.instance,
     open:to => {
       if (to.instance !== model.instance) return toast('数据已切换，无法打开原任务')
-      openTask(to.id)
+      showTask(to.id)
     },
   }
   signal.addEventListener('abort',() => { if (workspace === local) workspace = null })

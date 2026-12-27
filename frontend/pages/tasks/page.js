@@ -113,6 +113,38 @@ export function mountTasks(view) {
     toastEl.innerHTML = esc(text) + (action ? '<button id="task-undo">撤销</button>' : '')
     toastTimer = setTimeout(() => { toastEl.hidden = true; undo = null },action ? 6500 : 2600)
   }
+  let focusRead, focusTimer
+  function cancelFocusRead() {
+    clearTimeout(focusTimer)
+    focusRead?.abort()
+    focusRead = null
+  }
+  async function readFocus() {
+    const id = m.selected, label = panel.querySelector('#task-focus span')
+    if (!id || !label) return
+    cancelFocusRead()
+    const ctl = focusRead = new AbortController()
+    try {
+      const data = await store.request('/focus?instance='+encodeURIComponent(m.instance)+'&taskId='+id,undefined,ctl.signal)
+      if (ctl !== focusRead || !label.isConnected || id !== m.selected) return
+      if (data.instance !== m.instance || data.taskId !== id) throw new Error('任务已变化')
+      const seconds = data.totalSeconds
+      label.textContent = seconds < 60 ? seconds+' 秒' : Math.floor(seconds/60)+' 分 '+seconds%60+' 秒'
+    } catch {
+      if (ctl === focusRead && label.isConnected && id === m.selected) label.textContent = '暂不可用'
+    } finally {
+      if (ctl === focusRead) focusRead = null
+    }
+  }
+  function scheduleFocus() {
+    if (!m.selected || document.hidden) return
+    clearTimeout(focusTimer)
+    focusTimer = setTimeout(readFocus,150)
+  }
+  listen(window,'storage',e => { if (e.key === 'tasks.focusVersion.'+m.instance) scheduleFocus() })
+  listen(document,'visibilitychange',scheduleFocus)
+  listen(window,'online',scheduleFocus)
+  signal.addEventListener('abort',cancelFocusRead,{once:true})
   function drawDetail(reset = false) {
     const t = selected()
     if (!t) return
@@ -128,12 +160,20 @@ export function mountTasks(view) {
     const locked = store.locked(t.id)
     const saving = locked && state.status === 'saved'
     editor.paint(t,saving ? {status:'saving',message:'保存中…'} : state,m.lists,m.zone,reset || !!panel._snapshot)
+    const focus = panel.querySelector('#task-focus')
+    if (focus && (reset || focus.dataset.loaded !== String(t.id))) {
+      focus.dataset.loaded = t.id
+      focus.dataset.act = 'go:focus/'+t.id
+      focus.querySelector('span').textContent = '读取中…'
+      readFocus()
+    }
     panel.querySelector('.tk-fields').disabled = locked
     panel._snapshot = null
     children.paint(t,ops.children(t.id),store.locked,archivedList(t))
     catalog.detail(t)
   }
   function clearDetail() {
+    cancelFocusRead()
     const id = m.selected
     m.selected = 0
     panel.hidden = true
@@ -660,7 +700,10 @@ export function mountTasks(view) {
   })
   const timer = setInterval(() => { if (!document.hidden && m.today) draw() },30000)
   return {
-    refresh:store.refresh,
+    refresh() {
+      scheduleFocus()
+      return store.refresh()
+    },
     async leave() {
       if (board.pending() || board.busy()) { toast('请先完成或取消卡片操作'); return false }
       if (calendar.busy() || calendar.pending()) { toast('请先完成或取消当前排期'); return false }

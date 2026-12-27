@@ -1,0 +1,21 @@
+#task-nav .te-link {
+  width:100%; justify-content:flex-start; min-height:44px; padding:0 12px; color:var(--sub); font-size:14px;
+}
+#tasks #task-focus { color:var(--green); flex-wrap:wrap; justify-content:flex-start; min-height:44px; }
+#task-focus span { color:var(--sub); }
+#tasks .te-heading {
+  display:flex; align-items:center; gap:8px; padding:env(safe-area-inset-top) 0 0;
+  min-height:76px; flex:none; border-bottom:1px solid var(--line);
+}
+.te-heading h1 { margin:0 auto 0 0; font:700 23px var(--display); }
+#tasks .te-heading button, #tasks .te-loading button { min-height:44px; padding:0 10px; color:var(--sub); }
+.te-loading { text-align:center; color:var(--sub); padding:48px 0; }
+.te-content { flex:1; min-height:0; overflow:auto; overscroll-behavior:contain; scrollbar-width:thin; }
+@media(max-width:740px) {
+  #tasks .te-heading { gap:2px; min-height:calc(58px + env(safe-area-inset-top)); }
+  .te-heading h1 { font-size:18px; }
+  #tasks .te-heading button { padding:0 7px; min-width:44px; }
+}
+@media(max-width:380px) {
+  #tasks .te-heading [data-act^="go:"] svg { display:none; }
+}

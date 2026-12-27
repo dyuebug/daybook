@@ -82,6 +82,15 @@ func route(path string) (string, int64, error) {
 	if path == "/api/tasks/layout" {
 		return "layout", 0, nil
 	}
+	if path == "/api/tasks/focus" {
+		return "focus", 0, nil
+	}
+	if path == "/api/tasks/habits" {
+		return "habits", 0, nil
+	}
+	if path == "/api/tasks/links" {
+		return "links", 0, nil
+	}
 	raw, op, hasOp := strings.Cut(strings.TrimPrefix(path, "/api/tasks/"), "/")
 	id, err := strconv.ParseInt(raw, 10, 64)
 	if err != nil || id <= 0 || strconv.FormatInt(id, 10) != raw {
@@ -106,6 +115,12 @@ func handle(db *sql.DB, w http.ResponseWriter, r *http.Request) (any, error) {
 	if op == "layout" {
 		return layoutHTTP(db, w, r)
 	}
+	if op == "links" {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			return nil, ErrNotFound
+		}
+		return taskLinks(db)
+	}
 	if op == "calendar" {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			return nil, ErrNotFound
@@ -117,6 +132,12 @@ func handle(db *sql.DB, w http.ResponseWriter, r *http.Request) (any, error) {
 		return nil, err
 	}
 	now := time.Now().In(loc)
+	switch op {
+	case "focus":
+		return focusHTTP(db, w, r, now)
+	case "habits":
+		return habitHTTP(db, w, r, now)
+	}
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
 		switch op {
 		case "alerts":
@@ -180,6 +201,35 @@ func handle(db *sql.DB, w http.ResponseWriter, r *http.Request) (any, error) {
 	out := view(result.task, time.Now().In(loc))
 	out.UndoToken = result.undoToken
 	return out, nil
+}
+
+// 专注和习惯选择关联任务时，不读取正文、提醒、子任务统计和分类目录。
+func taskLinks(db *sql.DB) (any, error) {
+	instance, err := instanceID(db)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := db.Query(`SELECT m.record_id,r.title,m.status FROM task_meta m
+ CROSS JOIN records r ON r.id=m.record_id AND r.kind='task'
+ WHERE m.archived_at IS NULL AND m.deleted_at IS NULL ORDER BY m.record_id DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	type link struct {
+		ID     int64  `json:"id"`
+		Title  string `json:"title"`
+		Status string `json:"status"`
+	}
+	items := []link{}
+	for rows.Next() {
+		var item link
+		if err := rows.Scan(&item.ID, &item.Title, &item.Status); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return map[string]any{"instance": instance, "items": items}, rows.Err()
 }
 
 func collection(db *sql.DB, r *http.Request, now time.Time) (any, error) {

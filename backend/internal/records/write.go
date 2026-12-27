@@ -3,6 +3,7 @@ package records
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 	"strconv"
 	"time"
 
@@ -50,7 +51,43 @@ func save(db *sql.DB, r *Record, keepTag bool) error {
 		}
 		return e
 	}
+	if r.Kind == "habit" && r.HabitVersion > 0 {
+		return withHabitVersion(db, r.ID, r.HabitVersion, func(tx *sql.Tx) error {
+			if err := writeRecord(tx, r); err != nil {
+				return err
+			}
+			return tx.QueryRow("SELECT version FROM habit_meta WHERE record_id=?", r.ID).Scan(&r.HabitVersion)
+		})
+	}
 	return writeRecord(db, r)
+}
+
+// 旧首页与新版习惯编辑器共享同一个版本。校验和写入不可被另一页的操作分开。
+func withHabitVersion(db *sql.DB, id, version int64, write func(*sql.Tx) error) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var current int64
+	err = tx.QueryRow("SELECT version FROM habit_meta WHERE record_id=? AND archived_at IS NULL", id).Scan(&current)
+	if err == sql.ErrNoRows || err == nil && current != version {
+		return fmt.Errorf("%w：习惯已变更，请保留输入并刷新后核对", tasks.ErrConflict)
+	}
+	if err != nil {
+		return err
+	}
+	if err := write(tx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func deleteHabitVersion(db *sql.DB, id, version int64) error {
+	return withHabitVersion(db, id, version, func(tx *sql.Tx) error {
+		_, err := tx.Exec("DELETE FROM records WHERE id=? AND kind='habit'", id)
+		return err
+	})
 }
 
 type recordWriter interface {
@@ -64,8 +101,15 @@ func writeRecord(db recordWriter, r *Record) error {
 		return db.QueryRow(`INSERT INTO records(title,date,time,body,tag,amount,distance,kcal,done,remind,updated,kind)
  VALUES(?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id`, args...).Scan(&r.ID)
 	}
-	result, e := db.Exec(`UPDATE records SET title=?,date=?,time=?,body=?,tag=?,amount=?,distance=?,kcal=?,done=?,remind=?,updated=?
- WHERE kind=? AND id=? AND NOT EXISTS (SELECT 1 FROM checks WHERE record=records.id AND date<?)`, append(args, r.ID, r.Date)...)
+	query := `UPDATE records SET title=?,date=?,time=?,body=?,tag=?,amount=?,distance=?,kcal=?,done=?,remind=?,updated=?
+ WHERE kind=? AND id=? AND NOT EXISTS (SELECT 1 FROM checks WHERE record=records.id AND date<?)`
+	args = append(args, r.ID, r.Date)
+	if r.Kind == "habit" {
+		query += ` AND NOT EXISTS(SELECT 1 FROM habit_meta WHERE record_id=records.id AND archived_at IS NOT NULL)
+			AND NOT EXISTS(SELECT 1 FROM habit_entries WHERE record_id=records.id AND date<?)`
+		args = append(args, r.Date)
+	}
+	result, e := db.Exec(query, args...)
 	if e != nil {
 		return e
 	}
@@ -84,8 +128,8 @@ func Mark(db *sql.DB, id int64, date string, done bool) error {
 		return e
 	}
 	defer tx.Rollback()
-	var kind, start string
-	if e = tx.QueryRow("SELECT kind,date FROM records WHERE id=?", id).Scan(&kind, &start); e != nil {
+	var kind string
+	if e = tx.QueryRow("SELECT kind FROM records WHERE id=?", id).Scan(&kind); e != nil {
 		return e
 	}
 	if !ValidDate(date) && !(kind == "task" && date == "") {
@@ -93,14 +137,7 @@ func Mark(db *sql.DB, id int64, date string, done bool) error {
 	}
 	switch kind {
 	case "habit":
-		if date < start || date > time.Now().Format(time.DateOnly) {
-			return errors.New("只能在开始日至今天之间打卡")
-		}
-		if done {
-			_, e = tx.Exec("INSERT OR IGNORE INTO checks VALUES(?,?)", id, date)
-		} else {
-			_, e = tx.Exec("DELETE FROM checks WHERE record=? AND date=?", id, date)
-		}
+		e = tasks.MarkHabit(tx, id, date, done)
 	case "task":
 		_, e = tasks.MarkLegacy(tx, id, done)
 		if errors.Is(e, sql.ErrNoRows) {

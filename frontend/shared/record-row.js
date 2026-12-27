@@ -25,7 +25,7 @@ export function row(r, compact = false) {
   const detail = [
     compact ? '' : r.occurrenceDate || r.date,
     r.time,
-    k === 'habit' ? '每天' : '',
+    k === 'habit' ? r.habitManaged ? '按计划打卡' : '每天' : '',
     r.tag,
     k === 'sport' ? `${r.amount} 分钟 · ${r.distance} km · ${r.kcal} kcal` : '',
     !compact ? r.body : '',
@@ -43,7 +43,7 @@ export function row(r, compact = false) {
  ${btn('edit:' + r.id, `<b>${esc(title)}</b>${detail.length ? `<small>${esc(detail.join('  ·  '))}</small>` : ''}`, 'rowbody')}
  ${r.remind ? icon('bell', 15) : ''}
  ${amount ? `<strong aria-label="${k === 'income' ? '收入' : r.amount < 0 ? '退款' : '支出'} ${amount}">${sign}${amount}</strong>` : ''}
- ${k === 'habit' ? btn('mark:' + r.id, icon(r.done ? 'check' : 'plus', 15) + (r.done ? '已打卡' : '打卡'), r.done ? 'muted' : 'soft') : ''}
+ ${k === 'habit' ? btn((r.habitManaged ? 'edit:' : 'mark:') + r.id, icon(r.done ? 'check' : 'plus', 15) + (r.done ? '已打卡' : r.habitManaged ? '记录' : '打卡'), r.done ? 'muted' : 'soft') : ''}
  ${k === 'count' ? `<strong>${remain(r)}</strong>` : ''}
  ${k === 'task' && r.tag === '重要' ? icon('flag', 16) : ''}${compact ? '' : btn('edit:' + r.id, icon('square-pen', 16), 'plain', '编辑记录')}</div>`
 }

@@ -5,6 +5,7 @@ export const meta = {
   calendar: ['全局日历', 'calendar-days'],
   stats: ['数据统计', 'chart-no-axes-combined'],
   task: ['待办管理', 'circle-check-big'],
+  focus: ['番茄专注', 'timer'],
   habit: ['习惯打卡', 'target'],
   med: ['用药记录', 'pill'],
   water: ['喝水记录', 'glass-water'],

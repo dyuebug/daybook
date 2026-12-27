@@ -49,16 +49,19 @@ func list(db *sql.DB, f Filter, direction, tag string) ([]Record, error) {
 		source = recordSource(db)
 	}
 	q := `SELECT id,kind,title,date,time,body,tag,amount,distance,kcal,
- CASE WHEN kind='habit' THEN EXISTS(SELECT 1 FROM checks WHERE record=id AND date=?) ELSE done END,remind,updated,financeID,
+ CASE WHEN kind='habit' THEN ` + tasks.HabitMetSQL("id", "?1") + ` ELSE done END,remind,updated,financeID,
  coalesce(m.created,0),coalesce(m.version,0),m.pinned,CASE WHEN kind='note' THEN coalesce(m.folder_id,0) END,
- coalesce(tm.version,0)
+ coalesce(tm.version,0),
+ CASE WHEN kind='habit' THEN EXISTS(SELECT 1 FROM habit_goals g WHERE g.record_id=id
+ AND (g.kind!='daily' OR g.target!=1000)) OR EXISTS(SELECT 1 FROM habit_entries h WHERE h.record_id=id
+ AND h.date=?1 AND (h.amount!=1000 OR h.note!='')) ELSE 0 END,
+ CASE WHEN kind='habit' THEN coalesce((SELECT version FROM habit_meta WHERE record_id=id),0) ELSE 0 END
  FROM ` + source + ` LEFT JOIN note_meta m ON m.record_id=id AND kind='note'
  LEFT JOIN task_meta tm ON tm.record_id=id AND kind='task' WHERE `
 	args := []any{f.Day}
 	switch f.Kind {
 	case "":
-		q += "(date=? OR (kind='habit' AND date<=?))"
-		args = append(args, f.Day, f.Day)
+		q += "((kind!='habit' AND date=?1) OR (kind='habit' AND date<=?1 AND " + tasks.HabitScheduledSQL("id", "?1") + "))"
 	case "all":
 		q += "1"
 	case "ledger":
@@ -82,6 +85,9 @@ func list(db *sql.DB, f Filter, direction, tag string) ([]Record, error) {
 	}
 	if f.Kind == "" || f.Kind == "all" || f.Kind == "count" {
 		q += " AND (kind!='count' OR NOT EXISTS (SELECT 1 FROM countdown_meta c WHERE c.record_id=id AND c.archived=1))"
+	}
+	if f.Kind == "" || f.Kind == "habit" || f.Kind == "all" {
+		q += " AND (kind!='habit' OR NOT EXISTS(SELECT 1 FROM habit_meta h WHERE h.record_id=id AND h.archived_at IS NOT NULL))"
 	}
 	if f.FolderID != nil {
 		if f.Kind != "note" || *f.FolderID < 0 {
@@ -113,7 +119,7 @@ func list(db *sql.DB, f Filter, direction, tag string) ([]Record, error) {
 	}
 	return storage.Query(db, q, func(rows *sql.Rows, r *Record) error {
 		return rows.Scan(&r.ID, &r.Kind, &r.Title, &r.Date, &r.Time, &r.Body, &r.Tag, &r.Amount,
-			&r.Distance, &r.Kcal, &r.Done, &r.Remind, &r.Updated, &r.FinanceID, &r.Created, &r.Version, &r.Pinned, &r.FolderID, &r.TaskVersion)
+			&r.Distance, &r.Kcal, &r.Done, &r.Remind, &r.Updated, &r.FinanceID, &r.Created, &r.Version, &r.Pinned, &r.FolderID, &r.TaskVersion, &r.HabitManaged, &r.HabitVersion)
 	}, args...)
 }
 
@@ -139,7 +145,8 @@ func Metrics(db *sql.DB, from, to string) ([]Metric, error) {
  CASE WHEN kind IN ('expense','income') THEN sum(minor)/100.0 ELSE sum(amount) END,
  sum(distance),sum(kcal) FROM ` + recordSource(db) + ` WHERE date BETWEEN ?1 AND ?2 AND kind!='habit'
  AND (kind!='count' OR NOT EXISTS (SELECT 1 FROM countdown_meta c WHERE c.record_id=id AND c.archived=1)) GROUP BY date,kind
- UNION ALL SELECT d,'habit',count(*),(SELECT count(*) FROM checks WHERE date=d),0,0,0 FROM days JOIN records ON kind='habit' AND date<=d GROUP BY d`
+ UNION ALL SELECT d,'habit',count(*),sum(EXISTS(SELECT 1 FROM checks WHERE record=r.id AND date=d)),0,0,0
+ FROM days JOIN records r ON kind='habit' AND r.date<=d AND ` + tasks.HabitScheduledSQL("r.id", "d") + ` GROUP BY d`
 	return storage.Query(db, query, func(rows *sql.Rows, m *Metric) error {
 		return rows.Scan(&m.Date, &m.Kind, &m.N, &m.Done, &m.Amount, &m.Distance, &m.Kcal)
 	}, from, to)

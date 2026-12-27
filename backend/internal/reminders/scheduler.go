@@ -35,15 +35,22 @@ func init() {
 // 调度与状态展示共用资格判断。已终结的发送仍作为历史保留。
 const countdownMeta = ` LEFT JOIN countdown_meta m ON r.kind='count' AND m.record_id=r.id `
 const reminderMeta = countdownMeta + ` LEFT JOIN prefs ms ON r.kind='count' AND ms.key='` + records.MilestonePrefix + `'||r.id `
-const dueOnDay = `CASE WHEN r.kind='count' THEN
+
+var dueOnDay = `CASE WHEN r.kind='count' THEN
  coalesce(m.archived,0)=0 AND daybook_count_due(r.date,d.date,coalesce(m.repeat_type,'none'),
  coalesce(m.repeat_interval,1),coalesce(m.reminder_days,0))
  WHEN r.kind='task' THEN r.date=d.date AND NOT EXISTS (
  SELECT 1 FROM task_meta tm WHERE tm.record_id=r.id AND (tm.deleted_at IS NOT NULL OR tm.archived_at IS NOT NULL))
- ELSE r.date=d.date OR (r.kind='habit' AND r.date<=d.date) END`
-const ordinaryDue = `r.remind=1 AND r.time=d.time AND ` + dueOnDay
-const eligibleReminder = `r.done=0 AND ((` + ordinaryDue + `) OR (` + milestoneLabel + `)!='')
- AND NOT EXISTS(SELECT 1 FROM checks WHERE record=d.record AND date=d.date)`
+ WHEN r.kind='habit' THEN r.date<=d.date AND NOT EXISTS(SELECT 1 FROM habit_meta WHERE record_id=r.id AND archived_at IS NOT NULL)
+ AND ` + tasks.HabitScheduledSQL("r.id", "d.date") + ` AND NOT (` + tasks.HabitMetSQL("r.id", "d.date") + `)
+ ELSE r.date=d.date END`
+
+// 周目标的 checks 仅表示当天有贡献，是否达标已由 dueOnDay 按整周数量判断。
+const unchecked = `(r.kind='habit' OR NOT EXISTS(SELECT 1 FROM checks WHERE record=r.id AND date=d.date))`
+
+var ordinaryDue = `r.remind=1 AND r.time=d.time AND ` + dueOnDay
+var eligibleReminder = `r.done=0 AND ((` + ordinaryDue + `) OR (` + milestoneLabel + `)!='')
+ AND ` + unchecked
 
 // Run 启动时立即补发，之后每 20 秒检查一次。服务关闭后停止轮询。
 func (a *Service) Run(ctx context.Context, send sender) {
@@ -71,7 +78,7 @@ type reminderJob struct {
 }
 
 func (j reminderJob) due(taskLoc *time.Location) (time.Time, error) {
-	if j.kind == "task" {
+	if j.kind == "task" || j.kind == "habit" {
 		return tasks.TimePoint(j.date, j.clock, taskLoc)
 	}
 	return time.ParseInLocation("2006-01-02 15:04", j.date+" "+j.clock, time.Local)
@@ -83,7 +90,7 @@ func (a *Service) retireReminders(now time.Time, taskLoc *time.Location) error {
 	taskCutoff := cutoff.In(taskLoc)
 	_, err := a.DB.Exec(`UPDATE deliveries AS d SET state='cancelled'
  WHERE d.state='queued' AND EXISTS(SELECT 1 FROM records r `+reminderMeta+` WHERE r.id=d.record
- AND CASE WHEN r.kind='task' THEN (d.date,d.time)<(?,?) ELSE (d.date,d.time)<(?,?) END
+ AND CASE WHEN r.kind IN ('task','habit') THEN (d.date,d.time)<(?,?) ELSE (d.date,d.time)<(?,?) END
  AND NOT (`+eligibleReminder+`))`,
 		taskCutoff.Format(time.DateOnly), taskCutoff.Format("15:04"), cutoff.Format(time.DateOnly), cutoff.Format("15:04"))
 	return err
@@ -92,6 +99,12 @@ func (a *Service) retireReminders(now time.Time, taskLoc *time.Location) error {
 // 同一条提醒按日期、时间和渠道去重。停机后补发最近 10 分钟内的提醒。
 func (a *Service) Dispatch(now time.Time, send sender) error {
 	// 站内通知独立于旧的外部渠道。局部数据库错误留待下一轮重试。
+	if err := tasks.DispatchFocus(a.DB, now); err != nil {
+		log.Println("专注结算失败", err)
+	}
+	if err := tasks.DispatchHabitAlerts(a.DB, now); err != nil {
+		log.Println("习惯提醒处理失败", err)
+	}
 	if err := tasks.DispatchAlerts(a.DB, now); err != nil {
 		log.Println("站内提醒处理失败", err)
 	}
@@ -117,8 +130,8 @@ func (a *Service) Dispatch(now time.Time, send sender) error {
    SELECT r.id,d.date,r.time,c.kind,'queued'
    FROM (SELECT ?1 AS date,?2 AS clock,0 AS task UNION ALL SELECT ?3,?4,1) d
    CROSS JOIN records r `+countdownMeta+` CROSS JOIN channels c
-   WHERE r.remind=1 AND r.time=d.clock AND (r.kind='task')=d.task AND r.done=0 AND `+dueOnDay+`
-    AND NOT EXISTS(SELECT 1 FROM checks WHERE record=r.id AND date=d.date)`,
+   WHERE r.remind=1 AND r.time=d.clock AND (r.kind IN ('task','habit'))=d.task AND r.done=0 AND `+dueOnDay+`
+    AND `+unchecked,
 			day, clock, taskTick.Format(time.DateOnly), taskTick.Format("15:04"))
 		if e != nil {
 			return e
@@ -129,10 +142,10 @@ func (a *Service) Dispatch(now time.Time, send sender) error {
 	}
 	// 因改时区暂未到点的任务排在末尾，避免占满一批名额。实际到点与否仍按时间点判断。
 	taskNow := now.In(taskLoc)
-	const query = `SELECT d.record,d.date,d.time,d.channel,d.attempts,c.config,r.kind,r.title FROM deliveries d
+	query := `SELECT d.record,d.date,d.time,d.channel,d.attempts,c.config,r.kind,r.title FROM deliveries d
  JOIN records r ON r.id=d.record ` + reminderMeta + ` JOIN channels c ON c.kind=d.channel
  WHERE d.state='queued' AND d.next<=? AND ` + eligibleReminder + `
- ORDER BY (r.kind='task' AND (d.date,d.time)>(?,?)),d.date,d.time LIMIT 32`
+ ORDER BY (r.kind IN ('task','habit') AND (d.date,d.time)>(?,?)),d.date,d.time LIMIT 32`
 	// 整批读出再发送，避免网络等待占用唯一连接。
 	jobs, e := storage.Query(a.DB, query, func(rows *sql.Rows, j *reminderJob) error {
 		return rows.Scan(&j.id, &j.date, &j.clock, &j.channel, &j.attempt, &j.raw, &j.kind, &j.title)
@@ -142,11 +155,11 @@ func (a *Service) Dispatch(now time.Time, send sender) error {
 	}
 	for _, j := range jobs {
 		due, parseErr := j.due(taskLoc)
-		if j.kind == "task" && parseErr == nil && due.After(now) {
+		if (j.kind == "task" || j.kind == "habit") && parseErr == nil && due.After(now) {
 			// next 仅用于发送失败后的退避。下一轮重读时区，防止再次改区后错过重试。
 			continue
 		}
-		if j.kind == "count" || j.kind == "task" {
+		if j.kind == "count" || j.kind == "task" || j.kind == "habit" {
 			// 同批前一条网络发送期间，用户可能已经归档、改期或关闭了提醒。
 			if err := a.refreshReminder(&j); errors.Is(err, sql.ErrNoRows) {
 				continue
@@ -166,7 +179,7 @@ func (a *Service) Dispatch(now time.Time, send sender) error {
 }
 
 func (a *Service) refreshReminder(j *reminderJob) error {
-	const query = `SELECT r.title,coalesce(m.reminder_days,0),(` + ordinaryDue + `),` + milestoneLabel + ` FROM deliveries d
+	query := `SELECT r.title,coalesce(m.reminder_days,0),(` + ordinaryDue + `),` + milestoneLabel + ` FROM deliveries d
  JOIN records r ON r.id=d.record ` + reminderMeta + `
  WHERE d.record=? AND d.date=? AND d.time=? AND d.channel=? AND d.state='queued' AND ` + eligibleReminder
 	var advance int

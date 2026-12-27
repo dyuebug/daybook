@@ -4,6 +4,12 @@
 @import './query.css';
 @import './schedule-panel.css';
 @import './notices.css';
+@import './calendar.css';
+@import './calendar-grid.css';
+@import './calendar-plan.css';
+@import './board.css';
+@import './board-grid.css';
+@import './matrix-dialog.css';
 
 /* 只在待办工作区收窄全局导航。其他页面继续使用日序原有外壳。 */
 .tk-page { overflow: hidden; }

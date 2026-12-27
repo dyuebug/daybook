@@ -33,6 +33,7 @@ export function views(m) {
     ['late','已逾期','clock-3',t => t.overdue],
     ['high','高优先级','flag',t => t.priority === 3 && t.status !== 'done'],
     ['undated','无日期','calendar',t => !t.startDate && !t.dueDate],
+    ['calendar','任务日历','calendar-days',() => false],
     ['advanced','筛选结果','search',() => true],
     ...m.lists.filter(l => l.id !== 1 && !l.archivedAt).map(l => ['list:'+l.id,l.name,l.icon,t => t.listId === l.id]),
     ...m.tagList.map(tag => ['tag:'+tag.id,tag.name,'tag',t => t.tagIds?.includes(tag.id)]),

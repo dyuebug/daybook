@@ -76,6 +76,12 @@ func route(path string) (string, int64, error) {
 	if path == "/api/tasks/alerts" {
 		return "alerts", 0, nil
 	}
+	if path == "/api/tasks/calendar" {
+		return "calendar", 0, nil
+	}
+	if path == "/api/tasks/layout" {
+		return "layout", 0, nil
+	}
 	raw, op, hasOp := strings.Cut(strings.TrimPrefix(path, "/api/tasks/"), "/")
 	id, err := strconv.ParseInt(raw, 10, 64)
 	if err != nil || id <= 0 || strconv.FormatInt(id, 10) != raw {
@@ -96,6 +102,15 @@ func handle(db *sql.DB, w http.ResponseWriter, r *http.Request) (any, error) {
 	op, id, err := route(r.URL.Path)
 	if err != nil {
 		return nil, err
+	}
+	if op == "layout" {
+		return layoutHTTP(db, w, r)
+	}
+	if op == "calendar" {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			return nil, ErrNotFound
+		}
+		return calendarGet(db, r.URL.RawQuery, time.Now())
 	}
 	loc, err := Location(db)
 	if err != nil {
@@ -196,10 +211,12 @@ func collection(db *sql.DB, r *http.Request, now time.Time) (any, error) {
 	for k, v := range extras {
 		out[k] = v
 	}
-	var archived, trash int64
+	var archived, trash, layoutVersion int64
 	err = db.QueryRow(`SELECT
 		(SELECT count(*) FROM task_meta WHERE archived_at IS NOT NULL AND deleted_at IS NULL),
-		(SELECT count(*) FROM task_meta WHERE deleted_at IS NOT NULL)`).Scan(&archived, &trash)
+		(SELECT count(*) FROM task_meta WHERE deleted_at IS NOT NULL),
+		coalesce((SELECT CASE WHEN json_valid(value) THEN cast(json_extract(value,'$.version') AS INTEGER) END
+			FROM prefs WHERE key='tasks.layout'),0)`).Scan(&archived, &trash, &layoutVersion)
 	if err != nil {
 		return nil, err
 	}
@@ -208,6 +225,7 @@ func collection(db *sql.DB, r *http.Request, now time.Time) (any, error) {
 		return nil, err
 	}
 	out["archivedCount"], out["trashCount"] = archived, trash
+	out["layoutVersion"] = layoutVersion
 	out["today"], out["now"] = now.Format(time.DateOnly), now.Format("15:04")
 	out["nowUnix"], out["nextDayUnix"] = now.Unix(), day.End.Unix()
 	out["timezone"] = now.Location().String()

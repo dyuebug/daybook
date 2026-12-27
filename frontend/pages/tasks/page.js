@@ -8,6 +8,8 @@ import { createChildren } from './children.js'
 import { bindGestures } from './gestures.js'
 import { layers } from './layers.js'
 import { bindNotices } from './notices.js'
+import { createCalendar } from './calendar.js'
+import { createBoard } from './board.js'
 
 import { createCatalog } from './catalog.js'
 import { createFilters } from './filters.js'
@@ -81,6 +83,8 @@ export function mountTasks(view) {
     find('#task-nav-toggle').setAttribute('aria-expanded',String(expanded))
   }
   navMode()
+  const calendar = createCalendar(root,{store,signal,layer,toast,openDetail,changeScope})
+  const board = createBoard(root,{store,signal,layer,toast,openDetail,ops,draw})
   const notices = bindNotices(root,{store,signal,layer,toast,openTask:async id => {
     if (layer.active()) layer.dismiss()
     const reload = viewScope(m.view) !== 'active'
@@ -135,6 +139,8 @@ export function mountTasks(view) {
     panel.hidden = true
     if (id) flush(id)
     find('.tk-selected')?.classList.remove('tk-selected')
+    find('.tb-picked')?.classList.remove('tb-picked')
+    find(`.tb-card[data-id="${id}"] [data-tb-act=open]`)?.focus({preventScroll:true})
     find(`.tk-row[data-id="${id}"] .tk-open`)?.focus({preventScroll:true})
     notice()
   }
@@ -147,6 +153,8 @@ export function mountTasks(view) {
     if (m.selected && m.selected !== id) flush(m.selected)
     find('.tk-selected')?.classList.remove('tk-selected')
     m.selected = id
+    find('.tb-picked')?.classList.remove('tb-picked')
+    find(`.tb-card[data-id="${id}"]`)?.classList.add('tb-picked')
     find(`.tk-row[data-id="${id}"]`)?.classList.add('tk-selected')
     drawDetail(true)
     layer.open('detail')
@@ -172,12 +180,16 @@ export function mountTasks(view) {
     const ready = !!m.drafts
     if (ready) notices.ready()
     find('#task-quick').inert = !ready
-    for (const sel of ['#task-add','#task-new-list']) find(sel).disabled = !ready
+    for (const el of root.querySelectorAll('#task-add,#task-new-list,#task-calendar,[data-layout]')) {
+      el.disabled = !ready
+      if (el.dataset.layout) el.setAttribute('aria-pressed',String(m.layout === el.dataset.layout))
+    }
     if (!ready) return
     const scope = viewScope(m.view)
     if (m.selected && (!selected() || scopeOf(selected()) !== scope)) closeDetail()
     const current = m.views.find(v => v[0] === m.view)
     const trash = scope === 'trash', history = scope !== 'active'
+    find('.tb-switch').hidden = history || !!m.selecting
     const items = [...m.items.values()].map(store.tick)
     const visible = items.filter(t => scopeOf(t) === 'active')
     // 子任务写入不改变父任务的版本，直接按当前活动数据聚合。
@@ -203,9 +215,9 @@ export function mountTasks(view) {
       custom ? predicate(criteria,m) : current[3]
     m.matchText = m.searching ? m.keyword : custom ? criteria.q?.trim() : ''
     const filtered = (history ? items : visible).filter(t => scopeOf(t) === scope && match(t))
-    filtered.sort(ordering(m))
+    if (m.layout === 'list') filtered.sort(ordering(m))
     const nav = v => navButton(v,counts.get(v[0]),m.view)
-    setHTML(find('#task-views'),m.views.filter(([id]) => !id.includes(':') && !['advanced','done','archived','trash'].includes(id)).map(nav).join(''))
+    setHTML(find('#task-views'),m.views.filter(([id]) => !id.includes(':') && !['calendar','advanced','done','archived','trash'].includes(id)).map(nav).join(''))
     catalog.paint(counts)
     setHTML(find('#task-archive'),m.views.slice(-3).map(nav).join(''))
     const separate = !history && m.view !== 'done' && !m.searching && !custom
@@ -226,6 +238,21 @@ export function mountTasks(view) {
     root.classList.toggle('tk-readonly',history || m.selecting || m.view === 'done' || m.searching || custom)
     ops.paint(filtered)
     quick.sync()
+    const context = {
+      match, key:JSON.stringify([m.view,m.searching,m.keyword,m.includeDone,custom && criteria,m.today]),
+      label:m.searching || m.view === 'all' ? '' : current[1],
+      listId:m.view === 'inbox' ? 1 : m.view.startsWith('list:') ? +m.view.slice(5) : custom ? +criteria.listId || 0 : 0,
+      tagId:m.view.startsWith('tag:') ? +m.view.slice(4) : custom ? +criteria.tagId || 0 : 0,
+      completed:m.view === 'done' || custom && criteria.status === 'done',
+      simple:!m.searching && (['all','inbox'].includes(m.view) || /^(list|tag):/.test(m.view) || custom),
+    }
+    calendar.paint(visible,context)
+    board.paint(filtered,context)
+    if (m.layout !== 'list') {
+      drawDetail()
+      lastLists = m.lists
+      return
+    }
     const count = done.length
     const toggle = find('#task-done-toggle')
     toggle.hidden = count === 0
@@ -326,7 +353,37 @@ export function mountTasks(view) {
     if (tasks.length > limit) container.insertAdjacentHTML('beforeend',`<button class="tk-load">再显示 ${Math.min(100,tasks.length-limit)} 条</button>`)
   }
   let limit = 100
+  // 日历中的清单和标签与导航共用范围。修改保存筛选器时仅派生临时条件。
+  function changeScope(listId,tagId) {
+    const saved = m.filters.find(f=>'filter:'+f.id===m.view)
+    const criteria = {...(saved?.criteria || (m.view==='advanced' ? m.criteria : {}))}
+    delete criteria.listId
+    delete criteria.tagId
+    if (Object.keys(criteria).length || listId && tagId) {
+      if (listId) criteria.listId = listId
+      if (tagId) criteria.tagId = tagId
+      m.criteria = criteria
+      m.view = 'advanced'
+    } else m.view = listId ? listId==='1' ? 'inbox' : 'list:'+listId : tagId ? 'tag:'+tagId : 'all'
+    limit = 100
+    draw()
+  }
+  function switchLayout(layout) {
+    if (!m.drafts || board.busy() || calendar.busy()) return
+    if (layer.active() === 'nav') layer.dismiss()
+    if (viewScope(m.view) !== 'active') switchView('all')
+    if (layout === 'calendar' && m.view === 'undated') {
+      toast('无日期任务可在日历的「待排期」中安排')
+      switchView('all')
+    }
+    ops.cancel()
+    closeMenu()
+    m.layout = layout
+    preference('layout',layout)
+    draw()
+  }
   function switchView(view) {
+    if (view === 'calendar') return switchLayout('calendar')
     if (!m.views.some(v => v[0] === view)) view = 'all'
     clearTimeout(searchTimer)
     m.searching = false
@@ -334,6 +391,10 @@ export function mountTasks(view) {
     if (m.selected) closeDetail()
     ops.cancel()
     const reload = viewScope(m.view) !== viewScope(view)
+    if (viewScope(view) !== 'active' || (m.layout === 'calendar' && view === 'undated')) {
+      m.layout = 'list'
+      preference('layout','list')
+    }
     m.view = view
     limit = 100
     m.keyword = find('#task-keyword').value = ''
@@ -388,7 +449,11 @@ export function mountTasks(view) {
     menuScroll = {el,top:el.scrollTop}
     const rect = btn.getBoundingClientRect()
     const task = m.items.get(id)
-    popup.innerHTML = menu(task,ops.neighbors(id,!!btn.closest('.tk-child')),btn.matches('.tk-grip'),ops.matches(id),archivedList(task))
+    // 全选和手动排序使用列表结果，不能从分列视图操作已被规则隐藏的任务。
+    const child = !!btn.closest('.tk-child')
+    const list = m.layout === 'list'
+    const movement = list || child ? ops.neighbors(id,child) : null
+    popup.innerHTML = menu(task,movement,btn.matches('.tk-grip'),list && ops.matches(id),archivedList(task))
     popup.hidden = false
     layer.menuOpen(true)
     popup.style.left = Math.max(8, Math.min(innerWidth-popup.offsetWidth-8,rect.right-popup.offsetWidth))+'px'
@@ -415,6 +480,8 @@ export function mountTasks(view) {
   }
   function create() {
     if (!m.drafts) return
+    if (m.layout === 'calendar') return calendar.create()
+    if (m.layout !== 'list') return board.add()
     if (m.selecting) { ops.cancel(); draw() }
     if (m.searching || m.view.startsWith('filter:') || ['done','trash','archived','advanced'].includes(m.view)) switchView('all')
     layer.open('quick')
@@ -432,6 +499,7 @@ export function mountTasks(view) {
     draw()
   }
   async function click(btn) {
+    if (btn.dataset.layout) return switchLayout(btn.dataset.layout)
     if (btn.hasAttribute('data-bucket-toggle')) {
       const key = btn.closest('[data-bucket]').dataset.bucket
       const fold = btn.getAttribute('aria-expanded') === 'true'
@@ -509,7 +577,7 @@ export function mountTasks(view) {
     }
   }
   listen(root,'click',e => {
-    if (e.target.closest('dialog')) return
+    if (e.target.closest('dialog,#tk-calendar,#tk-board') || (!m.drafts && e.target.closest('[data-view=calendar]'))) return
     const tag = e.target.closest('[data-row-tag]')
     if (tag && !m.selecting && viewScope(m.view) === 'active') return switchView('tag:'+tag.dataset.rowTag)
     const btn = e.target.closest('button')
@@ -588,12 +656,14 @@ export function mountTasks(view) {
     }
   })
   listen(window,'beforeunload',e => {
-    if (children.pending() || children.busy() || quick.pending() || store.busy() || listBusy) { e.preventDefault(); e.returnValue = true }
+    if (board.pending() || board.busy() || calendar.pending() || calendar.busy() || children.pending() || children.busy() || quick.pending() || store.busy() || listBusy) { e.preventDefault(); e.returnValue = true }
   })
   const timer = setInterval(() => { if (!document.hidden && m.today) draw() },30000)
   return {
     refresh:store.refresh,
     async leave() {
+      if (board.pending() || board.busy()) { toast('请先完成或取消卡片操作'); return false }
+      if (calendar.busy() || calendar.pending()) { toast('请先完成或取消当前排期'); return false }
       if (catalog.busy() || store.busy() || children.busy() || quick.busy() || listBusy) { toast('正在写入，请稍后再离开'); return false }
       if (m.drafts?.pending()) {
         try { await m.drafts.flushAll() }

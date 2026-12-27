@@ -70,7 +70,7 @@ export function layers(root, signal, onClose) {
     shade.hidden = false
     el.setAttribute('role','dialog')
     el.setAttribute('aria-modal','true')
-    for (const item of document.querySelectorAll('#side,#bottom,#task-nav,.tk-heading,.tk-compose,.tk-filter,.tk-scroll,#task-add,#task-detail,#task-batch,#task-empty')) {
+    for (const item of document.querySelectorAll('#side,#bottom,#task-nav,.tk-heading,.tb-switch,.tk-compose,.tk-filter,.tk-scroll,#tk-calendar,#tk-board,#task-add,#task-detail,#task-batch,#task-empty')) {
       if (item !== el && !item.inert) {
         item.inert = true
         item.dataset.tkInert = ''
@@ -89,7 +89,7 @@ export function layers(root, signal, onClose) {
     }
     if (filter && !history.state?.taskFilter) {
       filter = false
-      root.querySelector('#task-filter-dialog[open],#task-schedule-dialog[open],#task-notices[open]')?.close()
+      root.querySelector('#task-filter-dialog[open],#task-schedule-dialog[open],#task-notices[open],#task-calendar-plan[open],#tc-drawer[open],#tc-preview[open],.tb-dialog[open],#tb-menu[open]')?.close()
     }
     if (menu && !history.state?.taskMenu) {
       menu = false

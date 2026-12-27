@@ -1,0 +1,64 @@
+#tasks #task-calendar-plan {
+  position:fixed;
+  width:min(418px,94vw);
+  max-height:var(--tcp-max,92vh);
+  max-height:min(var(--tcp-max,92dvh),100dvh - 12px);
+  padding:12px 20px 20px;
+  overflow:auto;
+  overscroll-behavior:contain;
+  scrollbar-width:thin;
+}
+#task-calendar-plan :is(header,footer,.tcp-row) {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:10px;
+}
+#task-calendar-plan h2 { font-size:17px; margin:0; }
+#tasks #task-calendar-plan :is(button,.tcp-row) { min-height:44px; min-width:44px; }
+#task-calendar-plan header button { margin-right:-8px; }
+#task-calendar-plan fieldset {
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  gap:10px;
+  border:0;
+  min-inline-size:0;
+  margin:8px 0 0;
+  padding:0;
+}
+#task-calendar-plan strong { font-size:16px; line-height:1.55; overflow-wrap:anywhere; }
+#task-calendar-plan label { color:var(--sub); }
+#task-calendar-plan .tcp-row { cursor:pointer; }
+#tasks #task-calendar-plan :is(input:not([type=checkbox]),select) {
+  width:100%;
+  max-width:100%;
+  min-width:0;
+  min-height:44px;
+  padding:8px;
+  color:var(--ink);
+  background:var(--canvas);
+  border-radius:9px;
+  font-size:14px;
+}
+#tasks #task-calendar-plan select { width:66%; }
+#tasks #task-calendar-plan [name=title] { font-size:16px; padding-inline:12px; }
+#task-calendar-plan .tcp-pair { display:flex; gap:8px; }
+#task-calendar-plan .tcp-pair label { display:grid; gap:6px; grid-template-columns:minmax(0,1fr); font-size:13px; }
+#task-calendar-plan .tcp-pair label:first-child { flex:1.4; }
+#task-calendar-plan :is(output,small) { font-size:13px; color:var(--sub); line-height:1.6; overflow-wrap:anywhere; }
+#task-calendar-plan output:not(:empty) { display:block; margin-top:8px; color:var(--ink); }
+#task-calendar-plan footer { margin-top:14px; }
+#task-calendar-plan .primary { margin-left:auto; }
+#task-calendar-plan [data-cal-clear] { color:var(--sub); padding-inline:4px; font-size:14px; }
+@media (max-width:740px) {
+  #tasks #task-calendar-plan {
+    width:100vw;
+    max-width:100vw;
+    margin:auto 0 0;
+    border-radius:20px 20px 0 0;
+    padding:10px max(16px,env(safe-area-inset-right)) max(18px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));
+  }
+}
+@media (max-width:360px) {
+  #tasks #task-calendar-plan .tcp-pair input:not([type=checkbox]) { padding-inline:4px; font-size:13px; }
+}

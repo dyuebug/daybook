@@ -1,0 +1,63 @@
+#tasks .tb-switch {
+  display:flex; align-self:flex-start; align-items:center; flex:none;
+  background:var(--canvas); border-radius:11px; padding:3px; max-width:100%; margin:0 0 14px;
+}
+#tasks .tb-switch button {
+  flex:1 0 auto; min-height:32px; padding:0 13px; border-radius:8px;
+  white-space:nowrap; font-size:13px; color:var(--sub);
+}
+#tasks .tb-switch button[aria-pressed=true] {
+  color:var(--green); font-weight:600; background:var(--paper); box-shadow:0 1px 4px #102b2512;
+}
+#tasks.tk-boarding .tk-list { max-width:none; min-height:0; padding-inline:clamp(10px,1.8vw,32px); }
+#tasks.tk-boarding :is(.tk-scroll,.tk-compose,.tk-sort,#task-select,#task-direction,#task-add) { display:none; }
+#tasks.tk-boarding .tk-heading { display:flex; flex-wrap:nowrap; min-height:68px; }
+#tasks.tk-boarding #task-heading { max-width:none; min-width:0; }
+#tasks.tk-boarding #task-total { flex:none; margin-inline:6px; }
+#tasks.tk-boarding #task-search { margin-left:auto; }
+#tasks #tk-board { display:flex; flex-direction:column; flex:1; min-height:0; }
+#tasks .tb-tools { display:flex; gap:10px; align-items:center; flex:none; margin-bottom:12px; min-width:0; }
+#tasks .tb-tools :is(select,button) {
+  display:flex; width:auto; min-height:36px; border-radius:8px; background:var(--canvas);
+  color:var(--ink); padding:6px 10px; font-size:13px; min-width:0; max-width:46%; text-overflow:ellipsis;
+}
+#tasks #tb-settings { color:var(--green); flex:none; margin-left:auto; }
+#tb-summary,.tc-scope { font-size:13px; color:var(--sub); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.tc-scope { max-width:130px; }
+#tb-status { flex:none; font-size:13px; padding:4px 0 12px; color:var(--sub); }
+#tb-status button { color:var(--green); min-height:44px; padding:0 12px; }
+#tasks #tb-menu {
+  width:min(360px,94vw); max-height:80dvh; padding:12px; border:0; border-radius:16px;
+  background:var(--paper); color:var(--ink); overscroll-behavior:contain; overflow:auto;
+}
+#tb-menu::backdrop { background:rgb(8 27 23 / 35%); }
+#tasks #tb-menu header,#tb-menu div { display:flex; justify-content:space-between; height:auto; margin:0; align-items:center; }
+#tb-menu strong { padding:0 12px; overflow-wrap:anywhere; }
+#tasks #tb-menu button { flex:1; min-height:44px; justify-content:flex-start; padding:8px 12px; overflow-wrap:anywhere; font-size:14px; }
+#tasks #tb-menu [data-close] { flex:none; min-width:44px; }
+#tasks #tb-menu > button { width:100%; text-align:left; }
+#tb-menu small { display:block; padding:12px; color:var(--sub); border-top:1px solid var(--line); }
+#tasks #tb-menu button:enabled:hover { background:var(--light); color:var(--green); }
+@container (max-width:550px) {
+  #tasks .tb-switch { align-self:stretch; margin-bottom:8px; }
+  #tasks .tb-switch button { padding-inline:4px; gap:4px; }
+  #tasks .tb-tools { margin-bottom:8px; gap:6px; }
+  #tasks .tb-tools select { flex:none; }
+  #tasks.tk-boarding .tk-heading { min-height:54px; }
+  #tasks.tk-planning #task-filter { display:none; }
+  #tasks.tk-planning:has(#task-criteria:not([hidden])) .tc-controls { padding-bottom:4px; }
+  .tc-options { flex-wrap:wrap; }
+  .tc-scope { max-width:100%; flex:1 0 100%; }
+}
+@container (max-width:345px) {
+  #tasks .tb-switch svg { display:none; }
+  #tasks.tk-planning .tc-actions { gap:0; }
+}
+@media (max-width:980px),(pointer:coarse) {
+  #tasks .tb-switch button,#tasks .tb-tools :is(select,button) { min-height:44px; }
+  #tasks #tb-menu { width:100%; max-width:100%; margin:auto 0 0; border-radius:18px 18px 0 0; padding-bottom:calc(14px + env(safe-area-inset-bottom)); }
+}
+@media (max-height:510px) {
+  #tasks.tk-boarding .tk-list { overflow:auto; }
+  #tasks #tk-board { min-height:340px; }
+}

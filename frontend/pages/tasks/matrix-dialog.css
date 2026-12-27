@@ -1,0 +1,81 @@
+#tasks #task-matrix-dialog {
+  position:fixed;
+  width:min(420px,94vw);
+  padding:12px 20px 20px;
+  overflow:auto;
+  overscroll-behavior:contain;
+  max-height:var(--tm-max,92vh);
+  max-height:min(var(--tm-max,92dvh),100dvh - 12px);
+  scrollbar-width:thin;
+}
+#task-matrix-dialog :is(header,footer,.tm-row,.tm-checks,.tm-pair) {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
+}
+#task-matrix-dialog h2 { font-size:17px; margin:0; overflow-wrap:anywhere; }
+#tasks #task-matrix-dialog button { min-width:44px; min-height:44px; }
+#task-matrix-dialog header button { margin-right:-8px; }
+#task-matrix-dialog fieldset {
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  border:0;
+  min-inline-size:0;
+  padding:0;
+  margin:6px 0 0;
+  gap:10px;
+  font-size:14px;
+}
+#task-matrix-dialog strong { font-size:16px; overflow-wrap:anywhere; }
+#task-matrix-dialog label { color:var(--sub); }
+#tasks #task-matrix-dialog :is(input:not([type=checkbox]),select) {
+  min-height:44px;
+  min-width:0;
+  width:100%;
+  color:var(--ink);
+  background:var(--canvas);
+  border-radius:9px;
+  padding:8px;
+}
+#tasks #task-matrix-dialog [name=title] { font-size:16px; padding-inline:12px; }
+#tasks #task-matrix-dialog .tm-row :is(select,input) { width:68%; }
+#task-matrix-dialog .tm-pair label { display:grid; gap:5px; grid-template-columns:minmax(0,1fr); }
+#task-matrix-dialog .tm-pair label:first-child { flex:1.45; }
+#task-matrix-dialog .tm-checks label {
+  display:flex;
+  align-items:center;
+  min-height:44px;
+  cursor:pointer;
+  gap:6px;
+  color:var(--ink);
+}
+#task-matrix-dialog :is(small,output,.tm-changes) {
+  display:block;
+  font-size:13px;
+  line-height:1.6;
+  color:var(--sub);
+  white-space:pre-wrap;
+  overflow-wrap:anywhere;
+}
+#task-matrix-dialog .tm-changes:not(:empty) {
+  border-left:3px solid var(--green);
+  padding:4px 10px;
+  color:var(--ink);
+}
+#task-matrix-dialog :is(output,.tm-changes):empty { display:none; }
+#task-matrix-dialog output { margin-top:10px; color:var(--tk-red); }
+#task-matrix-dialog footer { margin-top:14px; }
+#task-matrix-dialog [data-cancel] { color:var(--sub); }
+@media (max-width:740px) {
+  #tasks #task-matrix-dialog {
+    width:100vw;
+    max-width:100vw;
+    margin:auto 0 0;
+    border-radius:20px 20px 0 0;
+    padding:10px max(16px,env(safe-area-inset-right)) max(18px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));
+  }
+}
+@media (max-width:360px) {
+  #tasks #task-matrix-dialog .tm-pair input:not([type=checkbox]) { padding-inline:3px; font-size:13px; }
+}

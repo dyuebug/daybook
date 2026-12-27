@@ -1,0 +1,215 @@
+/* 日历只占用待办工作区剩余宽度，列的横向滚动限制在周时间轴内。 */
+#tk-calendar-body {
+  container:tc-body / inline-size;
+  min-height:0;
+  min-width:0;
+  --tc-axis:54px;
+  --tc-hour:72px;
+  --tc-chip:26px;
+  --tc-date:45px;
+}
+.tc-month,.tc-agenda,.tc-timeline {
+  height:100%;
+  width:100%;
+  min-height:0;
+  overflow:auto;
+  overscroll-behavior:contain;
+  scrollbar-width:thin;
+  color:var(--ink);
+}
+#tasks [data-cal-date] { padding:0 4px; font-size:13px; min-height:36px; gap:4px; color:var(--sub); }
+[data-cal-date] b { display:grid; place-items:center; width:27px; height:27px; border-radius:50%; color:var(--ink); }
+[data-cal-date].tc-picked b { color:var(--green); background:var(--light); }
+[data-cal-date][aria-current=date] b { color:var(--paper); background:var(--green); }
+#tk-calendar-body [data-cal-date]:hover b { box-shadow:inset 0 0 0 1px var(--green); }
+
+.tc-month { display:flex; flex-direction:column; container:tc-month / size; }
+.tc-weekdays,.tc-cells { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); }
+.tc-weekdays {
+  position:sticky; top:0; z-index:2; flex:none; padding:7px 0;
+  text-align:center; color:var(--sub); font-size:12px; background:var(--paper);
+}
+.tc-weekdays :is(:nth-child(6),:nth-child(7)) { color:var(--green); }
+.tc-cells { flex:1 0 auto; grid-template-rows:repeat(6,minmax(84px,auto)); border-block:1px solid var(--line); }
+.tc-cell { position:relative; min-width:0; padding:0 4px 3px; cursor:pointer; }
+.tc-cell:not(:nth-child(7n+1)) { border-left:1px solid var(--line); }
+.tc-cell:nth-child(n+8) { border-top:1px solid var(--line); }
+.tc-out { background:var(--canvas); }
+.tc-out:not([data-cal-day]) { cursor:default; }
+.tc-out [data-cal-date]:not(.tc-picked,[aria-current=date]) b { color:var(--muted); font-weight:400; }
+.tc-cell [data-cal-date] { margin:auto; }
+@container tc-body (min-width:621px) {
+  /* 窄列给三位数的更多入口留出空间，宽列继续居中。 */
+  .tc-cell:has([data-cal-more]) [data-cal-date] { margin-left:clamp(0px,100% - 79px,50% - 18px); }
+}
+.tc-cell:has([aria-current=date]),.tc-today { background:color-mix(in srgb,var(--green) 4%,var(--paper)); }
+#tasks [data-cal-more] {
+  position:absolute; top:2px; right:2px; min-height:30px; font-size:12px;
+  color:var(--green); padding:0 4px;
+}
+.tc-count1,.tc-count2,.tc-more2,.tc-more3 { display:none; }
+@container tc-month (min-width:621px) and (max-height:767px) {
+  .tc-cell .tc-chip:nth-of-type(3),.tc-count3 { display:none; }
+  .tc-count2,.tc-more3 { display:flex; }
+}
+
+/* 用清单色或优先级标记左边缘，保持任务文字跟随浅色与深色主题。 */
+.tc-event {
+  --tc-color:var(--pc);
+  position:relative;
+  display:flex; align-items:stretch;
+  min-width:0;
+  line-height:1.4;
+  font-size:12px;
+  overflow:hidden;
+  border-radius:5px;
+  border-left:3px solid var(--tc-color);
+  background:var(--light);
+  background:color-mix(in srgb,var(--tc-color) 11%,var(--paper));
+  container:tc-event / inline-size;
+}
+.tc-event[data-p="0"] { --tc-color:var(--tc-list); }
+.tc-preview { border-left-style:dashed; background:var(--canvas); }
+.tc-done { color:var(--muted); background:var(--canvas); }
+.tc-done .tc-name { text-decoration:line-through; }
+.tc-overlap { box-shadow:inset 0 0 0 1px var(--tk-orange); }
+.tc-event [data-cal-open] {
+  position:relative; flex:1; padding:3px 6px; justify-content:flex-start; text-align:left;
+  border-radius:4px; overflow:hidden; user-select:none; -webkit-user-select:none;
+}
+.tc-event [data-cal-drag] { cursor:grab; }
+.tc-event [data-cal-plan] {
+  width:26px; flex:none; color:var(--green); border-radius:4px;
+}
+.tc-when,.tc-list,.tc-name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.tc-when,.tc-list { color:var(--sub); font-size:11px; }
+.tc-name { font-weight:500; }
+.tc-name svg { vertical-align:-.12em; margin-right:4px; color:var(--sub); }
+.tc-name b { font-size:11px; margin-right:4px; color:var(--green); }
+.tc-chip { margin-bottom:3px; }
+#tasks .tc-chip [data-cal-open] { gap:5px; height:23px; }
+.tc-chip .tc-when { max-width:42%; flex:none; }
+.tc-allday .tc-when { display:none; }
+@container tc-event (max-width:130px) {
+  .tc-chip .tc-when { display:none; }
+}
+@container tc-event (max-width:70px) {
+  .tc-event [data-cal-plan] { display:none; }
+}
+@media (hover:hover) and (pointer:fine) {
+  .tc-event:not(:hover,:focus-within,.tc-entry) [data-cal-plan] { position:absolute; right:0; opacity:0; pointer-events:none; }
+  .tc-event:hover { box-shadow:inset 0 0 0 1px var(--tc-color); }
+  .tc-cell[data-cal-day]:hover,.tc-allday [data-cal-day]:hover,[data-cal-more]:hover,
+  .tc-heading button:hover,.tc-event [data-cal-plan]:hover { background:var(--light); }
+}
+
+.tc-track { min-width:calc(var(--tc-axis) + var(--tc-min)); padding-bottom:16px; }
+.tc-head { position:sticky; top:0; z-index:3; background:var(--paper); }
+.tc-dates,.tc-hours { display:grid; grid-template-columns:var(--tc-axis) var(--tc-tracks); }
+.tc-axis {
+  position:sticky; left:0; z-index:2; display:grid; place-items:center; background:var(--paper);
+  color:var(--sub); font-size:12px;
+}
+.tc-dates,.tc-allday { border-bottom:1px solid var(--line); }
+.tc-day,.tc-allday [data-cal-day],.tc-hours [data-cal-time] { border-left:1px solid var(--line); min-width:0; }
+.tc-day { display:flex; flex-wrap:wrap; align-items:center; justify-content:center; gap:4px 12px; font-size:12px; padding:4px 0; }
+.tc-day .tc-total { color:var(--sub); }
+.tc-day .tc-conflict { color:var(--tk-orange); }
+/* 让全天标题跟随时标固定在左侧，任务列独立纵向滚动。 */
+.tc-allday { display:grid; grid-template-columns:var(--tc-axis) minmax(0,1fr); }
+.tc-allday-items {
+  display:grid; grid-template-columns:var(--tc-tracks);
+  min-height:37px; max-height:22dvh; overflow-y:auto; scrollbar-width:none;
+}
+.tc-allday [data-cal-day] { padding:4px 3px; cursor:pointer; }
+.tc-hours { height:calc(24 * var(--tc-hour)); }
+.tc-hours .tc-axis { grid-template-rows:repeat(24,1fr); place-items:start end; padding-right:8px; }
+.tc-hours .tc-axis span { transform:translateY(-50%); font-size:11px; }
+.tc-hours .tc-axis span:first-child { transform:none; }
+.tc-hours [data-cal-time] {
+  position:relative; cursor:crosshair;
+  background-image:linear-gradient(to bottom, transparent calc(50% - 1px),var(--canvas) calc(50% - 1px),
+    var(--canvas) 50%,transparent 50%,transparent calc(100% - 1px),var(--line) calc(100% - 1px));
+  background-size:100% var(--tc-hour);
+}
+.tc-now { position:absolute; inset-inline:0; border-top:2px solid var(--tk-red); pointer-events:none; }
+.tc-now::before {
+  content:''; position:absolute; left:0; top:-5px; width:8px; height:8px;
+  border-radius:50%; background:var(--tk-red);
+}
+.tc-block { position:absolute; border-right:2px solid var(--paper); border-bottom:1px solid var(--paper); overflow:clip; }
+#tasks .tc-block [data-cal-open] {
+  flex-direction:column; align-items:stretch; justify-content:flex-start;
+  padding:4px 6px; overflow:clip;
+}
+/* 跨天长块的标题在滚动中保留，避免用户只看到一整列色条。 */
+.tc-caption {
+  position:sticky;
+  top:calc(var(--tc-date) + 6px + clamp(38px,9px + var(--tc-rows) * var(--tc-chip),22dvh));
+}
+.tc-block .tc-when,.tc-block .tc-name { display:block; }
+.tc-block:not(.tc-short) .tc-name { white-space:normal; overflow-wrap:anywhere; }
+.tc-block [data-cal-plan] { align-self:flex-start; height:26px; }
+#tasks .tc-short [data-cal-open] { padding-block:1px; }
+.tc-short .tc-caption { display:flex; align-items:center; gap:5px; }
+.tc-short .tc-when { flex:none; }
+@container tc-event (max-width:172px) {
+  .tc-short .tc-when { display:none; }
+}
+.tc-short [data-cal-plan] { height:100%; }
+.tc-block [data-cal-resize] {
+  position:absolute; bottom:0; left:12%; right:12%; height:8px; cursor:ns-resize; touch-action:none;
+}
+.tc-block [data-cal-resize]::after {
+  content:''; display:block; margin:4px auto 0; width:22px; max-width:50%; height:2px;
+  border-radius:2px; background:var(--tc-color); opacity:.55;
+}
+.tc-agenda { padding-bottom:20px; }
+.tc-group { margin-bottom:14px; }
+.tc-heading { display:flex; align-items:center; padding:0 6px; color:var(--sub); background:var(--canvas); border-radius:8px; font-size:13px; }
+.tc-heading [data-cal-date] { gap:6px; }
+.tc-heading strong { order:-1; }
+.tc-heading > span { margin-left:auto; font-size:12px; }
+.tc-heading [data-cal-day] { width:44px; height:44px; color:var(--green); }
+.tc-entry { margin:8px 0; font-size:14px; min-height:48px; }
+#tasks .tc-entry [data-cal-open] { padding:6px 12px; gap:12px; }
+.tc-entry .tc-when { width:136px; flex:none; font-size:12px; }
+.tc-entry .tc-name { white-space:normal; overflow-wrap:anywhere; }
+.tc-entry .tc-list { margin-left:auto; max-width:25%; font-size:12px; flex:none; }
+.tc-entry [data-cal-plan] { width:44px; }
+
+@container tc-body (max-width:620px) {
+  .tc-cells { grid-template-rows:repeat(6,minmax(73px,auto)); }
+  .tc-cell { padding-inline:1px; }
+  .tc-cell .tc-chip ~ .tc-chip,.tc-count2,.tc-count3 { display:none; }
+  #tasks .tc-cell [data-cal-more] { position:static; min-height:22px; margin:auto; display:flex; width:100%; padding:0; font-size:11px; }
+  .tc-count1 { display:inline; }
+  #tasks .tc-cell [data-cal-date] { padding:0; width:100%; }
+  .tc-cell .tc-name { font-size:11px; }
+  .tc-cell .tc-name svg,.tc-cell .tc-name b { display:none; }
+  .tc-cell .tc-preview .tc-name { color:var(--green); }
+  #tasks .tc-cell [data-cal-open] { padding-inline:2px; }
+  #tasks .tc-entry [data-cal-open] { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:2px 6px; padding:8px; }
+  .tc-entry .tc-when { width:auto; }
+  .tc-entry .tc-list { grid-column:2; grid-row:1; max-width:26cqw; }
+  .tc-entry .tc-name { grid-column:1/-1; }
+}
+@media (pointer:coarse) {
+  #tk-calendar-body { --tc-chip:47px; --tc-date:53px; }
+  #tasks [data-cal-date] { min-height:44px; }
+  #tasks .tc-allday [data-cal-open],.tc-allday [data-cal-plan] { min-height:44px; }
+  #tasks .tc-cell [data-cal-open] { min-height:44px; }
+  @container tc-body (max-width:620px) {
+    #tasks .tc-cell [data-cal-more] { min-height:44px; }
+  }
+  .tc-event:not(.tc-chip) [data-cal-plan] { min-width:38px; }
+  .tc-block:not(.tc-short) [data-cal-plan] { height:44px; }
+  .tc-block [data-cal-resize] { height:12px; }
+  .tc-short [data-cal-resize] { left:auto; right:0; width:32px; height:100%; display:grid; place-items:center; }
+  .tc-short [data-cal-resize]::after { margin:0; }
+  #tasks .tc-short:has([data-cal-resize]) [data-cal-open] { padding-right:32px; }
+  .tc-short [data-cal-plan] { display:none; }
+  @container tc-event (max-width:126px) {
+    .tc-block [data-cal-plan] { display:none; }
+  }
+}

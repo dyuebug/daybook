@@ -22,10 +22,12 @@ export const manualOrder = (a,b) => a.sortOrder-b.sortOrder || a.id-b.id
 
 export function createStore(changed, signal, editing = () => false) {
   const sort = preference('sort')
+  const layout = preference('layout') || (preference('calendarActive') === 'true' ? 'calendar' : 'list')
   const model = {
     items: new Map(), names:new Map(), tags:new Map(), lists:[], views:[],
     folders:[], sections:[], tagList:[], filters:[], catalogRevision:0, archivedCount:0, trashCount:0,
-    selected:0, view:'all', sort:Object.hasOwn(sortNames,sort) ? sort : 'created', keyword:'',
+    selected:0, view:'all', layout:['calendar','board','matrix'].includes(layout) ? layout : 'list', layoutVersion:0,
+    sort:Object.hasOwn(sortNames,sort) ? sort : 'created', keyword:'',
     direction:preference('direction') || (sort === 'manual' || sort === 'due' ? 'asc' : 'desc'),
     criteria:{}, includeDone:false, searching:false,
     today:'', zone:'', instance:'', drafts:null, loading:false, error:'', missing:new Set(),
@@ -114,6 +116,7 @@ export function createStore(changed, signal, editing = () => false) {
         return loadScope(scope)
       }
       model.today = header.today
+      model.layoutVersion = Math.max(model.layoutVersion,header.layoutVersion || 0)
       model.zone = header.timezone
       timeOffset = header.nowUnix * 1000 - Date.now()
       model.nextDayUnix = header.nextDayUnix
@@ -144,6 +147,7 @@ export function createStore(changed, signal, editing = () => false) {
         model.items.set(t.id, scope === 'active' ? model.drafts.sync(t) : t)
       }
       model.missing = new Set(model.drafts.missing())
+      revision++
     } catch(e) {
       if (controller === load && !signal.aborted) model.error = message(e)
     } finally {
@@ -267,6 +271,48 @@ export function createStore(changed, signal, editing = () => false) {
       }
     }
   }
+  // 范围查询补入其他窗口已写入的任务。保留正在编辑的字段和失去响应的原请求版本。
+  function mergeCalendar(items) {
+    const field = editing()
+    const focused = field === true ? model.selected : Number(field)
+    let merged = false
+    for (const t of items) {
+      const old = model.items.get(t.id)
+      if (t.id === focused || locked.has(t.id) || old?.version >= t.version) continue
+      countChange(old,t)
+      model.items.set(t.id,model.drafts.sync(t))
+      merged = true
+    }
+    if (merged) changed()
+  }
+  function applySchedule(t) {
+    if (signal.aborted) return
+    if (t.alertCount || model.items.get(t.id)?.alertCount) refreshNotices()
+    put(model.drafts.sync(t))
+  }
+  // 拖动不产生乐观草稿。保留用户开始操作时的版本，收到回执才移动卡片。
+  async function moveCard(task,patch) {
+    const {id,version} = task
+    if (locked.has(id) || model.drafts.state(id).status !== 'saved' || model.items.get(id)?.version !== version) {
+      throw Object.assign(new Error('任务已变化或尚未保存，请核对后重试'),{status:409})
+    }
+    locked.add(id)
+    changed(id)
+    let reload = false
+    try {
+      const saved = await write('/'+id,{...patch,version},'card'+id)
+      applySchedule(saved)
+      reload = !!(saved.seriesId && patch.status)
+      return saved
+    } catch (err) {
+      reload = err.status === 409 || err.status === 404
+      throw err
+    } finally {
+      locked.delete(id)
+      if (reload && !signal.aborted) await refresh()
+      else changed(id)
+    }
+  }
   async function create(input) {
     const result = await request('',{...input,instance:model.instance})
     if (!signal.aborted) put(model.drafts.sync(result))
@@ -348,5 +394,6 @@ export function createStore(changed, signal, editing = () => false) {
   }
   signal.addEventListener('abort', () => { load?.abort(); model.drafts?.destroy() })
   const nextDay = () => model.nextDayUnix*1000 - (Date.now()+timeOffset)
-  return { model, request, schedule, syncItem, refresh, create, newList, manage, nextDay, operate, batch, discard, tick, locked:id => locked.has(id), busy:() => managing || locked.size > 0 }
+  return { model, request, schedule, syncItem, refresh, create, newList, manage, nextDay, operate, batch, discard, tick,
+    mergeCalendar, applySchedule, moveCard, revision:() => revision, locked:id => locked.has(id), busy:() => managing || locked.size > 0 }
 }

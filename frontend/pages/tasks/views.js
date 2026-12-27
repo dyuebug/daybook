@@ -28,6 +28,7 @@ export const workspace = `
   <nav id="task-nav" aria-label="任务导航" tabindex="-1">
     <div class="tk-brand">待办管理${button('task-nav-close','x','关闭清单导航')}</div>
     <button id="task-global-search">${icon('search',17)}搜索任务</button>
+    <button id="task-calendar" data-view="calendar">${icon('calendar-days',17)}<span>任务日历</span></button>
     <div id="task-views"></div>
     <div class="tk-group">我的清单${button('task-new-list','plus','新建清单')}</div>
     <form id="task-list-create" hidden><input name="name" required maxlength="120" placeholder="清单名称" aria-label="清单名称">
@@ -47,6 +48,12 @@ export const workspace = `
         <select id="task-sort" aria-label="任务排序">${options(Object.entries(sortNames))}</select>
       </label>
       <button class="tk-icon" id="task-direction" aria-label="切换排序方向"></button>
+    </div>
+    <div class="tb-switch" role="group" aria-label="任务视图">
+      <button id="task-calendar-list" data-layout="list">${icon('list-checks',16)}列表</button>
+      <button data-layout="board"><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="1" y="2" width="3.5" height="11" rx="1"/><rect x="6.25" y="2" width="3.5" height="7" rx="1"/><rect x="11.5" y="2" width="3.5" height="9" rx="1"/></svg>看板</button>
+      <button id="task-calendar-switch" data-layout="calendar">${icon('calendar-days',16)}日历</button>
+      <button data-layout="matrix"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="1.5" y="1.5" width="13" height="13" rx="2"/><path d="M8 2v12M2 8h12"/></svg>四象限</button>
     </div>
     <div id="task-criteria" hidden></div>
     <div class="tk-filter" hidden>${icon('search',16)}<input type="search" id="task-keyword" placeholder="标题、描述、标签或清单" maxlength="120" aria-label="搜索任务"><label><input type="checkbox" id="task-include-done">含已完成</label>${button('task-search-close','x','关闭搜索')}</div>
@@ -76,6 +83,8 @@ export const workspace = `
       </form>
     </div>
     <div id="task-notice" role="status"></div>
+    <div id="tk-calendar" role="region" aria-label="任务日历" hidden></div>
+    <div id="tk-board" role="region" aria-label="任务分列" hidden></div>
     <div class="tk-scroll" tabindex="-1"><div id="task-rows"></div>
       <button id="task-done-toggle" hidden></button><div id="task-done"></div>
     </div>

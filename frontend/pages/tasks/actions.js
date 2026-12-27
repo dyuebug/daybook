@@ -1,5 +1,5 @@
 import { groupOf, manualOrder, scopeOf, viewScope, message } from './store.js'
-import { listsHTML } from './views.js'
+import { updateDestination } from './views.js'
 
 const labels = {
   complete:'完成', reopen:'取消完成', date:'修改截止日', clear:'清除截止日', priority:'修改优先级',
@@ -56,7 +56,7 @@ export function actions(root,{store,signal,draw,toast,closeDetail,childDrafts}) 
     }
     if (catalog !== m.lists) {
       catalog = m.lists
-      list.innerHTML = listsHTML(catalog)
+      updateDestination(list,catalog,list.value)
     }
     bar.querySelector('strong').textContent = '已选 '+chosen.size+' / '+results.length
     find('#task-all').textContent = chosen.size && chosen.size === results.length ? '取消全选' : '全选结果'
@@ -145,7 +145,10 @@ export function actions(root,{store,signal,draw,toast,closeDetail,childDrafts}) 
     const action = operation.value, ids = [...chosen.keys()]
     if (action === 'date' && (!date.value || !date.reportValidity())) return toast('请选择有效的截止日期')
     if (action === 'clear' || action === 'date') return run('date',ids,{dueDate:action === 'clear' ? '' : date.value})
-    if (action === 'move') return run(action,ids,{listId:Number(list.value)})
+    if (action === 'move') {
+      if (!list.value || list.selectedOptions[0].disabled) return toast('原清单不可用，请重新选择目标清单')
+      return run(action,ids,{listId:Number(list.value)})
+    }
     if (action === 'priority') return run(action,ids,{priority:Number(priority.value)})
     return run(action,ids)
   }
@@ -154,9 +157,10 @@ export function actions(root,{store,signal,draw,toast,closeDetail,childDrafts}) 
   }
   function movable(id,childPanel) {
     const t = m.items.get(id)
-    if (!t || scopeOf(t) !== 'active' || (!childPanel && m.sort !== 'manual')) return []
-    return childPanel ? children(t.parentId) : results.filter(r =>
-      groupOf(r) === groupOf(t) && (r.status === 'done') === (t.status === 'done'))
+    if (!t || scopeOf(t) !== 'active' || (!childPanel && (m.sort !== 'manual' || m.view === 'done'))) return []
+    if (childPanel) return children(t.parentId)
+    const key = groupOf(store.tick(t),m)
+    return results.filter(r => groupOf(r,m) === key)
   }
   function neighbors(id,childPanel) {
     const group = movable(id,childPanel)
@@ -175,6 +179,7 @@ export function actions(root,{store,signal,draw,toast,closeDetail,childDrafts}) 
     const ids = group.slice(Math.min(from,dest),Math.max(from,dest)+1)
     if (from < dest) ids.push(ids.shift())
     else ids.unshift(ids.pop())
+    if (!childPanel && m.direction === 'desc') ids.reverse()
     return run('reorder',ids).catch(err => toast(message(err)))
   }
   return {paint,select,cancel,chosen,matches,all,children,completedPrompt,feedback,run,apply,empty,neighbors,move}

@@ -10,7 +10,7 @@ import (
 
 var priorities = [...]string{"普通", "低优先级", "中优先级", "重要"}
 
-func validate(tx *sql.Tx, t *Task, previousParent int64, checkSchedule bool) error {
+func validate(tx *sql.Tx, t *Task, previousParent, previousList int64, checkSchedule bool) error {
 	t.Title = strings.TrimSpace(t.Title)
 	if !validText(t.Title, 120) || !utf8.ValidString(t.Body) || len(t.Body) > 60000 ||
 		t.ListID <= 0 || t.SectionID < 0 || t.ParentID < 0 || t.Priority < 0 || t.Priority >= len(priorities) ||
@@ -32,12 +32,13 @@ func validate(tx *sql.Tx, t *Task, previousParent int64, checkSchedule bool) err
 	}
 	// 只允许关联到有效的顶层任务。原父项进回收站不冻结仍可见的子项。
 	var ok bool
-	err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM task_lists WHERE id=?1 AND archived_at IS NULL)
+	// 清单归档后原任务仍可编辑，不接收新增或移入的任务。
+	err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM task_lists WHERE id=?1 AND (archived_at IS NULL OR id=?6))
  AND (?2=0 OR EXISTS(SELECT 1 FROM task_sections WHERE list_id=?1 AND id=?2))
  AND (?3=0 OR ?3=?5 OR (?3<>?4 AND EXISTS(SELECT 1 FROM task_meta WHERE record_id=?3
   AND parent_id IS NULL AND deleted_at IS NULL AND archived_at IS NULL)
   AND NOT EXISTS(SELECT 1 FROM task_meta WHERE parent_id=?4)))`,
-		t.ListID, t.SectionID, t.ParentID, t.ID, previousParent).Scan(&ok)
+		t.ListID, t.SectionID, t.ParentID, t.ID, previousParent, previousList).Scan(&ok)
 	if err != nil {
 		return err
 	}
@@ -124,7 +125,7 @@ func create(tx *sql.Tx, t Task) (Task, error) {
 	if t.Status == "" {
 		t.Status = Todo
 	}
-	if err := validate(tx, &t, 0, true); err != nil {
+	if err := validate(tx, &t, 0, 0, true); err != nil {
 		return Task{}, err
 	}
 	date, clock := t.Legacy()
@@ -173,10 +174,10 @@ func Update(db *sql.DB, id, version int64, p Patch) (Task, error) {
 }
 
 func update(tx *sql.Tx, t Task, p Patch) (Task, error) {
-	previous, parent, version := t.Status, t.ParentID, t.Version
+	previous, parent, listID, version := t.Status, t.ParentID, t.ListID, t.Version
 	checkSchedule := p.Schedule != nil || (p.Remind != nil && *p.Remind && !t.Remind)
 	p.apply(&t)
-	if err := validate(tx, &t, parent, checkSchedule); err != nil {
+	if err := validate(tx, &t, parent, listID, checkSchedule); err != nil {
 		return Task{}, err
 	}
 	now := time.Now().Unix()

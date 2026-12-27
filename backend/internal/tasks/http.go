@@ -14,14 +14,18 @@ import (
 
 type taskView struct {
 	Task
-	DueUnix   *int64 `json:"dueUnix"`
-	DueNow    bool   `json:"dueNow"`
-	Overdue   bool   `json:"overdue"`
-	UndoToken string `json:"undoToken,omitempty"`
+	DueUnix       *int64 `json:"dueUnix"`
+	DueNow        bool   `json:"dueNow"`
+	Overdue       bool   `json:"overdue"`
+	CompletedDate string `json:"completedDate,omitempty"`
+	UndoToken     string `json:"undoToken,omitempty"`
 }
 
 func view(t Task, now time.Time) taskView {
 	out := taskView{Task: t}
+	if t.CompletedAt != nil {
+		out.CompletedDate = time.Unix(*t.CompletedAt, 0).In(now.Location()).Format(time.DateOnly)
+	}
 	if t.DueDate == "" {
 		return out
 	}
@@ -66,6 +70,9 @@ func route(path string) (string, int64, error) {
 	if path == "/api/tasks/batch" {
 		return "batch", 0, nil
 	}
+	if path == "/api/tasks/catalog" {
+		return "catalog", 0, nil
+	}
 	raw, op, hasOp := strings.Cut(strings.TrimPrefix(path, "/api/tasks/"), "/")
 	id, err := strconv.ParseInt(raw, 10, 64)
 	if err != nil || id <= 0 || strconv.FormatInt(id, 10) != raw {
@@ -96,6 +103,13 @@ func handle(db *sql.DB, w http.ResponseWriter, r *http.Request) (any, error) {
 		switch op {
 		case "collection":
 			return collection(db, r, now)
+		case "catalog":
+			data, err := catalogExtras(db)
+			if err != nil {
+				return nil, err
+			}
+			data["instance"], err = instanceID(db)
+			return data, err
 		case "item":
 			if expected := r.URL.Query().Get("instance"); expected != "" {
 				if err := checkInstance(db, expected); err != nil {
@@ -113,6 +127,9 @@ func handle(db *sql.DB, w http.ResponseWriter, r *http.Request) (any, error) {
 	}
 	if r.Method != http.MethodPost {
 		return nil, ErrNotFound
+	}
+	if op == "catalog" {
+		return catalogPost(db, w, r)
 	}
 	if op == "batch" {
 		var input batchRequest
@@ -138,31 +155,11 @@ func handle(db *sql.DB, w http.ResponseWriter, r *http.Request) (any, error) {
 }
 
 func collection(db *sql.DB, r *http.Request, now time.Time) (any, error) {
-	q := r.URL.Query()
-	f := Filter{Limit: 50, Scope: q.Get("scope")}
-	for name, vals := range q {
-		if len(vals) != 1 {
-			return nil, ErrInvalid
-		}
-		switch name {
-		case "scope":
-			if f.Scope != "active" && f.Scope != "trash" && f.Scope != "archived" {
-				return nil, ErrInvalid
-			}
-		case "limit", "offset":
-			n, err := strconv.Atoi(vals[0])
-			if err != nil || n < 0 || name == "limit" && n == 0 {
-				return nil, ErrInvalid
-			}
-			if name == "limit" {
-				f.Limit = n
-			} else {
-				f.Offset = n
-			}
-		default:
-			return nil, ErrInvalid
-		}
+	f, compact, err := parseQuery(r.URL.RawQuery)
+	if err != nil {
+		return nil, err
 	}
+	f.now = now
 	rows, err := list(db, f, true)
 	if err != nil {
 		return nil, err
@@ -171,23 +168,37 @@ func collection(db *sql.DB, r *http.Request, now time.Time) (any, error) {
 	for _, t := range rows[:min(len(rows), f.Limit)] {
 		items = append(items, view(t, now))
 	}
-	lists, err := Lists(db)
-	if err != nil {
-		return nil, err
-	}
-	tags, err := Tags(db)
-	if err != nil {
-		return nil, err
-	}
 	instance, err := instanceID(db)
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{
-		"items": items, "more": len(rows) > f.Limit, "lists": lists, "tags": tags,
-		"today": now.Format(time.DateOnly), "now": now.Format("15:04"), "nowUnix": now.Unix(),
-		"timezone": now.Location().String(), "instance": instance,
-	}, nil
+	out := map[string]any{"items": items, "more": len(rows) > f.Limit, "instance": instance}
+	if compact && f.Offset > 0 {
+		return out, nil
+	}
+	extras, err := catalogExtras(db)
+	if err != nil {
+		return nil, err
+	}
+	for k, v := range extras {
+		out[k] = v
+	}
+	var archived, trash int64
+	err = db.QueryRow(`SELECT
+		(SELECT count(*) FROM task_meta WHERE archived_at IS NOT NULL AND deleted_at IS NULL),
+		(SELECT count(*) FROM task_meta WHERE deleted_at IS NOT NULL)`).Scan(&archived, &trash)
+	if err != nil {
+		return nil, err
+	}
+	day, err := Days(now, now.Location(), 0, 1)
+	if err != nil {
+		return nil, err
+	}
+	out["archivedCount"], out["trashCount"] = archived, trash
+	out["today"], out["now"] = now.Format(time.DateOnly), now.Format("15:04")
+	out["nowUnix"], out["nextDayUnix"] = now.Unix(), day.End.Unix()
+	out["timezone"] = now.Location().String()
+	return out, nil
 }
 
 func instanceID(q reader) (string, error) {

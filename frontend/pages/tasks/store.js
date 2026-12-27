@@ -1,6 +1,6 @@
 import { api } from '../../shared/api.js'
 import { createDrafts, requestId } from './drafts.js'
-import { views } from './views.js'
+import { views, sortNames, dateBucket } from './query.js'
 
 export const message = e => e.message === 'PAIR' ? '配对已失效，请重新连接' :
   e.status ? e.message : '无法连接服务，请检查网络后重试'
@@ -14,13 +14,19 @@ export function preference(key, value) {
 
 export const scopeOf = t => t.deletedAt ? 'trash' : t.archivedAt ? 'archived' : 'active'
 export const viewScope = view => ['trash','archived'].includes(view) ? view : 'active'
-export const groupOf = t => t.parentId ? 'p'+t.parentId : t.listId+'-'+t.sectionId
+export const groupOf = (t,m) => [
+  t.parentId ? 'p'+t.parentId : t.listId, t.sectionId, t.status === 'done', dateBucket(m,t),
+].join('-')
 export const manualOrder = (a,b) => a.sortOrder-b.sortOrder || a.id-b.id
 
 export function createStore(changed, signal, editing = () => false) {
+  const sort = preference('sort')
   const model = {
     items: new Map(), names:new Map(), tags:new Map(), lists:[], views:[],
-    selected:0, view:'all', sort:preference('sort') || 'new', keyword:'',
+    folders:[], sections:[], tagList:[], filters:[], catalogRevision:0, archivedCount:0, trashCount:0,
+    selected:0, view:'all', sort:Object.hasOwn(sortNames,sort) ? sort : 'created', keyword:'',
+    direction:preference('direction') || (sort === 'manual' || sort === 'due' ? 'asc' : 'desc'),
+    criteria:{}, includeDone:false, searching:false,
     today:'', zone:'', instance:'', drafts:null, loading:false, error:'', missing:new Set(),
   }
   let load, revision = 0, timeOffset = 0
@@ -41,17 +47,30 @@ export function createStore(changed, signal, editing = () => false) {
     }
   }
 
-  function catalog(lists) {
-    if (model.lists.length && JSON.stringify(lists) === JSON.stringify(model.lists)) {
-      model.views = views(model.lists,model.today)
-      return
+  function catalog(data) {
+    model.lists = data.lists
+    model.names = new Map(data.lists.map(l => [l.id,l.name]))
+    model.tagList = data.tags
+    model.tags = new Map(data.tags.map(t => [t.id,t.name]))
+    model.tagColors = new Map(data.tags.map(t => [t.id,/^#[0-9a-f]{6}$/i.test(t.color) ? t.color : 'var(--green)']))
+    model.folders = data.folders || []
+    model.sections = data.sections || []
+    model.filters = data.filters || []
+    model.catalogRevision = data.catalogRevision || 0
+    model.archivedCount = data.archivedCount ?? model.archivedCount
+    model.trashCount = data.trashCount ?? model.trashCount
+    model.views = views(model)
+    if (!model.views.some(v => v[0] === model.view)) model.view = 'all'
+  }
+  function countChange(before,after) {
+    for (const kind of ['archived','trash']) {
+      const delta = Number(!!after && scopeOf(after)===kind)-Number(!!before && scopeOf(before)===kind)
+      model[kind+'Count'] = Math.max(0,model[kind+'Count']+delta)
     }
-    model.lists = lists
-    model.names = new Map(lists.map(l => [l.id,l.name]))
-    model.views = views(lists,model.today)
   }
   function put(t, committed = true) {
     if (committed) revision++
+    countChange(model.items.get(t.id),t)
     model.items.set(t.id,t)
     if (!t.deletedAt) model.missing.delete(t.id)
     changed(t.id)
@@ -77,14 +96,15 @@ export function createStore(changed, signal, editing = () => false) {
     changed()
     try {
       const items = []
-      let result
+      let result, header
       do {
-        result = await request(`?limit=200&scope=${scope}&offset=${items.length}`, undefined, controller.signal)
+        result = await request(`?limit=200&scope=${scope}&offset=${items.length}${items.length ? '&compact=1' : ''}`, undefined, controller.signal)
         if (controller !== load || signal.aborted) return
         if (!result.instance || (model.instance && model.instance !== result.instance)) {
           model.error = '数据目录已切换，请先保留输入并重新加载页面'
           return
         }
+        header ||= result
         model.instance = result.instance
         items.push(...result.items)
       } while (result.more && result.items.length)
@@ -92,11 +112,11 @@ export function createStore(changed, signal, editing = () => false) {
         // 仅已提交写入使查询过期，键入草稿由 sync 合并。
         return loadScope(scope)
       }
-      model.today = result.today
-      model.zone = result.timezone
-      timeOffset = result.nowUnix * 1000 - Date.now()
-      catalog(result.lists)
-      model.tags = new Map(result.tags.map(t => [t.id,t.name]))
+      model.today = header.today
+      model.zone = header.timezone
+      timeOffset = header.nowUnix * 1000 - Date.now()
+      model.nextDayUnix = header.nextDayUnix
+      catalog(header)
       if (!model.drafts) {
         model.drafts = createDrafts({
           instance:model.instance,
@@ -120,7 +140,6 @@ export function createStore(changed, signal, editing = () => false) {
         model.items.set(t.id, scope === 'active' ? model.drafts.sync(t) : t)
       }
       model.missing = new Set(model.drafts.missing())
-      if (!model.views.some(v => v[0] === model.view)) model.view = 'all'
     } catch(e) {
       if (controller === load && !signal.aborted) model.error = message(e)
     } finally {
@@ -138,7 +157,7 @@ export function createStore(changed, signal, editing = () => false) {
     const token = last?.fingerprint === fingerprint ? last.token : requestId()
     mutations.set(key, {fingerprint, token})
     const result = await request(path, {...data, requestId:token, instance:model.instance})
-    mutations.delete(key)
+    if (key !== 'catalog') mutations.delete(key)
     return result
   }
   async function operate(id, op) {
@@ -180,11 +199,14 @@ export function createStore(changed, signal, editing = () => false) {
       if (signal.aborted) return
       revision++
       for (const id of result.removed || []) {
+        countChange(model.items.get(id),null)
         model.items.delete(id)
         model.drafts.forget(id)
         model.missing.delete(id)
       }
       for (const t of result.items || []) {
+        // 永久删除只解除保留子项的父级关系，未加载的归档子项已包含在总数中。
+        if (action !== 'purge' && action !== 'empty') countChange(model.items.get(t.id),t)
         if (scopeOf(t) === 'active') {
           model.items.set(t.id,model.drafts.sync(t))
           model.missing.delete(t.id)
@@ -205,14 +227,45 @@ export function createStore(changed, signal, editing = () => false) {
     if (!signal.aborted) put(model.drafts.sync(result))
     return result
   }
-  async function newList(name) {
-    const list = await write('/lists',{name},'list')
-    if (!signal.aborted) {
+  let managing = false
+  async function manage(payload, legacy = false) {
+    if (managing || locked.size) throw Object.assign(new Error('正在保存，请稍后再试'),{status:409})
+    managing = true
+    const expected = model.catalogRevision+1
+    const data = legacy ? payload : {revision:model.catalogRevision,...payload}
+    const changesTasks = (payload.action === 'delete' && ['list','tag','section'].includes(payload.kind)) ||
+      (payload.kind === 'tag' && payload.action === 'update' && payload.name !== model.tags.get(payload.id))
+    let committed = false
+    try {
+      if (changesTasks && model.drafts.pending()) await model.drafts.flushAll()
+      const out = await write(legacy ? '/lists' : '/catalog',data,'catalog')
+      committed = true
       revision++
-      catalog([...model.lists.filter(l => l.id !== list.id),list])
-    }
-    return list
+      if (signal.aborted) return out
+      // 仅刷新目录。任务归属改变或其他页面同时改动目录时才需要重新分页。
+      const snapshot = changesTasks ? null : await request('/catalog')
+      if (signal.aborted) return out
+      if (snapshot && snapshot.instance === model.instance && snapshot.catalogRevision === expected &&
+          model.catalogRevision <= expected) {
+        catalog(snapshot)
+      } else {
+        // 活动任务读取失败时，不能由随后成功的归档或回收站请求清除错误。
+        if (viewScope(model.view) !== 'active') await loadScope('active')
+        if (!model.error || viewScope(model.view) === 'active') await refresh()
+        if (model.error) throw Object.assign(new Error(model.error),{status:503})
+      }
+      mutations.delete('catalog')
+      return out
+    } catch (err) {
+      if (committed) {
+        const text = '分类已保存，刷新失败。请保持输入不变再重试。'+message(err)
+        throw Object.assign(new Error(text),{status:503})
+      }
+      if (err.status === 409 && !signal.aborted) await refresh()
+      throw err
+    } finally { managing = false }
   }
+  const newList = name => manage({name},true)
   async function discard(id) {
     if (locked.has(id)) return
     const resume = model.drafts.pause(id)
@@ -243,10 +296,11 @@ export function createStore(changed, signal, editing = () => false) {
     const now = (Date.now()+timeOffset)/1000
     const active = !!t.dueDate && t.status !== 'done' && scopeOf(t) === 'active'
     const instant = active && !!t.dueTime && t.dueUnix != null
-    const overdue = instant ? now >= t.dueUnix+60 : active && t.dueDate < model.today
+    const overdue = t.dueTime ? instant && now >= t.dueUnix+60 : active && t.dueDate < model.today
     const dueNow = instant && now >= t.dueUnix && !overdue
     return overdue === t.overdue && dueNow === t.dueNow ? t : {...t, overdue, dueNow}
   }
   signal.addEventListener('abort', () => { load?.abort(); model.drafts?.destroy() })
-  return { model, refresh, create, newList, operate, batch, discard, tick, locked:id => locked.has(id), busy:() => locked.size > 0 }
+  const nextDay = () => model.nextDayUnix*1000 - (Date.now()+timeOffset)
+  return { model, refresh, create, newList, manage, nextDay, operate, batch, discard, tick, locked:id => locked.has(id), busy:() => managing || locked.size > 0 }
 }

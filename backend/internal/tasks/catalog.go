@@ -10,9 +10,9 @@ import (
 )
 
 type Folder struct {
-	ID        int64
-	Name      string
-	SortOrder int64
+	ID        int64  `json:"id"`
+	Name      string `json:"name"`
+	SortOrder int64  `json:"sortOrder"`
 }
 type TaskList struct {
 	ID         int64  `json:"id"`
@@ -25,9 +25,10 @@ type TaskList struct {
 	SystemKey  string `json:"systemKey"`
 }
 type Section struct {
-	ID, ListID int64
-	Name       string
-	SortOrder  int64
+	ID        int64  `json:"id"`
+	ListID    int64  `json:"listId"`
+	Name      string `json:"name"`
+	SortOrder int64  `json:"sortOrder"`
 }
 type Tag struct {
 	ID    int64  `json:"id"`
@@ -50,7 +51,7 @@ func catalogID(row *sql.Row) (int64, error) {
 	return id, err
 }
 
-func CreateFolder(db *sql.DB, f Folder) (Folder, error) {
+func CreateFolder(db reader, f Folder) (Folder, error) {
 	f.Name = strings.TrimSpace(f.Name)
 	if f.ID != 0 || !validText(f.Name, 120) {
 		return Folder{}, ErrInvalid
@@ -67,7 +68,7 @@ func CreateList(db reader, l TaskList) (TaskList, error) {
 	if l.Icon == "" {
 		l.Icon = "list"
 	}
-	if l.ID != 0 || l.FolderID < 0 || l.ArchivedAt != nil || l.SystemKey != "" || !validText(l.Name, 120) || !colorPattern.MatchString(l.Color) || !iconPattern.MatchString(l.Icon) {
+	if l.ID != 0 || l.FolderID < 0 || l.ArchivedAt != nil || l.SystemKey != "" || l.Name == "收集箱" || !validText(l.Name, 120) || !colorPattern.MatchString(l.Color) || !iconPattern.MatchString(l.Icon) {
 		return TaskList{}, ErrInvalid
 	}
 	var err error
@@ -77,7 +78,7 @@ func CreateList(db reader, l TaskList) (TaskList, error) {
 	return l, err
 }
 
-func CreateSection(db *sql.DB, s Section) (Section, error) {
+func CreateSection(db reader, s Section) (Section, error) {
 	s.Name = strings.TrimSpace(s.Name)
 	if s.ID != 0 || s.ListID <= 0 || !validText(s.Name, 120) {
 		return Section{}, ErrInvalid
@@ -88,7 +89,7 @@ func CreateSection(db *sql.DB, s Section) (Section, error) {
 	return s, err
 }
 
-func CreateTag(db *sql.DB, t Tag) (Tag, error) {
+func CreateTag(db reader, t Tag) (Tag, error) {
 	t.Name = strings.TrimSpace(t.Name)
 	if t.Color == "" {
 		t.Color = defaultColor

@@ -25,6 +25,9 @@ type edits struct {
 	DueDate         *string `json:"dueDate"`
 	DueTime         *string `json:"dueTime"`
 	AllDay          *bool   `json:"allDay"`
+	// 省略未提供的新字段，保持旧请求的幂等指纹。
+	SectionID *int64   `json:"sectionId,omitempty"`
+	TagIDs    *[]int64 `json:"tagIds,omitempty"`
 }
 
 type mutation struct {
@@ -37,7 +40,8 @@ type mutation struct {
 }
 
 func (e edits) patch(s Schedule) Patch {
-	p := Patch{Title: e.Title, Body: e.Body, Status: e.Status, ListID: e.ListID, Priority: e.Priority, EstimateMinutes: e.EstimateMinutes, Remind: e.Remind}
+	p := Patch{Title: e.Title, Body: e.Body, Status: e.Status, ListID: e.ListID, SectionID: e.SectionID,
+		TagIDs: e.TagIDs, Priority: e.Priority, EstimateMinutes: e.EstimateMinutes, Remind: e.Remind}
 	if e.StartDate != nil || e.StartTime != nil || e.DueDate != nil || e.DueTime != nil || e.AllDay != nil {
 		assign(&s.StartDate, e.StartDate)
 		assign(&s.StartTime, e.StartTime)
@@ -148,7 +152,7 @@ func mutate(db *sql.DB, op string, id int64, m mutation) (result, error) {
 func replay(tx *sql.Tx, op string, id, version int64) (result, error) {
 	if op == "lists" {
 		var l TaskList
-		err := tx.QueryRow(`SELECT id,name,color,icon,sort_order FROM task_lists WHERE id=? AND archived_at IS NULL`, id).Scan(&l.ID, &l.Name, &l.Color, &l.Icon, &l.SortOrder)
+		err := tx.QueryRow(`SELECT id,name,color,icon,sort_order,coalesce(folder_id,0) FROM task_lists WHERE id=? AND archived_at IS NULL`, id).Scan(&l.ID, &l.Name, &l.Color, &l.Icon, &l.SortOrder, &l.FolderID)
 		if errors.Is(err, sql.ErrNoRows) {
 			return result{}, ErrNotFound
 		}
@@ -168,6 +172,9 @@ func applyMutation(tx *sql.Tx, op string, id int64, m mutation) (result, error) 
 	switch op {
 	case "lists":
 		l, err := CreateList(tx, TaskList{Name: *m.Name})
+		if err == nil {
+			err = bumpCatalog(tx)
+		}
 		return result{list: l}, err
 	case "collection":
 		var t Task
@@ -218,5 +225,8 @@ func applyMutation(tx *sql.Tx, op string, id int64, m mutation) (result, error) 
 		}
 	}
 	changed, err := update(tx, current, m.patch(current.Schedule))
+	if err == nil && token != "" && (m.SectionID != nil || m.TagIDs != nil) {
+		err = preserveCatalogEdits(tx, token, current, changed)
+	}
 	return result{task: changed, undoToken: token}, err
 }

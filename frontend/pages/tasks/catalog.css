@@ -1,0 +1,157 @@
+/* 保留清单、标签与任务侧栏共用的导航高亮和窄屏抽屉。 */
+#task-lists { min-width:0; }
+#task-lists small { padding:5px 9px; font-size:12px; }
+#task-nav .tk-cat-heading, .tk-cat-entry, .tk-cat-folder {
+  display:flex;
+  align-items:center;
+  min-width:0;
+  gap:1px;
+  color:var(--sub);
+}
+#task-nav .tk-cat-heading {
+  font-size:13px;
+  padding:0;
+  margin:14px 0 3px;
+}
+#task-nav [data-fold], #task-nav .tk-cat-archived, #task-nav .tk-cat-add {
+  min-height:36px;
+  flex:1;
+  justify-content:flex-start;
+  text-align:left;
+  font-size:inherit;
+  padding-inline:6px;
+}
+#task-nav [data-fold][aria-expanded=true] svg { transform:rotate(90deg); }
+#task-nav :is([data-fold],.tk-cat-archived) span {
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  flex:1;
+}
+#task-nav .tk-cat-folder [data-fold] { min-height:40px; font-size:14px; font-weight:600; }
+#task-nav .tk-cat-indent { padding-left:13px; }
+#task-nav .tk-cat-indent .tk-cat-add {
+  font-size:12px;
+  color:var(--sub);
+  padding-left:9px;
+}
+#task-nav .tk-cat-archived { width:100%; font-size:13px; color:var(--sub); padding-inline:9px; }
+#task-nav .tk-cat-entry [data-view] {
+  flex:1;
+  gap:7px;
+  padding-inline:9px 5px;
+  margin:0;
+  height:40px;
+}
+#task-nav .tk-cat-entry small { padding:0 2px; }
+#task-nav .tk-cat-tool {
+  flex:none;
+  width:29px;
+  height:36px;
+  color:var(--sub);
+}
+.tk-cat-symbol { display:inline-flex; color:var(--symbol); }
+@media (prefers-color-scheme:dark) {
+  .tk-cat-symbol { color:color-mix(in srgb,var(--symbol) 60%,white); }
+}
+#task-lists .tk-cat-entry[data-key^="list:"] {
+  user-select:none;
+  -webkit-user-select:none;
+}
+#task-lists .tk-cat-entry[data-key^="list:"] [data-edit] { cursor:grab; touch-action:none; }
+.tk-cat-drag { opacity:.55; }
+.tk-cat-before { box-shadow:inset 0 2px var(--green); }
+.tk-cat-after { box-shadow:inset 0 -2px var(--green); }
+@media (hover:hover) and (pointer:fine) {
+  #task-nav :is(.tk-cat-entry,.tk-cat-folder):not(:hover,:focus-within) .tk-cat-tool { opacity:0; }
+  #task-nav :is(.tk-cat-tool,.tk-cat-archived,.tk-cat-add,[data-fold]):hover,
+  #task-properties button:hover, #task-catalog-dialog button:not(.primary):hover { background:var(--light); color:var(--green); }
+}
+@media (pointer:coarse), (max-width:980px) {
+  #task-nav :is(.tk-cat-entry [data-view],.tk-cat-tool,.tk-cat-archived,[data-fold],.tk-cat-add) { min-height:44px; }
+  #task-nav .tk-cat-tool { min-width:44px; }
+  #task-nav .tk-cat-heading { margin-top:8px; }
+}
+
+#task-catalog-dialog {
+  width:min(390px,calc(100vw - 24px));
+  padding:16px 20px;
+  margin:auto;
+  bottom:auto;
+  transform:translateY(-50%);
+  top:calc(var(--dialog-top,0px) + var(--dialog-height,100dvh) / 2);
+  max-height:calc(var(--dialog-height,100dvh) - 24px);
+  overflow-y:auto;
+  overscroll-behavior:contain;
+  scrollbar-width:thin;
+}
+#task-catalog-dialog :is(.tk-cat-head,.tk-cat-foot,.tk-cat-tools,.tk-cat-style) {
+  display:flex;
+  align-items:center;
+  gap:8px;
+}
+#task-catalog-dialog .tk-cat-head { justify-content:space-between; }
+#task-catalog-dialog label { margin-top:12px; color:var(--sub); font-size:13px; }
+#task-catalog-dialog :is(input,select) {
+  width:100%;
+  height:44px;
+  padding:8px 10px;
+  margin-top:5px;
+  font-size:15px;
+  background:var(--canvas);
+  color:var(--ink);
+  border:1px solid var(--line);
+  border-radius:9px;
+}
+#task-catalog-dialog [type=color] { cursor:pointer; width:78px; padding:5px; }
+#task-catalog-dialog .tk-cat-style { align-items:flex-end; }
+#task-catalog-dialog .tk-cat-style label:nth-child(2) { flex:1; min-width:0; }
+#task-catalog-dialog .tk-cat-preview { display:grid; place-items:center; width:42px; height:44px; }
+#task-catalog-dialog .tk-cat-preview svg { width:22px; height:22px; }
+#task-catalog-dialog button { min-height:44px; padding:0 9px; font-size:14px; }
+#task-catalog-dialog [data-catalog-action=close] { width:44px; margin-right:-8px; }
+#task-catalog-dialog .tk-cat-tools { flex-wrap:wrap; gap:0; padding-top:10px; }
+#task-catalog-dialog .tk-cat-tools button { font-size:13px; padding:0 6px; }
+#task-catalog-dialog button:disabled { cursor:default; }
+#task-catalog-dialog [data-catalog-action=delete] { color:var(--tk-red); margin-left:auto; }
+#task-catalog-dialog .tk-cat-foot { justify-content:flex-end; margin-top:16px; border-top:1px solid var(--line); padding-top:12px; }
+#task-catalog-dialog .tk-cat-foot button { padding-inline:18px; }
+#task-catalog-dialog small { margin-top:10px; }
+#task-catalog-dialog output { font-size:13px; color:var(--tk-red); }
+
+#tasks #task-tag-input {
+  width:68%;
+  min-height:44px;
+  text-align:right;
+  padding:6px 0;
+  font-size:14px;
+  color:var(--ink);
+}
+#task-properties .tk-tag-chips { display:flex; flex-wrap:wrap; gap:5px; }
+#task-properties button {
+  padding:4px 7px;
+  min-height:36px;
+  max-width:100%;
+  color:var(--sub);
+  font-size:13px;
+}
+#task-properties button span { overflow-wrap:anywhere; text-align:left; }
+#task-properties .tk-tag-chips button { background:var(--canvas); }
+#task-properties .tk-tag-choices {
+  max-height:min(220px,32dvh);
+  overflow-y:auto;
+  margin-top:6px;
+  padding:4px;
+  background:var(--canvas);
+  border-radius:10px;
+  overscroll-behavior:contain;
+}
+#task-properties .tk-tag-choices button { width:100%; justify-content:flex-start; }
+#task-properties .tk-tag-choices button[aria-pressed=true] svg:last-child { margin-left:auto; }
+#task-properties #task-tag-create { color:var(--green); }
+@media (pointer:coarse), (max-width:980px) {
+  #task-properties :is(button,select) { min-height:44px; }
+}
+@media (max-width:400px) {
+  #task-catalog-dialog { padding:12px 15px; }
+}

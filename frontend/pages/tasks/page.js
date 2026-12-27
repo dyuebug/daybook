@@ -1,5 +1,5 @@
 import { esc, icon } from '../../shared/ui.js'
-import { createStore, preference, message, scopeOf, viewScope, groupOf, manualOrder } from './store.js'
+import { createStore, preference, message, scopeOf, viewScope, groupOf } from './store.js'
 import { workspace, row, navButton, menu, empty, snapshot } from './views.js'
 import { createQuick } from './quick.js'
 import { createDetail } from './detail.js'
@@ -8,12 +8,10 @@ import { createChildren } from './children.js'
 import { bindGestures } from './gestures.js'
 import { layers } from './layers.js'
 
-const sorters = {
-  new: (a,b) => b.id-a.id,
-  manual: (a,b) => groupOf(a).localeCompare(groupOf(b)) || manualOrder(a,b),
-  due: (a,b) => ((a.dueDate || 'z')+(a.dueTime || 'z')).localeCompare((b.dueDate || 'z')+(b.dueTime || 'z')),
-  priority: (a,b) => b.priority-a.priority,
-}
+import { createCatalog } from './catalog.js'
+import { createFilters } from './filters.js'
+import { countsFor, predicate, groupsFor, ordering } from './query.js'
+
 const setHTML = (el, html) => {
   if (el._html === html) return
   el.innerHTML = html
@@ -49,6 +47,7 @@ export function mountTasks(view) {
     navMode()
   })
   const selected = () => m.items.get(m.selected)
+  const archivedList = t => m.lists.some(l => l.id === t.listId && l.archivedAt)
   const flush = id => {
     if (m.drafts.state(id).status === 'dirty') m.drafts.flush(id).catch(() => {})
   }
@@ -64,6 +63,8 @@ export function mountTasks(view) {
   })
   const ops = actions(root,{store,signal,draw,toast,closeDetail,childDrafts:children})
   bindGestures(root,{signal,move:ops.move,select:ops.select})
+  const filters = createFilters(root,{store,signal,switchView,toast,layer})
+  const catalog = createCatalog(root,{store,signal,toast,switchView,edit,draw,filter:filters.open})
   const quick = createQuick(find('#task-quick'), {
     store, signal, close:() => layer.dismiss(),
     created(t) {
@@ -80,7 +81,14 @@ export function mountTasks(view) {
   }
   navMode()
   listen(layer.navMode,'change',navMode)
-  if (!Object.hasOwn(sorters,m.sort)) m.sort = 'new'
+  let searchTimer, midnight, previousDay
+  const collapsed = new Set()
+  function scheduleDay() {
+    if (previousDay === m.nextDayUnix || !m.nextDayUnix) return
+    previousDay = m.nextDayUnix
+    clearTimeout(midnight)
+    midnight = setTimeout(() => store.refresh(),Math.max(500,store.nextDay()+150))
+  }
   sort.value = m.sort
   const toastEl = find('#task-toast')
   function toast(text, action) {
@@ -97,7 +105,7 @@ export function mountTasks(view) {
     panel.inert = store.locked(t.id) || panel.hasAttribute('data-tk-inert')
     panel.dataset.today = m.today
     if (scopeOf(t) !== 'active') {
-      if (reset || panel._snapshot !== t) panel.innerHTML = snapshot(t,m)
+      if (reset || panel._snapshot !== t || lastLists !== m.lists) panel.innerHTML = snapshot(t,m)
       panel._snapshot = t
       return
     }
@@ -107,7 +115,8 @@ export function mountTasks(view) {
     editor.paint(t,saving ? {status:'saving',message:'保存中…'} : state,m.lists,m.zone,reset || !!panel._snapshot)
     panel.querySelector('.tk-fields').disabled = locked
     panel._snapshot = null
-    children.paint(t,ops.children(t.id),store.locked)
+    children.paint(t,ops.children(t.id),store.locked,archivedList(t))
+    catalog.detail(t)
   }
   function clearDetail() {
     const id = m.selected
@@ -173,41 +182,95 @@ export function mountTasks(view) {
       t.childCount = count?.total || 0
       t.childDone = count?.done || 0
     }
-    const counts = new Map()
-    for (const t of visible) {
-      if (t.status !== 'done') counts.set(t.listId,(counts.get(t.listId) || 0)+1)
-    }
-    const filtered = (history ? items : visible).filter(t => scopeOf(t) === scope && current[3](t) &&
-      (!m.keyword || (t.title+'\n'+t.body).toLowerCase().includes(m.keyword)))
-    filtered.sort((a,b) => sorters[m.sort](a,b) || b.id-a.id)
-    function nav(v) {
-      const count = v[0].startsWith('list:') ? counts.get(+v[0].slice(5)) :
-        v[0] === 'trash' ? 0 : visible.filter(t => v[3](t) && (v[0] === 'done' || t.status !== 'done')).length
-      return navButton(v,count,m.view)
-    }
-    setHTML(find('#task-views'),m.views.slice(0,6).map(nav).join(''))
-    setHTML(find('#task-lists'),m.views.slice(6,-3).map(nav).join('') || '<small>暂无自定义清单</small>')
+    scheduleDay()
+    const counts = countsFor(visible,m)
+    const saved = m.filters.find(f => 'filter:'+f.id === m.view)
+    const custom = !!saved || m.view === 'advanced'
+    const criteria = saved?.criteria || m.criteria
+    const match = m.searching ? predicate({q:m.keyword,includeDone:m.includeDone || history ? '1':'0'},m) :
+      custom ? predicate(criteria,m) : current[3]
+    m.matchText = m.searching ? m.keyword : custom ? criteria.q?.trim() : ''
+    const filtered = (history ? items : visible).filter(t => scopeOf(t) === scope && match(t))
+    filtered.sort(ordering(m))
+    const nav = v => navButton(v,counts.get(v[0]),m.view)
+    setHTML(find('#task-views'),m.views.filter(([id]) => !id.includes(':') && !['advanced','done','archived','trash'].includes(id)).map(nav).join(''))
+    catalog.paint(counts)
     setHTML(find('#task-archive'),m.views.slice(-3).map(nav).join(''))
-    find('#task-heading').textContent = current[1]
-    find('#task-total').textContent = history || m.view === 'done' ? filtered.length : filtered.filter(t => t.status !== 'done').length
-    find('.tk-sort span').textContent = sort.selectedOptions[0].textContent
-    root.classList.toggle('tk-readonly',history || m.selecting || m.view === 'done')
-    ops.paint(filtered)
-    quick.sync()
-    const separate = !history && m.view !== 'done'
+    const separate = !history && m.view !== 'done' && !m.searching && !custom
     const active = separate ? filtered.filter(t => t.status !== 'done') : filtered
     const done = separate ? filtered.filter(t => t.status === 'done') : []
+    find('#task-heading').textContent = m.searching && !history ? '搜索任务' : current[1]
+    find('#task-total').textContent = active.length
+    find('#task-total').title = separate ? '未完成数量，已完成单独统计' : '匹配任务数'
+    const chips = find('#task-criteria')
+    chips.hidden = !custom || m.searching
+    if (!chips.hidden) setHTML(chips,'<button id="task-refine">'+icon('pencil-line',15)+'调整条件 · '+Object.keys(criteria).length+'</button><button data-view="all">清除筛选</button>')
+    find('.tk-sort span').textContent = sort.selectedOptions[0].textContent
+    const direction = find('#task-direction')
+    direction.hidden = find('.tk-sort').hidden = m.view === 'done'
+    direction.title = m.direction === 'asc' ? '当前升序，切换降序' : '当前降序，切换升序'
+    direction.setAttribute('aria-label',direction.title)
+    setHTML(direction,icon(m.direction === 'asc' ? 'chevron-up':'chevron-down',18))
+    root.classList.toggle('tk-readonly',history || m.selecting || m.view === 'done' || m.searching || custom)
+    ops.paint(filtered)
+    quick.sync()
     const count = done.length
     const toggle = find('#task-done-toggle')
     toggle.hidden = count === 0
     toggle.setAttribute('aria-expanded',String(showDone))
     setHTML(toggle,icon(showDone ? 'chevron-down' : 'chevron-right',16)+'已完成 · '+count)
     // 只替换变化的行，保留滚动容器、快速输入和详情。
-    reconcile(find('#task-rows'),active,!filtered.length && !m.loading && !m.error ?
-      empty(m.keyword ? '没有匹配的任务' : trash ? '回收站是空的' : history ? '暂无归档任务' : m.view === 'done' ? '还没有完成的任务' : m.view === 'late' ? '没有逾期任务' : '这里还没有任务') : '')
+    const placeholder = !filtered.length && !m.loading && !m.error ?
+      empty(m.searching || custom ? '没有匹配的任务' : trash ? '回收站是空的' : history ? '暂无归档任务' : m.view === 'done' ? '还没有完成的任务' : m.view === 'late' ? '没有逾期任务' : '这里还没有任务') : ''
+    renderGroups(active,placeholder)
     reconcile(find('#task-done'),showDone ? done : [],'')
     if (!changedId || changedId === m.selected || m.items.get(changedId)?.parentId === m.selected) drawDetail()
     lastLists = m.lists
+  }
+
+  function renderGroups(tasks,placeholder) {
+    const container = find('#task-rows')
+    const groups = m.searching ? null : groupsFor(m,tasks)
+    if (container._grouped !== !!groups) {
+      container.replaceChildren()
+      container._empty = undefined
+      container._grouped = !!groups
+    }
+    if (!groups?.length) return reconcile(container,tasks,placeholder)
+    if (container._empty) { container.replaceChildren(); container._empty = undefined }
+    // 完成日期可能横跨多年。限制已展开的总行数，保留完整的每日计数和全选范围。
+    container.querySelector(':scope > .tk-load')?.remove()
+    let remaining = limit
+    const old = new Map([...container.children].map(el => [el.dataset.bucket,el]))
+    let before = container.firstElementChild
+    for (const g of groups) {
+      if (m.view === 'done' && remaining <= 0) break
+      const key = m.view+':'+g.key
+      let el = old.get(key)
+      old.delete(key)
+      if (!el) {
+        el = document.createElement('section')
+        el.dataset.bucket = key
+        el.innerHTML = '<div class="tq-group"></div><div></div>'
+      }
+      const [heading,body] = el.children
+      const pref = 'group.'+m.instance+'.'+key
+      const folded = g.sectionId != null ? (preference(pref) === 'true' || collapsed.has(key)) : collapsed.has(key)
+      const edit = g.sectionId ? '<button class="tk-icon" data-section="'+g.sectionId+'" aria-label="编辑分组">'+icon('ellipsis',16)+'</button>' : ''
+      setHTML(heading,'<button data-bucket-toggle aria-expanded="'+!folded+'">'+icon(folded?'chevron-right':'chevron-down',15)+'<span>'+esc(g.name)+'</span><small>'+g.items.length+'</small></button>'+edit)
+      body.hidden = folded
+      const rows = folded ? [] : g.items
+      if (m.view === 'done') {
+        reconcile(body,rows.slice(0,remaining),'')
+        remaining -= Math.max(1,rows.length)
+      } else reconcile(body,rows,'')
+      if (el !== before) container.insertBefore(el,before)
+      before = el.nextElementSibling
+    }
+    old.forEach(el => el.remove())
+    if (m.view === 'done' && (remaining < 0 || container.childElementCount < groups.length)) {
+      container.insertAdjacentHTML('beforeend','<button class="tk-load">显示更多已完成任务</button>')
+    }
   }
 
   function reconcile(container, tasks, placeholder) {
@@ -224,7 +287,7 @@ export function mountTasks(view) {
     for (const task of tasks.slice(0,limit)) {
       let el = existing.get(task.id)
       existing.delete(task.id)
-      const mode = [m.selecting,m.sort,task.childCount,task.childDone].join('/')
+      const mode = [m.view,m.selecting,m.sort,m.matchText,task.childCount,task.childDone].join('/')
       if (!el || el._task !== task || lastLists !== m.lists || el._mode !== mode) {
         const html = row(task,m)
         const template = document.createElement('template')
@@ -232,7 +295,7 @@ export function mountTasks(view) {
         const next = template.content.firstElementChild
         next._task = task
         next._mode = mode
-        next.dataset.group = groupOf(task)
+        next.dataset.group = groupOf(task,m)
         const focus = el?.contains(document.activeElement) ? document.activeElement.classList[0] : ''
         if (el === before) before = next
         if (el) el.replaceWith(next)
@@ -252,6 +315,9 @@ export function mountTasks(view) {
   }
   let limit = 100
   function switchView(view) {
+    if (!m.views.some(v => v[0] === view)) view = 'all'
+    clearTimeout(searchTimer)
+    m.searching = false
     if (layer.active() === 'nav') layer.dismiss()
     if (m.selected) closeDetail()
     ops.cancel()
@@ -307,7 +373,8 @@ export function mountTasks(view) {
     const el = panel.contains(btn) ? panel.querySelector('.tk-detail-scroll') : find('.tk-scroll')
     menuScroll = {el,top:el.scrollTop}
     const rect = btn.getBoundingClientRect()
-    popup.innerHTML = menu(m.items.get(id),ops.neighbors(id,!!btn.closest('.tk-child')),btn.matches('.tk-grip'),ops.matches(id))
+    const task = m.items.get(id)
+    popup.innerHTML = menu(task,ops.neighbors(id,!!btn.closest('.tk-child')),btn.matches('.tk-grip'),ops.matches(id),archivedList(task))
     popup.hidden = false
     layer.menuOpen(true)
     popup.style.left = Math.max(8, Math.min(innerWidth-popup.offsetWidth-8,rect.right-popup.offsetWidth))+'px'
@@ -335,20 +402,32 @@ export function mountTasks(view) {
   function create() {
     if (!m.drafts) return
     if (m.selecting) { ops.cancel(); draw() }
-    if (['done','trash','archived'].includes(m.view)) switchView('all')
+    if (m.searching || m.view.startsWith('filter:') || ['done','trash','archived','advanced'].includes(m.view)) switchView('all')
     layer.open('quick')
     quick.focus()
   }
-  function search(open) {
+  function search(open,global = false) {
+    if (open && (global || viewScope(m.view) === 'active')) switchView('all')
+    clearTimeout(searchTimer)
+    m.searching = open
     find('.tk-filter').hidden = !open
     const input = find('#task-keyword')
+    m.keyword = input.value = ''
+    find('#task-include-done').parentElement.hidden = viewScope(m.view) !== 'active'
     if (open) input.focus()
-    else {
-      m.keyword = input.value = ''
-      draw()
-    }
+    draw()
   }
   async function click(btn) {
+    if (btn.hasAttribute('data-bucket-toggle')) {
+      const key = btn.closest('[data-bucket]').dataset.bucket
+      const fold = btn.getAttribute('aria-expanded') === 'true'
+      if (m.view === 'inbox' || m.view.startsWith('list:')) preference('group.'+m.instance+'.'+key,fold)
+      if (fold) collapsed.add(key)
+      else collapsed.delete(key)
+      draw()
+      return find('[data-bucket="'+key+'"] [data-bucket-toggle]')?.focus({preventScroll:true})
+    }
+    if (btn.dataset.section) return catalog.manage('section',+btn.dataset.section)
     const id = Number(btn.closest('.tk-row')?.dataset.id) || m.selected
     if (btn.dataset.view) return switchView(btn.dataset.view)
     if (btn.dataset.review) return openDetail(+btn.dataset.review)
@@ -398,6 +477,13 @@ export function mountTasks(view) {
         if (confirm('放弃本地未保存的修改，载入服务器上的最新内容？')) return store.discard(id)
         break
       case 'task-reload': return store.refresh()
+      case 'task-filter':
+      case 'task-refine': return filters.open(m.view.startsWith('filter:') ? +m.view.slice(7) : 0)
+      case 'task-global-search': return search(true,true)
+      case 'task-direction':
+        m.direction = m.direction === 'asc' ? 'desc' : 'asc'
+        preference('direction',m.direction)
+        return draw()
       case 'task-search': return search(find('.tk-filter').hidden)
       case 'task-search-close': return search(false)
       case 'task-undo': {
@@ -409,6 +495,9 @@ export function mountTasks(view) {
     }
   }
   listen(root,'click',e => {
+    if (e.target.closest('dialog')) return
+    const tag = e.target.closest('[data-row-tag]')
+    if (tag && !m.selecting && viewScope(m.view) === 'active') return switchView('tag:'+tag.dataset.rowTag)
     const btn = e.target.closest('button')
     if (btn) click(btn).catch(err => toast(message(err)))
   })
@@ -422,12 +511,26 @@ export function mountTasks(view) {
   listen(layer.navMode,'change',closeMenu)
   listen(sort,'change',() => {
     m.sort = sort.value
+    m.direction = ['manual','due','title'].includes(m.sort) ? 'asc' : 'desc'
     preference('sort',m.sort)
+    preference('direction',m.direction)
     draw()
   })
-  listen(find('#task-keyword'),'input',e => {
-    m.keyword = e.target.value.trim().toLowerCase()
-    limit = 100
+  const keyword = find('#task-keyword')
+  function searchInput(e) {
+    clearTimeout(searchTimer)
+    if (e.isComposing) return
+    searchTimer = setTimeout(() => {
+      m.keyword = keyword.value.trim()
+      limit = 100
+      find('.tk-scroll').scrollTop = 0
+      draw()
+    },keyword.value ? 180 : 0)
+  }
+  listen(keyword,'input',searchInput)
+  listen(keyword,'compositionend',searchInput)
+  listen(find('#task-include-done'),'change',e => {
+    m.includeDone = e.target.checked
     draw()
   })
   listen(listForm,'submit',async e => {
@@ -452,7 +555,7 @@ export function mountTasks(view) {
     }
   })
   listen(document,'keydown',e => {
-    if (e.isComposing || e.keyCode === 229 || document.querySelector('#modal[open]') || document.body.classList.contains('open')) return
+    if (e.isComposing || e.keyCode === 229 || document.querySelector('dialog[open]') || document.body.classList.contains('open')) return
     if (e.key === 'Escape') {
       if (!popup.hidden) { closeMenu(); menuOwner?.focus() }
       else if (listForm.contains(e.target)) listForm.hidden = true
@@ -477,7 +580,7 @@ export function mountTasks(view) {
   return {
     refresh:store.refresh,
     async leave() {
-      if (store.busy() || children.busy() || quick.busy() || listBusy) { toast('正在写入，请稍后再离开'); return false }
+      if (catalog.busy() || store.busy() || children.busy() || quick.busy() || listBusy) { toast('正在写入，请稍后再离开'); return false }
       if (m.drafts?.pending()) {
         try { await m.drafts.flushAll() }
         catch { toast('仍有未保存的修改，请重试或载入最新内容'); return false }
@@ -491,6 +594,8 @@ export function mountTasks(view) {
     },
     destroy() {
       controller.abort()
+      clearTimeout(midnight)
+      clearTimeout(searchTimer)
       clearTimeout(toastTimer)
       clearInterval(timer)
       document.body.classList.remove('tk-page')

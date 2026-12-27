@@ -21,6 +21,23 @@ func saveUndo(tx *sql.Tx, requestID string, ids []int64) (string, error) {
 	return token, err
 }
 
+// 单项自动保存可能一并提交分组和标签。撤销状态或优先级时保留这些编辑，
+// 只有跨清单撤销才恢复原分组。旧标签已移除时，兼容投影使用原优先级。
+func preserveCatalogEdits(tx *sql.Tx, token string, before, after Task) error {
+	section := before.SectionID
+	if before.ListID == after.ListID {
+		section = after.SectionID
+	}
+	return checkChange(tx.Exec(`UPDATE task_undo SET snapshot=json_set(snapshot,
+		'$[0].section',nullif(?1,0),
+		'$[0].tag',CASE WHEN json_extract(snapshot,'$[0].tag') IN ('',?2,?3,?4,?5)
+			OR EXISTS(SELECT 1 FROM task_tag_links l JOIN task_tags t ON t.id=l.tag_id
+				WHERE l.record_id=?6 AND t.name=trim(json_extract(snapshot,'$[0].tag')))
+			THEN json_extract(snapshot,'$[0].tag') ELSE ?7 END)
+		WHERE token=?8`, section, priorities[0], priorities[1], priorities[2], priorities[3],
+		after.ID, priorities[before.Priority], token))
+}
+
 func replayToken(tx *sql.Tx, requestID string) (string, error) {
 	var token string
 	err := tx.QueryRow("SELECT token FROM task_undo WHERE request_id=? AND expires_at>unixepoch()", requestID).Scan(&token)
@@ -46,7 +63,7 @@ func undo(tx *sql.Tx, token string) ([]int64, error) {
 		sort_order=json_extract(j.value,'$.position'),deleted_at=json_extract(j.value,'$.deleted'),
 		version=version+1 FROM json_each(?) j WHERE m.record_id=json_extract(j.value,'$.id')
 		AND m.version=json_extract(j.value,'$.version')
-		AND EXISTS(SELECT 1 FROM task_lists l WHERE l.id=json_extract(j.value,'$.list') AND l.archived_at IS NULL)
+		AND EXISTS(SELECT 1 FROM task_lists l WHERE l.id=json_extract(j.value,'$.list') AND (l.archived_at IS NULL OR l.id=m.list_id))
 		AND (json_extract(j.value,'$.section') IS NULL OR EXISTS(SELECT 1 FROM task_sections s
 			WHERE s.id=json_extract(j.value,'$.section') AND s.list_id=json_extract(j.value,'$.list')))
 		RETURNING record_id`, snapshot)

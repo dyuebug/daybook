@@ -116,12 +116,43 @@
 
 `gestures.js` 仅手柄接管拖动，正文保留原生滚动。触屏按住 420ms 后手柄进入排序、正文进入多选。移动前验证同容器同组，显示插入线并支持边缘滚动。列表排序仅提交经过的可见排序槽，服务端成功后才重排 DOM。子任务详情始终按手动顺序排列。
 
+## 第四阶段 分类与查询
+
+### 分类写入和并发
+
+维持任务迁移版本 3。沿用 task_folders、task_lists、task_sections、task_tags、task_tag_links、task_meta 和 records。系统收集箱固定为 ID 1。分类写入复用任务请求回执和 SQLite 事务，目录版本存于 prefs 的 tasks.catalogRevision。旧版 POST /api/tasks/lists 以及旧记录入口新增标签时也推进目录版本。
+
+| 接口 | 契约 |
+|---|---|
+| GET /api/tasks/catalog | 返回 instance、catalogRevision、folders、lists、sections、tags、filters，不读取任务页。 |
+| POST /api/tasks/catalog | 必填 instance、requestId、revision、kind、action。分类类型为 folder、list、section、tag、filter。动作按类型支持 create、update、delete、archive、restore、reorder。返回 id 和 revision。重放相同请求返回原回执，冲突返回 409。 |
+| 分类字段 | 按需传 id、name、color、icon、listId、folderId。folderId 为 0 表示移出文件夹。排序 ids 必须包含同级全部可排序项。清单删除 mode 取 inbox、move 或 trash，move 必须给出有效的 targetId。 |
+| 保存筛选器 | 传 name 和 criteria 字符串映射。每个筛选器以 JSON 写入 prefs，键为 `tasks.filter.<id>`，ID 取创建后的目录版本。只存条件。引用已删除分类时保留条件并匹配空集，重新选择后可更新。 |
+| 任务创建和部分更新 | 支持 sectionId 和 tagIds。0 取消分组，空数组清除标签，省略字段保留旧值。同一清单才可关联分组。编辑继续使用任务版本和草稿队列。 |
+
+删除文件夹让清单回到根层。删除分组清空任务分组。删除标签解除关联并兼容旧 tag 字段。删除清单时统一处理父子、归档和已删除数据，清空原分组。选择回收站时已删除任务保留原删除时间，后续恢复可落入收集箱。受影响任务推进版本，并同步有效的级联恢复凭证。清单归档只收起分类，不改变任务生命周期，已有任务可在全部任务中编辑，不能新增或移入该清单。
+
+### 查询、分组和同步
+
+- GET /api/tasks 支持 q、listId、tagId、priority、status、overdue、dated、children、includeDone、startFrom、startTo、dueFrom、dueTo。布尔值为 0 或 1，条件取交集，日期两端均包含。children 表示是否有未归档且未删除的子任务。scope 分 active、archived、trash。limit 默认 50，最大 200，offset 从 0 开始。
+- sort 可取 manual、priority、due、created、updated、title，direction 可取 asc 或 desc。同值按 ID 稳定排序。无截止日期排末，同日无时刻排在具体时刻后。界面标题采用中文数字友好排序，独立 API 使用 SQLite NOCASE。已完成视图按完成时间倒序，缺少完成时间的历史记录放末尾。
+- 首屏携带目录、个人时区、今天、服务端时钟、下一自然日边界、归档及回收站总数。续页 offset 大于 0 时可用 compact=1 只取 instance、items、more。工作区每页 200 条读取当前范围，按 ID 合并到同一 Map。切换活动视图、搜索和筛选不请求任务。仅改目录时单独回读目录，删除清单、删除分组、删除或重命名标签及目录版本跳变时重载相关任务。
+- query.js 基于同一批任务计算列表和数量。普通智能清单、清单和标签计未完成项，父子按各自 ID 和日期计算。搜索和自定义筛选计全部匹配项。全局搜索在活动范围内进行，默认排除已完成。归档及回收站的页内搜索限制在对应范围。搜索防抖 180ms，命中内容逐段转义再高亮。
+- 今天含跨日相交任务并单列逾期，明天按自然日相交。最近 7 天包含今天和后 6 天，每项只进入首个相交日。仅有一个日期按单日计算。全天截止次日才逾期，具体时刻在到期分钟结束后逾期。已完成分组使用服务端按个人时区生成的 completedDate。
+- 普通 SQL 按关联表聚合标签和子项，搜索使用 instr 与名称子查询。显式 overdue 查询在 Go 按个人时区流式判断后分页。当前构建支持 FTS5，现阶段未建立全文索引。包含匹配可能扫描任务，首次加载、内存和保存筛选器的计数成本仍随任务和筛选器数量增长。
+
+### 第四阶段复查补充
+
+- 目录回读按清单 ID 保留快速添加和批量移动的目标。已失效的选择显示为不可用并阻止提交，用户可显式重选。已归档或删除的任务详情随目录刷新清单与分组名称。
+- 目录写入后如需更新多个范围，任一回读失败即停止，区分写入失败与写入已成功但刷新失败。原表单重试沿用请求号。合并编辑的优先级撤销只回退优先级，保留同次保存的分组与标签。撤销跨清单移动时恢复原分组。
+- 筛选关键词按回车仅临时应用，显式保存才改写筛选器。短视口允许整个筛选面板滚动。已完成列表每次合计渲染 100 条新增记录，所有日期组共享额度，计数和全选仍按完整结果。
+- 页面按 Unicode 小写匹配关键词，并处理 İ 小写展开造成的高亮偏移。独立 GET 使用 SQLite 内置 lower，非 ASCII 大小写匹配可能不同，例如用 é 搜索 HÉLLO。名称排序时页面按数字大小比较，独立 GET 按 NOCASE 比较，任务 2 和任务 10 的相对顺序可能不同。
+
 ## 后续阶段设计，尚未交付
 
 | 领域 | 预定方案 |
 |---|---|
 | 接口 | 在现有 Guard 后扩展专注与习惯接口，复用配对和写入去重机制。 |
-| 分类和筛选 | 保存的任务筛选方案使用 task_filters，偏好沿用 prefs；删除清单先选转移或回收。 |
 | 重复与历史 | task_series 记录锚点、规则和终止条件，实例沿用 records 与 task_meta，补系列外键和系列内实例唯一键。task_events 记录完成、撤销等变化。只在完成事务内生成下一条，日历预览按需计算。 |
 | 提醒 | task_reminders 保存规则，task_reminder_jobs 表达触发实例，复用现有渠道及投递历史。切换时避免旧新双重入队。按触发时刻查询提醒中心。原调度每 20 秒检查、启动补近 10 分钟、超过 30 分钟过期。浏览器关闭后不承诺网页准时通知，Web Push 和原生集成须另行确认。 |
 | 专注 | focus_sessions 记录开始、继续、累计、结束、关联任务和版本，限制单一活动会话。有效专注时长由会话汇总，休息不计入。 |

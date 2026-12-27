@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"time"
 )
 
 // 旧记录入口在分页、聚合前排除不可见任务，不影响其他种类。
@@ -17,7 +18,11 @@ type Filter struct {
 	Status, Search           string
 	Scope                    string // 空或 active、archived、trash
 	DueFrom, DueUntil        string // 截止日期的左闭右开范围
-	Sort                     string // manual、created、updated、due、priority、title
+	StartFrom, StartUntil    string
+	Dated, Children, Overdue *bool
+	ExcludeDone              bool
+	now                      time.Time // 一次请求内使用同一时钟和个人时区。
+	Sort                     string    // manual、created、updated、due、priority、title
 	Desc                     bool
 	Limit, Offset            int
 }
@@ -68,6 +73,7 @@ func (f Filter) query() (string, []any, error) {
 	if f.Limit < 1 || f.Limit > 200 || f.Offset < 0 || f.ListID < 0 || f.SectionID < 0 || f.TagID < 0 ||
 		f.ParentID != nil && *f.ParentID < 0 || f.Priority != nil && (*f.Priority < 0 || *f.Priority > 3) ||
 		f.Status != "" && !validStatus(f.Status) || len(f.Search) > 1024 ||
+		f.StartFrom != "" && !ValidDate(f.StartFrom) || f.StartUntil != "" && (!validUntil(f.StartUntil) || f.StartUntil <= f.StartFrom) ||
 		f.DueFrom != "" && !ValidDate(f.DueFrom) || f.DueUntil != "" && (!validUntil(f.DueUntil) || f.DueUntil <= f.DueFrom) {
 		return "", nil, ErrInvalid
 	}
@@ -103,6 +109,24 @@ func (f Filter) query() (string, []any, error) {
 	if f.Status != "" {
 		add("m.status=?", f.Status)
 	}
+	if f.ExcludeDone {
+		q += " AND m.status<>'done'"
+	}
+	if f.Overdue != nil && *f.Overdue {
+		q += " AND m.status<>'done' AND m.due_date<>'' AND m.deleted_at IS NULL AND m.archived_at IS NULL"
+	}
+	if f.Dated != nil {
+		add("(m.start_date<>'' OR m.due_date<>'')=?", *f.Dated)
+	}
+	if f.Children != nil {
+		add("EXISTS(SELECT 1 FROM task_meta c INDEXED BY task_by_parent WHERE c.parent_id=m.record_id AND c.deleted_at IS NULL AND c.archived_at IS NULL)=?", *f.Children)
+	}
+	if f.StartFrom != "" {
+		add("m.start_date>=?", f.StartFrom)
+	}
+	if f.StartUntil != "" {
+		add("m.start_date<>'' AND m.start_date<?", f.StartUntil)
+	}
 	if f.Priority != nil {
 		add("m.priority=?", *f.Priority)
 	}
@@ -113,8 +137,12 @@ func (f Filter) query() (string, []any, error) {
 		add("m.due_date<>'' AND m.due_date<?", f.DueUntil)
 	}
 	if term := strings.TrimSpace(f.Search); term != "" {
-		q += " AND (instr(lower(r.title),lower(?)) OR instr(lower(r.body),lower(?)))"
-		args = append(args, term, term)
+		// 先按名称找到相关清单和标签。IN 子查询与外层无关联，不因一项多个标签而重复任务。
+		q += ` AND (instr(lower(r.title),lower(?)) OR instr(lower(r.body),lower(?))
+			OR m.list_id IN (SELECT id FROM task_lists WHERE instr(lower(name),lower(?)))
+			OR m.record_id IN (SELECT record_id FROM task_tag_links WHERE tag_id IN
+				(SELECT id FROM task_tags WHERE instr(lower(name),lower(?)))))`
+		args = append(args, term, term, term, term)
 	}
 	field := map[string]string{"": "m.sort_order", "manual": "m.sort_order", "created": "m.created_at", "updated": "r.updated", "priority": "m.priority", "title": "r.title COLLATE NOCASE", "due": "m.due_time"}[f.Sort]
 	if field == "" {
@@ -127,9 +155,15 @@ func (f Filter) query() (string, []any, error) {
 	q += " ORDER BY "
 	if f.Sort == "due" {
 		q += "m.due_date='',m.due_date" + direction + ",m.due_time='',"
+	} else if f.Sort == "created" {
+		q += "m.created_at IS NULL,"
 	}
-	q += field + direction + ",m.record_id" + direction + " LIMIT ? OFFSET ?"
-	return projection + q, append(args, f.Limit, f.Offset), nil
+	q += field + direction + ",m.record_id" + direction
+	if f.Overdue != nil {
+		// 个人时区含回拨与跳时，SQLite 本机时间不可靠。按排序流式过滤后再计页。
+		return projection + q, args, nil
+	}
+	return projection + q + " LIMIT ? OFFSET ?", append(args, f.Limit, f.Offset), nil
 }
 
 // List 只有一条 SQL，标签按关联表主键在库内聚合，避免分页被多条关联记录放大。
@@ -138,13 +172,26 @@ func List(db *sql.DB, f Filter) ([]Task, error) {
 }
 
 func list(db *sql.DB, f Filter, probeNext bool) ([]Task, error) {
+	if f.Limit == 0 {
+		f.Limit = 50
+	}
 	q, args, err := f.query()
 	if err != nil {
 		return nil, err
 	}
 	if probeNext {
 		// 多读一条判断翻页，避免额外的 COUNT 全量查询。
-		args[len(args)-2] = f.Limit + 1
+		f.Limit++
+		if f.Overdue == nil {
+			args[len(args)-2] = f.Limit
+		}
+	}
+	if f.Overdue != nil && f.now.IsZero() {
+		loc, err := Location(db)
+		if err != nil {
+			return nil, err
+		}
+		f.now = time.Now().In(loc)
 	}
 	rows, err := db.Query(q, args...)
 	if err != nil {
@@ -157,7 +204,19 @@ func list(db *sql.DB, f Filter, probeNext bool) ([]Task, error) {
 		if err != nil {
 			return nil, err
 		}
+		if f.Overdue != nil {
+			if view(t, f.now).Overdue != *f.Overdue {
+				continue
+			}
+			if f.Offset > 0 {
+				f.Offset--
+				continue
+			}
+		}
 		out = append(out, t)
+		if len(out) == f.Limit {
+			break
+		}
 	}
 	return out, rows.Err()
 }

@@ -142,6 +142,22 @@ func TestBatchChildrenAndTrash(t *testing.T) {
 	}
 }
 
+func TestUndoInArchivedList(t *testing.T) {
+	a := testApp(t)
+	h := a.routes()
+	c := newTaskClient(t, h)
+	taskResponse[tasks.TaskList](t, h, "/lists", `{"name":"旧项目"}`)
+	p := taskResponse[apiTask](t, h, "", `{"title":"归档清单中的任务","listId":2}`)
+	batchSQL(t, a.db, "UPDATE task_lists SET archived_at=1 WHERE id=2")
+	changed := c.run("priority", `,"priority":3`, p)
+	restored := c.undo(changed.UndoToken).Items[0]
+	if restored.Priority != 0 || restored.ListID != 2 {
+		t.Fatal(restored)
+	}
+	moved := c.run("move", `,"listId":1`, restored)
+	c.reject(409, "undo", `,"undoToken":"`+moved.UndoToken+`"`)
+}
+
 func TestBatchMoveDetectsNewChild(t *testing.T) {
 	a := testApp(t)
 	h := a.routes()

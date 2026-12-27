@@ -65,13 +65,13 @@ export function createChildren(panel, {signal,add,edit,remove,menu,toast,instanc
   }
   function syncForm() {
     const busy = sending.has(parentId)
-    input.readOnly = busy
-    form.querySelector('button').disabled = busy || !input.value.trim()
+    input.readOnly = busy || form.hasAttribute('data-archived')
+    form.querySelector('button').disabled = input.readOnly || !input.value.trim()
     form.setAttribute('aria-busy',String(busy))
   }
   async function submit() {
     const id = parentId, raw = input.value
-    if (!raw.trim() || sending.has(id) || input.dataset.composing) return
+    if (!raw.trim() || input.readOnly || sending.has(id) || input.dataset.composing) return
     const draft = remember(id,raw)
     sending.add(id)
     syncForm()
@@ -178,12 +178,15 @@ export function createChildren(panel, {signal,add,edit,remove,menu,toast,instanc
     }
   }
 
-  function paint(parent, children, locked) {
+  function paint(parent, children, locked, archivedList) {
     const el = panel.querySelector('#task-children')
     if (!el) return
     el.hidden = !!(parent.parentId || parent.deletedAt || parent.archivedAt)
     if (el.hidden) return
     if (el !== section || parentId !== parent.id) mount(el,parent.id)
+    form.toggleAttribute('data-archived',archivedList)
+    input.placeholder = archivedList ? '恢复清单后可添加子任务' : '添加子任务'
+    syncForm()
     const done = children.filter(t => t.status === 'done').length
     toggle.querySelector('span').textContent = done + '/' + children.length
     progress.max = children.length || 1

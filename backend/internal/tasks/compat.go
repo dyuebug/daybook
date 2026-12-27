@@ -3,6 +3,7 @@ package tasks
 import (
 	"database/sql"
 	"errors"
+	"slices"
 	"strings"
 )
 
@@ -47,7 +48,20 @@ func SaveLegacy(db *sql.DB, in LegacyInput) (LegacyInput, error) {
 			if err = s.Normalize(loc); err != nil {
 				return LegacyInput{}, err
 			}
+			// 新增标签由 task_created 触发器完成。按同一 trim 和 NOCASE 规则
+			// 在写入前检查，复用旧标签或仅修改优先级不改变目录版本。
+			var newTag bool
+			if in.Tag != "" && !slices.Contains(priorities[:], in.Tag) {
+				err = tx.QueryRow(`SELECT trim(?1)<>'' AND NOT EXISTS(
+					SELECT 1 FROM task_tags WHERE name=trim(?1))`, in.Tag).Scan(&newTag)
+				if err != nil {
+					return LegacyInput{}, err
+				}
+			}
 			in.ID, err = insertRecord(tx, in)
+			if err == nil && newTag {
+				err = bumpCatalog(tx)
+			}
 			in.Version = 1
 			return in, err
 		}
@@ -98,10 +112,20 @@ func legacyTag(tx *sql.Tx, id int64, tag string, p *Patch) error {
 		return nil
 	}
 	// 旧版只有一个标签字段，不能以此覆盖新版的多选关联。
-	if _, err := tx.Exec("INSERT INTO task_tags(name) VALUES(?) ON CONFLICT(name) DO NOTHING", name); err != nil {
+	result, err := tx.Exec("INSERT INTO task_tags(name) VALUES(?) ON CONFLICT(name) DO NOTHING", name)
+	if err != nil {
 		return err
 	}
-	_, err := tx.Exec(`INSERT OR IGNORE INTO task_tag_links(record_id,tag_id)
+	n, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n > 0 {
+		if err = bumpCatalog(tx); err != nil {
+			return err
+		}
+	}
+	_, err = tx.Exec(`INSERT OR IGNORE INTO task_tag_links(record_id,tag_id)
  SELECT ?,id FROM task_tags WHERE name=?`, id, name)
 	return err
 }

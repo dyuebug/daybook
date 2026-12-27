@@ -4,18 +4,24 @@ export function layers(root, signal, onClose) {
   const mobile = matchMedia('(max-width: 740px)')
   const shade = root.querySelector('.tk-shade')
   const targets = { nav: '#task-nav', quick: '.tk-compose', detail: '#task-detail' }
-  let current, previous, frame, menu = false, returning = false
+  let current, previous, frame, menu = false, filter = false, returning = false
   // 弹层关闭触发的 back 是异步的，期间若已打开新层，按最新界面补齐历史项。
   function alignHistory() {
     if (returning || signal.aborted || location.hash !== '#task') return
     const state = history.state
-    if ((state?.taskMenu && !menu) || (state?.taskLayer && !current)) {
+    if ((state?.taskMenu && !menu) || (state?.taskLayer && !current) || (state?.taskFilter && !filter)) {
       returning = true
       history.back()
       return
     }
     if (current && !state?.taskLayer) history.pushState({taskLayer:current.name}, '', location.href)
     if (menu && !history.state?.taskMenu) history.pushState({...history.state,taskMenu:true}, '', location.href)
+    if (filter && !history.state?.taskFilter) history.pushState({...history.state,taskFilter:true}, '', location.href)
+  }
+  function filterOpen(value) {
+    if (filter === value || (value && !navMode.matches)) return
+    filter = value
+    alignHistory()
   }
   function menuOpen(value) {
     if (menu === value || (value && !navMode.matches)) return
@@ -77,6 +83,10 @@ export function layers(root, signal, onClose) {
       alignHistory()
       return
     }
+    if (filter && !history.state?.taskFilter) {
+      filter = false
+      root.querySelector('#task-filter-dialog[open]')?.close()
+    }
     if (menu && !history.state?.taskMenu) {
       menu = false
       onClose('menu')
@@ -95,6 +105,6 @@ export function layers(root, signal, onClose) {
   }
   signal.addEventListener('abort', () => { dismiss(false); cancelAnimationFrame(frame) })
   // 重载后 DOM 已还原为列表，回到原列表历史项，避免第一次返回毫无变化。
-  if (history.state?.taskLayer || history.state?.taskMenu) alignHistory()
-  return { open, dismiss, menuOpen, active: () => current?.name, mobile, navMode }
+  if (history.state?.taskLayer || history.state?.taskMenu || history.state?.taskFilter) alignHistory()
+  return { open, dismiss, menuOpen, filterOpen, active: () => current?.name, mobile, navMode }
 }

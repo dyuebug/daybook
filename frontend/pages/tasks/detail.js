@@ -18,8 +18,17 @@ export function createDetail(panel, { edit, flush, selected, signal }) {
       composing = false
       lastSchedule = ''
       panel.innerHTML = detail(t, lists)
-    } else if (lastLists !== lists) {
-      field('listId').innerHTML = listsHTML(lists)
+    }
+    if (lastLists !== lists || field('listId').dataset.current !== String(t.listId)) {
+      const list = field('listId')
+      list.innerHTML = listsHTML(lists)
+      const archived = lists.find(l => l.id === t.listId && l.archivedAt)
+      if (archived) {
+        const option = new Option(archived.name+'（已归档）',archived.id)
+        option.disabled = true
+        list.add(option)
+      }
+      list.dataset.current = t.listId
     }
     lastLists = lists
     panel.dataset.p = t.priority

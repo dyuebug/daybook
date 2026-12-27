@@ -1,5 +1,5 @@
 import { add } from '../../shared/dates.js'
-import { dateLabel, listsHTML } from './views.js'
+import { dateLabel, updateDestination } from './views.js'
 import { message } from './store.js'
 import { requestId } from './drafts.js'
 
@@ -25,7 +25,7 @@ export function createQuick(form, { store, created, close, signal }) {
       title.value = item.title
       dueDate.value = item.dueDate
       priority.value = item.priority
-      if (m.names.has(item.listId)) listId.value = item.listId
+      updateDestination(listId,m.lists,item.listId)
       attempt = item.attempt
       picks()
     } catch { /* 无法读取时保留当前输入 */ }
@@ -44,7 +44,7 @@ export function createQuick(form, { store, created, close, signal }) {
   function defaults() {
     context = m.view + '/' + m.today
     dueDate.value = m.view === 'today' ? m.today : m.view === 'tomorrow' ? add(m.today,1) : ''
-    priority.value = '0'
+    priority.value = m.view === 'high' ? '3' : '0'
     listId.value = m.view.startsWith('list:') ? m.view.slice(5) : '1'
     picks()
   }
@@ -52,8 +52,8 @@ export function createQuick(form, { store, created, close, signal }) {
     if (!m.today) return
     if (lastLists !== m.lists) {
       const old = listId.value
-      listId.innerHTML = listsHTML(m.lists)
-      listId.value = m.names.has(Number(old)) ? old : '1'
+      const keepSelection = title.value || m.lists.some(l => l.id === +old && !l.archivedAt)
+      updateDestination(listId,m.lists,keepSelection ? old : '1')
       lastLists = m.lists
     }
     if (!context) {
@@ -73,7 +73,11 @@ export function createQuick(form, { store, created, close, signal }) {
     title.blur()
     close()
   }
-  form.addEventListener('change',() => { picks(); persist() },{signal})
+  form.addEventListener('change',e => {
+    if (e.target === listId) error('')
+    picks()
+    persist()
+  },{signal})
   form.addEventListener('input',persist,{signal})
   form.addEventListener('compositionstart', () => {composing=true}, {signal})
   form.addEventListener('compositionend', () => {composing=false}, {signal})
@@ -85,6 +89,7 @@ export function createQuick(form, { store, created, close, signal }) {
     e.stopPropagation()
     if (busy || composing || !m.instance) return
     if (!title.value.trim()) return error('请输入任务标题')
+    if (!listId.value || listId.selectedOptions[0].disabled) return error('原清单不可用，请重新选择所属清单')
     const fields = input()
     const fingerprint = JSON.stringify(fields)
     if (attempt?.fingerprint !== fingerprint) attempt = {fingerprint, token:requestId()}

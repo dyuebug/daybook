@@ -1,0 +1,75 @@
+#tasks [data-bucket] { margin:0; padding:0; border:none; box-shadow:none; border-radius:0; background:transparent; }
+#tasks #task-global-search {
+  justify-content:flex-start;
+  padding:0 12px;
+  background:var(--paper);
+  color:var(--sub);
+  gap:11px;
+  min-height:40px;
+  margin-bottom:10px;
+  font-size:14px;
+}
+#tasks #task-global-search:hover, #tasks #task-criteria button:hover { color:var(--green); background:var(--light); }
+#tasks #task-direction { margin-left:-10px; }
+#tasks .tk-filter { min-height:46px; flex:none; }
+#tasks .tk-filter label { display:flex; flex:none; align-items:center; gap:5px; font-size:13px; color:var(--sub); min-height:44px; }
+#tasks .tk-filter input[type=search] { flex:1; min-width:0; padding:8px 4px; }
+#tasks #task-criteria, #tasks .tq-group { display:flex; align-items:center; justify-content:space-between; }
+#tasks #task-criteria { margin-bottom:10px; padding:0 6px; border-radius:10px; background:var(--canvas); }
+#tasks #task-criteria button { color:var(--green); font-size:13px; padding:8px; min-height:40px; }
+#tasks .tq-group { border-bottom:1px solid var(--line); min-height:44px; margin-top:8px; }
+#tasks .tq-group [data-bucket-toggle] { justify-content:flex-start; flex:1; min-height:44px; font-weight:600; color:var(--sub); font-size:14px; }
+.tq-group button span { overflow-wrap:anywhere; text-align:left; }
+.tq-group button small { font-weight:400; color:var(--tk-dim); }
+#tasks [data-bucket="today:late"] .tq-group button { color:var(--tk-red); }
+#tasks mark { padding:0; color:var(--ink); background:#ffdd6a85; border-radius:3px; }
+#tasks .tk-meta .tk-tag::before { content:""; width:7px; height:7px; background:var(--tag-color); border-radius:50%; flex:none; }
+#tasks .tk-tag:hover { text-decoration:underline; }
+#tasks .tk-meta :is(.tk-tag,span):has(mark) { max-width:100%; flex-shrink:0; }
+#tasks .tk-meta:has(mark) { flex-wrap:wrap; gap:5px; }
+#tasks #task-filter-dialog { width:min(520px,94vw); padding:0; overflow:hidden; max-height:94dvh; }
+#task-filter-dialog form { display:flex; flex-direction:column; max-height:min(94dvh,var(--tq-height,94dvh)); }
+#task-filter-dialog :is(header,footer) { display:flex; align-items:center; padding:12px 20px; gap:8px; flex:none; }
+#tasks #task-filter-dialog header { position:static; width:100%; height:auto; margin:0; justify-content:space-between; }
+#tasks #task-filter-dialog [data-close] { width:44px; height:44px; }
+#task-filter-dialog footer { padding-bottom:max(16px,env(safe-area-inset-bottom)); }
+#task-filter-dialog footer button { padding:0 12px; min-height:44px; font-size:14px; }
+#task-filter-dialog footer button:first-child { margin-right:auto; color:var(--sub); }
+#task-filter-dialog .tq-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; padding:2px 20px 16px; overflow:auto; overscroll-behavior:contain; }
+/* 横屏或软键盘挤占高度时让整个对话框滚动，避免固定头尾遮住输入框。 */
+#tasks #task-filter-dialog[data-short] { overflow-y:auto; max-height:min(94dvh,var(--tq-height)); overscroll-behavior:contain; }
+#task-filter-dialog[data-short] form { max-height:none; }
+#task-filter-dialog[data-short] .tq-fields { overflow:visible; }
+.tq-wide { grid-column:1/-1; }
+#task-filter-dialog .tq-fields label { color:var(--sub); font-size:13px; }
+#tasks #task-filter-dialog .tq-fields :is(input,select) { display:block; margin-top:6px; padding:8px; min-width:0; max-width:100%; min-height:44px; background:var(--canvas); color:var(--ink); font-size:14px; }
+#tasks #task-filter-dialog output { color:var(--sub); font-size:13px; padding:12px 20px 0; border-top:1px solid var(--line); }
+#tasks #task-filter-dialog output[data-error] { color:var(--tk-red); }
+@media (prefers-color-scheme:dark) {
+  #tasks mark { color:#fff3b5; background:#6d501b; }
+}
+@container (max-width:490px) {
+  #tasks .tk-heading { flex-wrap:wrap; height:auto; padding-block:6px; gap:0; align-content:center; }
+  #tasks #task-heading { font-size:18px; max-width:calc(100% - 190px); }
+  #tasks #task-direction { margin-left:0; }
+  #tasks .tk-filter { padding-inline:6px 2px; }
+  #tasks .tk-filter > svg { display:none; }
+  #tasks .tk-filter label { font-size:12px; }
+}
+@container (max-width:405px) {
+  #tasks .tk-heading { display:grid; grid-template-columns:44px minmax(0,1fr) repeat(3,44px); grid-auto-rows:44px; }
+  #tasks #task-heading { max-width:none; margin:0; grid-column:2 / 4; }
+  #tasks #task-total { margin-left:0; text-align:center; }
+  #tasks #task-search { grid-row:1; grid-column:5; margin:0; }
+  #tasks #task-filter { grid-row:2; grid-column:1; }
+  #tasks #task-select { grid-row:2; grid-column:5; }
+  #tasks .tk-sort { grid-row:2; grid-column:2 / 4; justify-content:center; }
+  #tasks .tk-sort span { display:block; }
+  #tasks #task-direction { grid-row:2; grid-column:4; }
+}
+@media (max-width:420px) {
+  #tasks #task-filter-dialog { width:96vw; }
+  #task-filter-dialog :is(header,footer), #task-filter-dialog .tq-fields { padding-inline:12px; gap:8px; }
+  #task-filter-dialog footer button { padding-inline:8px; font-size:13px; }
+  #task-filter-dialog .tq-fields { grid-template-columns:minmax(0,1fr); }
+}

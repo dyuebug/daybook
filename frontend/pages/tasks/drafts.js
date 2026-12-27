@@ -1,5 +1,5 @@
 // 每个任务只有一条保存队列。未确认的请求必须原样重发，后续输入单独保留。
-const fields = new Set(['title', 'body', 'status', 'priority', 'listId', 'estimateMinutes',
+const fields = new Set(['title', 'body', 'status', 'priority', 'listId', 'sectionId', 'tagIds', 'estimateMinutes',
   'startDate', 'startTime', 'dueDate', 'dueTime', 'allDay', 'remind'])
 const saved = { status: 'saved', message: '已保存' }
 const dirty = { status: 'dirty', message: '待保存' }

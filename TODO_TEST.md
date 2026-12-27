@@ -24,7 +24,8 @@ go test -buildvcs=false -count=1 -timeout=180s -cover ./...
 go vet -buildvcs=false ./...
 go test -race -buildvcs=false -count=1 -timeout=180s ./backend/internal/tasks ./backend/internal/storage ./backend/internal/records ./backend/internal/ical ./backend/internal/reminders ./backend/internal/assistant ./backend
 go test -buildvcs=false -count=1 -run '^TestTaskQueryPlan$' -v ./backend/internal/tasks
-node --test tools/tasks-drafts.test.mjs
+go test -buildvcs=false -count=1 -run '^TestTaskQueryCatalogPlan$' -v ./backend/internal/tasks
+node --test tools/tasks-drafts.test.mjs tools/tasks-query.test.mjs
 
 $stage = Join-Path (Get-Location) ("artifacts/tasks-check-" + [guid]::NewGuid())
 New-Item -ItemType Directory -Path $stage
@@ -35,6 +36,51 @@ node tools/smoke.cjs (Join-Path $stage 'backend.exe') (Join-Path $stage 'fronten
 ```
 
 竞态检测需要可用的 C 编译器。浏览器回归复用 tools 内已有 Playwright 和 Edge。脚本使用随机端口、模拟渠道以及新建的 smoke 数据目录。不要使用默认构建脚本替换正在运行的正式程序来做这一轮验证。
+
+## 第四阶段验收
+
+先按上方命令构建隔离版。整站 smoke 自动串联第三阶段 A、B 与第四阶段。单程序版可用同一脚本仅传 single.exe。所有删除、清空和恢复测试只对脚本自建的合成数据执行。
+
+| 用例 | 关键断言 |
+|---|---|
+| backend/tasks_catalog_test.go | 收集箱保护、目录轻量读取、幂等与过期版本、文件夹和同级排序、清单三种删除策略、事务回滚、父子恢复、标签与筛选器。 |
+| backend/tasks_query_test.go、backend/tasks_batch_test.go | 分组及标签增改、组合条件、非法参数、排序、紧凑续页、归档清单编辑和撤销。 |
+| backend/internal/tasks/query_boundaries_test.go | 个人时区、分钟与自然日、旧请求指纹、旧标签入口、FTS5 编译选项和一万条数据的查询计划。 |
+| tools/tasks-query.test.mjs | 闰日跨月、七天首尾与去重、稳定排序、组合筛选及安全高亮、计数、逾期判定。 |
+| tools/tasks-4-smoke.cjs | 使用真实 HTTP 和 SQLite 验证目录操作、任务分组、多标签、跨日查询、搜索编辑、筛选器保存及刷新、排序、转移和移动端历史。创建分类、切换活动视图、连续搜索和保存筛选器均检查没有多余的任务分页 GET。 |
+
+### 第四阶段执行结果
+
+- 全仓 Go 测试及 go vet 通过，任务、存储、旧记录、ICS、提醒、助手和后端七个包竞态检测通过。tools 下 102 个 Node 测试全部通过。临时构建的 backend、frontend、single 均成功。
+- Windows Edge 无头浏览器分别运行单程序版（smoke-w9wZVb）和前后端分离版（smoke-ouCH6g）整站测试，两次均通过。覆盖 320、360、390、412、480、768、1024、1366、1920 像素，包含深浅色、返回、窄屏抽屉保存及删除筛选、任务完成与恢复后的数量、归档清单新增限制、原 A/B 流程和其他模块。通知使用模拟渠道。
+- 停止服务后用 sqlite3 -readonly 检查两份临时库。各 220 条任务和 220 条元数据，integrity_check 为 ok，外键错误、父子清单不一致、无效分组、状态与日期投影不一致均为 0。删除专项清单后父子仍关联，任务回到收集箱，另一枚标签保留。
+- TestTaskQueryCatalogPlan 在当前构建读到 ENABLE_FTS5=true。一万条内存合成记录中每 100 条有一条同时匹配两个标签，普通查询返回 100 条不同任务，单次约 3.6 ms，使用 task_by_tag、task_by_parent 等已有索引。暂不增加 FTS5 同步或迁移。
+- 另在临时单程序版 smoke-xELS8C 中写入一万条短标题、短描述、无日期的合成任务。Edge 从进入工作区到显示总数单次约 322 ms，50 页各 200 条，49 个续页均为 compact，首屏 100 行。切换 5 个视图，连续搜索 3 次并保存筛选器，额外任务分页 GET 为 0，目录 GET 为 1。该数据仅供本机回归参考。
+
+### 第四阶段独立复查
+
+本次使用临时构建和隔离 SQLite 库。没有运行正式数据库迁移，没有部署。原执行结果保留在上节。
+
+| 复现路径 | 修复后的检查 |
+|---|---|
+| 批量选择目标清单后重命名文件夹，或创建途中归档目标清单 | 原选择按 ID 保留。不可用时新增和批量移动均未发出写请求。刷新后草稿可找回。只读详情随目录更新清单名和分组。 |
+| 同次提交优先级、分组及多标签，再撤销优先级 | TestTaskCatalogUndoMixedEdits 验证新分组和标签保留，旧 records.tag 不会被写回。另测跨清单撤销恢复分组。 |
+| 归档页编辑标签后活动列表回读断线，或手机保存筛选器后目录回读断线 | 明确提示写入后刷新失败，保留输入。相同请求号重试，目录版本不重复增加，筛选器只保存一份。 |
+| 已保存的筛选器内修改关键词并按回车 | 临时应用，写请求为 0。320 × 190 短视口可滚动至名称输入框，保存中返回及失败重试保留内容。 |
+| 搜索 İ 后的文字、截取含非 BMP 字符的摘要、提交非法查询 | 高亮位置和摘要字符边界正确。非法 UTF-8、status=done 与 includeDone=0 同时指定均返回 400。 |
+| 1,500 条已完成任务分布在 1,500 个日期 | smoke-uyNlSK 首次渲染 100 行，加载更多后 200 行。原先每个日期单独设限会一次渲染全部。 |
+
+- 修复后全仓 Go 测试、go vet、七包竞态检测和 103 个 Node 测试通过。backend、frontend、single 构建通过。检查第四阶段工作区的 39 个文件，包含 Go 格式、JS 语法、UTF-8 无 BOM、尾空格和 git diff --check。
+- 单程序 smoke-oGbShg、前后端分离 smoke-3pwDqj 的 Edge 整站回归通过，覆盖上节九个宽度、深浅主题、任务 A/B/第四阶段和其他业务冒烟。320 像素暗色触屏模拟 smoke-2aWWOs 另测排序按钮、跨文件夹移动、清单图标、折叠刷新、标签改名改色及删除清单时转移任务。外部通知仍使用模拟渠道。
+- 两份整站库只读复核均为迁移 1 至 3，integrity_check 为 ok，任务与元数据各 220 条，94 条写入回执对应 94 个不同请求号。外键、失效分组、父子关联、状态及日期异常均为 0。清单删除后父子回到收集箱且关联仍在，保留的标签可查，主动删除的筛选器计数为 0。
+- smoke-6t1KeB 一万条短文本任务的首次总数显示约 375 ms，读取 50 页，首屏 100 行。切换五个视图、搜索三次并保存筛选器，新增任务分页 GET 为 0，目录 GET 为 1。只读查询 prefs 确认名称和关键词已保存。该单次本机结果未覆盖低端设备或长描述。
+- 独立 GET 与页面在非 ASCII 大小写和含数字的标题排序上仍存在差异，例子见 [第四阶段复查补充](TODO_ARCHITECTURE.md#第四阶段复查补充)。浏览器触控模拟不能验证真机输入法和系统返回。
+
+### 人工验收边界
+
+1. 在 Android Chrome 和实际使用的 WebView 中检查 320 至 480 像素窄屏。打开导航，拖动清单更多按钮，再用正文滚动抽屉。验证上移和下移可替代拖拽。
+2. 用中文输入法快速创建标签，滚动高级筛选表单并填写底部名称。展开和收起软键盘，确认焦点可见，系统返回依次关闭弹层和抽屉。切换深浅主题与横竖屏复核。
+3. 如需容量验收，单独使用获授权的隔离副本测首次分页、长描述、多筛选器、低端手机内存和延迟。内存 SQL 的单次耗时不能代表实际设备、网络或正式数据。
 
 ## 第三阶段 B 验收
 

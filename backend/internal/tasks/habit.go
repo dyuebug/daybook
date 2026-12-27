@@ -151,6 +151,13 @@ func habitMonday(d time.Time) time.Time { return d.AddDate(0, 0, 1-habitWeekday(
 
 // 按表批量读取，不按习惯或日期逐项查询。id 为 0 时返回完整列表。
 func readHabits(tx *sql.Tx, id int64) ([]*habit, error) {
+	return readHabitData(tx, id, nil)
+}
+
+type habitEntryRange struct{ first, last string }
+
+// 提供互不重叠的日期段时只读复盘所需字段，避免带出习惯正文和打卡备注。
+func readHabitData(tx *sql.Tx, id int64, periods []habitEntryRange) ([]*habit, error) {
 	list := []*habit{}
 	byID := map[int64]*habit{}
 	// 单项写入前按主键定位，避免带 OR 的可选条件扫描其他习惯的全部历史。
@@ -173,8 +180,12 @@ func readHabits(tx *sql.Tx, id int64) ([]*habit, error) {
 		}
 		return rows.Err()
 	}
-	err := read(`SELECT h.record_id,r.title,r.body,r.date,h.icon,h.color,h.sort_order,h.version,h.archived_at IS NOT NULL,
- coalesce(h.task_id,0),h.reminders FROM habit_meta h JOIN records r ON r.id=h.record_id
+	body, reminders := "r.body", "h.reminders"
+	if len(periods) > 0 {
+		body, reminders = "''", "'[]'"
+	}
+	err := read(`SELECT h.record_id,r.title,`+body+`,r.date,h.icon,h.color,h.sort_order,h.version,h.archived_at IS NOT NULL,
+ coalesce(h.task_id,0),`+reminders+` FROM habit_meta h JOIN records r ON r.id=h.record_id
 `+where+` ORDER BY h.archived_at IS NOT NULL,h.sort_order,h.record_id`, func(rows *sql.Rows) error {
 		h := &habit{entries: map[string]habitEntry{}, weeks: map[string]int64{}}
 		var raw string
@@ -228,7 +239,24 @@ func readHabits(tx *sql.Tx, id int64) ([]*habit, error) {
 	if err != nil {
 		return nil, err
 	}
-	err = read("SELECT record_id,date,amount,note FROM habit_entries"+where, func(rows *sql.Rows) error {
+	entries := "SELECT record_id,date,amount,note FROM habit_entries" + where
+	if len(periods) > 0 {
+		// 从习惯表驱动 (record_id,date) 主键范围查询，避免为每次总览扫描历史记录。
+		var queries []string
+		args = nil
+		for _, p := range periods {
+			query := `SELECT e.record_id,e.date,e.amount,'' FROM habit_meta h
+ CROSS JOIN habit_entries e ON e.record_id=h.record_id WHERE e.date BETWEEN ? AND ?`
+			args = append(args, p.first, p.last)
+			if id != 0 {
+				query += " AND h.record_id=?"
+				args = append(args, id)
+			}
+			queries = append(queries, query)
+		}
+		entries = strings.Join(queries, " UNION ALL ")
+	}
+	err = read(entries, func(rows *sql.Rows) error {
 		var key int64
 		var date string
 		var e habitEntry

@@ -22,7 +22,8 @@ export function stats(metrics) {
   const values = days.map((day) => value(k, byDay(day)))
   const max = Math.max(1, ...values.map(Math.abs))
   const sport = byKind('sport')
-  return `<section><div class="section-title"><h2>${days[0]} 至 ${s.today}</h2>${[7, 30, 90].map((n) => btn('span:' + n, n + ' 天', n === s.span ? 'soft' : 'plain')).join('')}</div>
+  return `<div class="section-title"><h2>日常记录</h2>${btn('go:insights',icon('chart-no-axes-combined',17)+'效率复盘'+icon('arrow-right',15),'soft')}</div>
+ <section><div class="section-title"><h2>${days[0]} 至 ${s.today}</h2>${[7, 30, 90].map((n) => btn('span:' + n, n + ' 天', n === s.span ? 'soft' : 'plain')).join('')}</div>
  <div class="totals">${kinds
    .map((t) => {
      const rows = byKind(t)

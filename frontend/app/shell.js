@@ -1,7 +1,7 @@
 import { kinds, meta, s } from '../shared/state.js'
 import { $, btn, icon } from '../shared/ui.js'
 
-const nav = (k) => btn('go:' + k, icon(meta[k][1]) + meta[k][0], s.page === k ? 'selected' : '')
+const nav = (k) => btn('go:' + k, icon(meta[k][1]) + meta[k][0], s.page === k || k === 'stats' && s.page === 'insights' ? 'selected' : '')
 export function shell() {
   const group = (title, keys) =>
     `<div class="group">${title ? `<small>${title}</small>` : ''}${keys.map(nav).join('')}</div>`

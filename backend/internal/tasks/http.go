@@ -91,6 +91,9 @@ func route(path string) (string, int64, error) {
 	if path == "/api/tasks/links" {
 		return "links", 0, nil
 	}
+	if path == "/api/tasks/insights" {
+		return "insights", 0, nil
+	}
 	raw, op, hasOp := strings.Cut(strings.TrimPrefix(path, "/api/tasks/"), "/")
 	id, err := strconv.ParseInt(raw, 10, 64)
 	if err != nil || id <= 0 || strconv.FormatInt(id, 10) != raw {
@@ -115,9 +118,12 @@ func handle(db *sql.DB, w http.ResponseWriter, r *http.Request) (any, error) {
 	if op == "layout" {
 		return layoutHTTP(db, w, r)
 	}
-	if op == "links" {
+	if op == "links" || op == "insights" {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			return nil, ErrNotFound
+		}
+		if op == "insights" {
+			return insightGet(db, r.URL.RawQuery, time.Time{})
 		}
 		return taskLinks(db)
 	}

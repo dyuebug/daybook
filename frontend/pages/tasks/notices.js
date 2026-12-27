@@ -20,8 +20,8 @@ function permission() {
       typeof Notification.requestPermission !== 'function') return 'unsupported'
   return Notification.permission
 }
-export function openLinkedTask(id,instance) {
-  openTask({taskId:id},instance)
+export function openLinkedTask(id,instance,archived=false) {
+  openTask({taskId:id,archived},instance)
 }
 function openTask(item,instance) {
   if (document.querySelector('dialog[open]')) return
@@ -34,7 +34,7 @@ function openTask(item,instance) {
     location.hash = item.focus ? 'focus' : 'habit/'+item.habitId
     return
   }
-  const to = {id:item.taskId,instance}
+  const to = {id:item.taskId,instance,archived:item.archived}
   if (workspace && location.hash === '#task') workspace.open(to)
   else {
     target = to
@@ -289,7 +289,7 @@ export function bindNotices(root,{store,signal,layer,openTask:showTask,toast}) {
     update,failed,isOpen:() => dialog.open,instance:() => model.instance,
     open:to => {
       if (to.instance !== model.instance) return toast('数据已切换，无法打开原任务')
-      showTask(to.id)
+      showTask(to.id,to.archived)
     },
   }
   signal.addEventListener('abort',() => { if (workspace === local) workspace = null })

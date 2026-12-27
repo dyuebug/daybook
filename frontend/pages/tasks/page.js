@@ -85,8 +85,17 @@ export function mountTasks(view) {
   navMode()
   const calendar = createCalendar(root,{store,signal,layer,toast,openDetail,changeScope})
   const board = createBoard(root,{store,signal,layer,toast,openDetail,ops,draw})
-  const notices = bindNotices(root,{store,signal,layer,toast,openTask:async id => {
+  const notices = bindNotices(root,{store,signal,layer,toast,openTask:async (id,archived) => {
     if (layer.active()) layer.dismiss()
+    if (archived) {
+      switchView('archived')
+      await store.refresh()
+      if (signal.aborted || m.view !== 'archived' || m.selected || layer.active()) return
+      const task = m.items.get(id)
+      if (!m.error && task && scopeOf(task)==='archived') openDetail(id)
+      else toast('归档记录已变化，请刷新后重试')
+      return
+    }
     const reload = viewScope(m.view) !== 'active'
     switchView('all')
     // 提醒来自实时查询，列表可能尚未同步另一窗口的编辑或删除。

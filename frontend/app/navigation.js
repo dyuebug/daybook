@@ -24,7 +24,7 @@ export async function render() {
   const id = ++sequence
   const page = s.page
   let rows = [], view
-  if (page === 'focus' || page === 'habit') {
+  if (page === 'focus' || page === 'habit' || page === 'insights') {
     if (efficiency) return efficiency.refresh()
     const { mountEfficiency } = await import('../pages/tasks/efficiency.js')
     if (id !== sequence) return
@@ -183,7 +183,7 @@ export async function navigate(page) {
   counts?.close()
   counts = null
   if (page.startsWith('knowledge/')) page = 'knowledge'
-  if (/^(?:habit(?:\/[1-9]\d*(?:\/\d{4}-\d{2}-\d{2})?)?|focus(?:\/[1-9]\d*)?)$/.test(page)) {
+  if (/^(?:insights|habit(?:\/[1-9]\d*(?:\/\d{4}-\d{2}-\d{2})?)?|focus(?:\/[1-9]\d*)?)$/.test(page)) {
     efficiencyRoute = page
     page = page.split('/')[0]
   }

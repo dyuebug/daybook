@@ -9,6 +9,7 @@ export function mountEfficiency(view,page,id,day) {
   const controller = new AbortController()
   const {signal} = controller
   const focus = page === 'focus'
+  const insights = page === 'insights'
   document.body.classList.add('tk-page')
   for (const btn of document.querySelectorAll('#side button,#side .brand')) {
     btn.title = btn.textContent.trim()
@@ -18,9 +19,10 @@ export function mountEfficiency(view,page,id,day) {
     <div class="tk-list">
       <div class="te-heading">
         <button data-act="menu" aria-label="打开导航" class="mobile">${icon('menu')}</button>
-        <h1>${focus ? '番茄专注' : '习惯打卡'}</h1>
+        <h1>${insights ? '效率复盘' : focus ? '番茄专注' : '习惯打卡'}</h1>
         <button data-act="go:task">${icon('list-checks',17)}待办</button>
-        <button data-act="go:${focus?'habit':'focus'}">${icon(focus?'target':'timer',17)}${focus?'习惯':'专注'}</button>
+        ${insights ? '<button data-act="go:stats">'+icon('chart-no-axes-combined',17)+'日常统计</button>' :
+          `<button data-act="go:${focus?'habit':'focus'}">${icon(focus?'target':'timer',17)}${focus?'习惯':'专注'}</button>`}
       </div>
       <div class="te-loading" role="status"><span>正在读取…</span><button hidden>重试</button></div>
       <div class="te-content" hidden></div>
@@ -48,6 +50,16 @@ export function mountEfficiency(view,page,id,day) {
   async function load() {
     status.querySelector('button').hidden = true
     try {
+      if (insights) {
+        if (!component) {
+          const { createInsights } = await import('../stats/insights.js')
+          if (signal.aborted) return
+          component = createInsights(host,{store,signal})
+          status.hidden = true
+          host.hidden = false
+        }
+        return component.refresh()
+      }
       const links = await store.request('/links')
       if (signal.aborted) return
       const m = store.model

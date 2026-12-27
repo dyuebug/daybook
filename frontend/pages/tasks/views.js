@@ -31,6 +31,7 @@ export const workspace = `
     <button id="task-calendar" data-view="calendar">${icon('calendar-days',17)}<span>任务日历</span></button>
     <button data-act="go:focus" class="te-link">${icon('timer',17)}<span>番茄专注</span></button>
     <button data-act="go:habit" class="te-link">${icon('target',17)}<span>习惯打卡</span></button>
+    <button data-act="go:insights" class="te-link">${icon('chart-no-axes-combined',17)}<span>效率复盘</span></button>
     <div id="task-views"></div>
     <div class="tk-group">我的清单${button('task-new-list','plus','新建清单')}</div>
     <form id="task-list-create" hidden><input name="name" required maxlength="120" placeholder="清单名称" aria-label="清单名称">

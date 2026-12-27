@@ -4,6 +4,7 @@ export const meta = {
   home: ['今日概览', 'layout-dashboard'],
   calendar: ['全局日历', 'calendar-days'],
   stats: ['数据统计', 'chart-no-axes-combined'],
+  insights: ['效率复盘', 'chart-no-axes-combined'],
   task: ['待办管理', 'circle-check-big'],
   focus: ['番茄专注', 'timer'],
   habit: ['习惯打卡', 'target'],

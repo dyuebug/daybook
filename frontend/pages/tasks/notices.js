@@ -25,6 +25,10 @@ export function openLinkedTask(id,instance,archived=false) {
 }
 function openTask(item,instance) {
   if (document.querySelector('dialog[open]')) return
+  if (item.medicineId) {
+    location.hash = 'med'
+    return
+  }
   if (item.habitId || item.focus) {
     // 从习惯详情返回列表后，地址可能仍指向该习惯。重复设置同一 hash 不会触发导航。
     if (item.habitId && location.hash === '#habit/'+item.habitId) {
@@ -60,6 +64,9 @@ function announce(data) {
   // 与任务提醒共享一次读取和权限入口。前缀隔离不同表中相同的编号。
   const extra = (data.habits || []).map(a=>({...a,id:'h'+a.id,noticeId:a.id,
     title:'习惯 · '+a.title,sentAt:a.at,state:'sent'}))
+  for (const a of data.medicines || []) {
+    extra.push({...a,id:'m'+a.id,medicineId:a.id,title:'用药计划待确认',sentAt:a.at,state:'sent'})
+  }
   if (data.focus && setting(data.instance+'.closedFocus') !== String(data.focus.id)) {
     const f = data.focus
     extra.push({id:'f'+f.id,focus:true,title:f.mode==='pomodoro'?'专注已结束，该休息了':'休息结束，可以开始下一轮',
@@ -74,7 +81,7 @@ function announce(data) {
     current = null
     return
   }
-  const keys = items.map(item => item.id+'-'+item.sentAt)
+  const keys = items.map(item => item.id+'-'+item.sentAt+(item.medicineId ? '-'+item.version : ''))
   const batch = data.instance+'.shown'
   let previous
   try { previous = new Set(JSON.parse(setting(batch) || '[]')) } catch { previous = new Set() }
@@ -87,8 +94,9 @@ function announce(data) {
     // 同批补发合并为一条，系统通知不显示任务正文。
     if (permission() === 'granted' && setting(data.instance+'.enabled') === '1') {
       try {
-        const notice = new Notification(fresh[0].focus ? '日序 · 专注计时' : fresh[0].habitId ? '日序 · 习惯打卡' : '日序 · 任务提醒',{
-          body:fresh.length > 1 ? fresh.length+' 条新提醒' : fresh[0].title,
+        const privateNotice = fresh[0].medicineId || fresh[0].habitId
+        const notice = new Notification(privateNotice ? '日序 · 提醒' : fresh[0].focus ? '日序 · 专注计时' : '日序 · 任务提醒',{
+          body:fresh.length > 1 ? fresh.length+' 条新提醒' : privateNotice ? '有一条新提醒，请打开日序查看' : fresh[0].title,
           tag:'daybook-'+data.instance+'-'+fresh[0].id+'-'+fresh[0].sentAt,
         })
         notice.onclick = () => { window.focus(); openTask(fresh[0],data.instance); notice.close() }
@@ -157,7 +165,7 @@ function itemHTML(a) {
     a.reason || (a.snoozed ? '已延后' : a.state === 'processing' ? '处理中' : '待触发')
   const button = (action,text) => '<button type="button" data-notice="'+action+'">'+text+'</button>'
   const ops = a.focus ? button('dismiss','关闭提醒') : (unread(a) ? button('read','标为已读') : '')+
-    (isSent || failed ? (a.habitId ? '' : button('snooze','延后 10 分钟'))+button('dismiss','关闭提醒') : '')
+    (isSent || failed ? (a.habitId || a.medicineId ? '' : button('snooze','延后 10 分钟'))+button('dismiss','关闭提醒') : '')
   return '<li data-alert="'+a.id+'"><button type="button" data-notice="open"><strong>'+esc(a.title)+
     '</strong><small>'+esc((a.date ? a.date+' '+a.time+' · ' : '')+state)+'</small></button>'+
     (ops ? '<div>'+ops+'</div>' : '')+'</li>'
@@ -259,7 +267,7 @@ export function bindNotices(root,{store,signal,layer,openTask:showTask,toast}) {
     const item = items.find(a => String(a.id) === btn.closest('li').dataset.alert)
     if (!item) return
     const action = btn.dataset.notice
-    if (action === 'open') {
+    if (action === 'open' && !item.medicineId) {
       dialog.close()
       if (current?.item.id === item.id) banner.hidden = true
       if (item.habitId || item.focus) return openTask(item,model.instance)
@@ -272,6 +280,14 @@ export function bindNotices(root,{store,signal,layer,openTask:showTask,toast}) {
     try {
       const base = {action,instance:model.instance,requestId:retry.id}
       if (item.focus) setting(model.instance+'.closedFocus',String(item.id).slice(1))
+      else if (item.medicineId) {
+        await api('health',{...base,action:'read',id:item.medicineId,version:item.version})
+        if (action === 'open' && !signal.aborted) {
+          dialog.close()
+          if (current?.item.id === item.id) banner.hidden = true
+          openTask(item,model.instance)
+        }
+      }
       else if (item.habitId) await store.request('/habits',{...base,id:item.noticeId})
       else await store.request('/alerts',{...base,alertId:item.id,revision:item.revision,version:item.version,
         ...(action==='snooze' ? {minutes:10} : {})})

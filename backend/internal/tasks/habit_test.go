@@ -282,11 +282,17 @@ func TestHabitOrderAndDeletion(t *testing.T) {
 	if len(out.Items) != 1 || out.Items[0].ID != a.ID {
 		t.Fatal(out)
 	}
-	for _, table := range []string{"habit_meta", "habit_entries", "habit_goals", "habit_pauses", "habit_notices"} {
+	for table, want := range map[string]int{"habit_meta": 1, "habit_entries": 1, "habit_goals": 1, "habit_pauses": 0, "habit_notices": 0, "habit_events": 1} {
 		var count int
 		alertCheck(t, db.QueryRow("SELECT count(*) FROM "+table+" WHERE record_id=?", b.ID).Scan(&count))
-		if count != 0 {
-			t.Fatal(table)
+		if count != want {
+			t.Fatal(table, count, want)
 		}
+	}
+
+	r.Action, r.RequestID, r.Version = "undelete", "restore-deleted", b.Version+1
+	out = habitCall(t, db, now, r, nil)
+	if len(out.Items) != 2 || out.Items[0].ID != b.ID || len(out.History) != 1 || !out.History[0].Done {
+		t.Fatal(out)
 	}
 }

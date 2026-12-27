@@ -23,18 +23,54 @@ type habitOverview struct {
 	TodayPlanned int `json:"todayPlanned"`
 }
 
+// 保留原有含本期的汇总字段，另列已结算口径，避免把尚未结束的天或周算作失败。
+type habitSettlement struct {
+	habitScore
+	InProgress        int      `json:"inProgress"`
+	Transition        int      `json:"transition"`
+	Unrecorded        int      `json:"unrecorded"`
+	CompletionRate    *float64 `json:"completionRate"`
+	AverageCompletion *float64 `json:"averageCompletion"`
+	sum               float64
+}
+
+func (s *habitSettlement) include(d habitDay) {
+	if d.Transition {
+		s.Transition++
+		return
+	}
+	if !d.Closed {
+		s.InProgress++
+		return
+	}
+	s.add(d.PeriodDone)
+	s.sum += d.PeriodCompletion
+	if !d.Recorded && (d.Goal.Kind != "weekly" || d.Progress == 0) {
+		s.Unrecorded++
+	}
+}
+
+func (s *habitSettlement) finish() {
+	if s.Planned > 0 {
+		rate, avg := float64(s.Done)/float64(s.Planned), s.sum/float64(s.Planned)
+		s.CompletionRate, s.AverageCompletion = &rate, &avg
+	}
+}
+
 type habitPeriod struct {
 	Date string `json:"date"`
 	habitScore
 }
 
 type habitBreakdown struct {
-	ID       int64  `json:"id"`
-	Name     string `json:"name"`
-	Archived bool   `json:"archived"`
-	Streak   int    `json:"streak"`
-	Longest  int    `json:"longest"`
-	Unit     string `json:"unit"`
+	ID       int64           `json:"id"`
+	Name     string          `json:"name"`
+	Archived bool            `json:"archived"`
+	Streak   int             `json:"streak"`
+	Longest  int             `json:"longest"`
+	Unit     string          `json:"unit"`
+	Category string          `json:"category"`
+	Settled  habitSettlement `json:"settled"`
 	habitScore
 }
 
@@ -45,10 +81,11 @@ type habitHeatDay struct {
 
 type habitReport struct {
 	habitOverview
-	Weeks  []habitPeriod    `json:"weeks"`
-	Months []habitPeriod    `json:"months"`
-	Items  []habitBreakdown `json:"items"`
-	Days   []habitHeatDay   `json:"days"`
+	Settled habitSettlement  `json:"settled"`
+	Weeks   []habitPeriod    `json:"weeks"`
+	Months  []habitPeriod    `json:"months"`
+	Items   []habitBreakdown `json:"items"`
+	Days    []habitHeatDay   `json:"days"`
 }
 
 func insightHabitOverview(tx *sql.Tx, w insightWindow) (any, error) {
@@ -85,7 +122,7 @@ func habitInsights(tx *sql.Tx, w insightWindow, details bool) (habitReport, erro
 	if end.After(today) {
 		end = today.AddDate(0, 0, 1)
 	}
-	list, err := readHabitData(tx, 0, habitRead{periods: habitRanges(start, end, today, details)})
+	list, err := readHabitData(tx, 0, habitRead{today: habitISO(today), periods: habitRanges(start, end, today, details)})
 	if err != nil {
 		return out, err
 	}
@@ -100,7 +137,7 @@ func habitInsights(tx *sql.Tx, w insightWindow, details bool) (habitReport, erro
 		}
 		if details {
 			stats := h.stats(todayKey, todayKey)
-			out.Items = append(out.Items, habitBreakdown{ID: h.ID, Name: h.Name, Archived: h.Archived,
+			out.Items = append(out.Items, habitBreakdown{ID: h.ID, Name: h.Name, Archived: h.Archived, Category: h.Category,
 				Streak: stats.Streak, Longest: stats.Longest, Unit: stats.StreakUnit})
 		}
 	}
@@ -117,7 +154,7 @@ func habitInsights(tx *sql.Tx, w insightWindow, details bool) (habitReport, erro
 		}
 		for i, h := range list {
 			day := h.day(date)
-			if details && include && day.Amount > 0 {
+			if details && include && day.Planned && day.Recorded {
 				heat := &out.Days[len(out.Days)-1]
 				heat.IDs = append(heat.IDs, h.ID)
 			}
@@ -132,11 +169,17 @@ func habitInsights(tx *sql.Tx, w insightWindow, details bool) (habitReport, erro
 			}
 			out.add(day.Done)
 			if details {
+				out.Settled.include(day)
+				out.Items[i].Settled.include(day)
 				out.Items[i].add(day.Done)
 				out.Weeks[len(out.Weeks)-1].add(day.Done)
 				out.Months[len(out.Months)-1].add(day.Done)
 			}
 		}
+	}
+	out.Settled.finish()
+	for i := range out.Items {
+		out.Items[i].Settled.finish()
 	}
 	return out, nil
 }

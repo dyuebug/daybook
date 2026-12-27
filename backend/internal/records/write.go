@@ -17,6 +17,9 @@ func Save(db *sql.DB, r *Record) error {
 }
 
 func save(db *sql.DB, r *Record, keepTag bool) error {
+	if legacyHealthKind(r.Kind) {
+		return saveLegacyHealth(db, r, keepTag)
+	}
 	if r.Kind == "count" {
 		if r.ID != 0 {
 			r.Updated = time.Now().Unix()
@@ -70,7 +73,7 @@ func withHabitVersion(db *sql.DB, id, version int64, write func(*sql.Tx) error) 
 	}
 	defer tx.Rollback()
 	var current int64
-	err = tx.QueryRow("SELECT version FROM habit_meta WHERE record_id=? AND archived_at IS NULL", id).Scan(&current)
+	err = tx.QueryRow("SELECT version FROM habit_meta WHERE record_id=? AND archived_at IS NULL AND deleted_at IS NULL", id).Scan(&current)
 	if err == sql.ErrNoRows || err == nil && current != version {
 		return fmt.Errorf("%w：习惯已变更，请保留输入并刷新后核对", tasks.ErrConflict)
 	}
@@ -81,13 +84,6 @@ func withHabitVersion(db *sql.DB, id, version int64, write func(*sql.Tx) error) 
 		return err
 	}
 	return tx.Commit()
-}
-
-func deleteHabitVersion(db *sql.DB, id, version int64) error {
-	return withHabitVersion(db, id, version, func(tx *sql.Tx) error {
-		_, err := tx.Exec("DELETE FROM records WHERE id=? AND kind='habit'", id)
-		return err
-	})
 }
 
 type recordWriter interface {
@@ -105,9 +101,12 @@ func writeRecord(db recordWriter, r *Record) error {
  WHERE kind=? AND id=? AND NOT EXISTS (SELECT 1 FROM checks WHERE record=records.id AND date<?)`
 	args = append(args, r.ID, r.Date)
 	if r.Kind == "habit" {
-		query += ` AND NOT EXISTS(SELECT 1 FROM habit_meta WHERE record_id=records.id AND archived_at IS NOT NULL)
-			AND NOT EXISTS(SELECT 1 FROM habit_entries WHERE record_id=records.id AND date<?)`
-		args = append(args, r.Date)
+		query += ` AND NOT EXISTS(SELECT 1 FROM habit_meta WHERE record_id=records.id AND (archived_at IS NOT NULL OR deleted_at IS NOT NULL OR end_date!=''))
+			AND NOT EXISTS(SELECT 1 FROM habit_goals WHERE record_id=records.id AND record_type!='')
+			AND NOT EXISTS(SELECT 1 FROM habit_health_links WHERE record_id=records.id)
+			AND NOT EXISTS(SELECT 1 FROM habit_entries WHERE record_id=records.id AND date<?)
+			AND NOT EXISTS(SELECT 1 FROM habit_events WHERE record_id=records.id AND date<? AND revoked_at IS NULL)`
+		args = append(args, r.Date, r.Date)
 	}
 	result, e := db.Exec(query, args...)
 	if e != nil {
@@ -144,7 +143,7 @@ func Mark(db *sql.DB, id int64, date string, done bool) error {
 			return tasks.ErrNotFound
 		}
 	case "med":
-		_, e = tx.Exec("UPDATE records SET done=?,updated=? WHERE id=?", done, time.Now().Unix(), id)
+		e = markMedicine(tx, id, done)
 	default:
 		return errors.New("该记录无需打卡")
 	}

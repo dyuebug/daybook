@@ -27,6 +27,7 @@ function request(path, body, { pair, signal } = {}) {
   return fetch('/api/' + path, {
     method: body ? 'POST' : 'GET',
     keepalive:
+      (path === 'health' && body?.action === 'drink') ||
       (path === 'save' && body.kind === 'water' && !body.body) ||
       (path === 'knowledge/recent/visit' && body?.position !== undefined),
     headers,

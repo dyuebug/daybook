@@ -297,7 +297,7 @@ export function createHabits(host,{store,signal,layer,toast,openTask}) {
         if (confirm('取消 '+data.date+' 的全部打卡及备注？')) return write(action,h)
         return
       case 'delete':
-        if (confirm('永久删除「'+h.name+'」及所有打卡记录？此操作无法撤销。')) return write(action,h)
+        if (confirm('删除「'+h.name+'」？打卡历史会保留。')) return write(action,h)
         return
       case 'up':
       case 'down':

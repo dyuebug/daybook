@@ -33,13 +33,14 @@ type alertItem struct {
 }
 
 type alertPage struct {
-	Habits   []HabitNotice `json:"habits,omitempty"`
-	Focus    *FocusArrival `json:"focus,omitempty"`
-	Items    []alertItem   `json:"items"`
-	Instance string        `json:"instance"`
-	Version  int64         `json:"version"`
-	Timezone string        `json:"timezone"`
-	NowUnix  int64         `json:"nowUnix"`
+	Medicines []medicineNotice `json:"medicines,omitempty"`
+	Habits    []HabitNotice    `json:"habits,omitempty"`
+	Focus     *FocusArrival    `json:"focus,omitempty"`
+	Items     []alertItem      `json:"items"`
+	Instance  string           `json:"instance"`
+	Version   int64            `json:"version"`
+	Timezone  string           `json:"timezone"`
+	NowUnix   int64            `json:"nowUnix"`
 }
 
 func (a alertItem) group() int {
@@ -146,6 +147,9 @@ func alertGet(db *sql.DB, id int64, unreadOnly bool) (any, error) {
 		}
 		if id == 0 {
 			page.Habits, err = HabitNotices(tx)
+			if err == nil {
+				page.Medicines, err = medicineNotices(tx, time.Unix(page.NowUnix, 0).In(loc))
+			}
 		}
 		return page, err
 	})

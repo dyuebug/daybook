@@ -40,8 +40,9 @@ func TestHabitWeeklyChannelNeedsFullGoal(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if calls != 1 {
-		t.Fatalf("只应提醒未达标的周目标一次，实际 %d 次", calls)
+	notices, err := tasks.HabitNotices(a.DB)
+	if err != nil || calls != 0 || len(notices) != 1 {
+		t.Fatalf("周目标只应有一条站内提醒，外部 %d，站内 %v，错误 %v", calls, notices, err)
 	}
 }
 

@@ -13,7 +13,9 @@ import (
 
 // 共用投影让旧首页和搜索读取新账库。手续费、利息和退款只按其收支影响展示。
 func recordSource(db *sql.DB) string {
-	const visible = "(kind!='task' OR " + tasks.VisibleRecordsSQL + ")"
+	const visible = "(kind!='task' OR " + tasks.VisibleRecordsSQL + `) AND kind!='health'
+ AND (kind!='habit' OR NOT EXISTS(SELECT 1 FROM habit_meta hm WHERE hm.record_id=records.id AND hm.deleted_at IS NOT NULL))
+ AND (kind NOT IN ('water','weight','med','sport') OR NOT EXISTS(SELECT 1 FROM health_details hd WHERE hd.record_id=records.id AND hd.deleted_at IS NOT NULL))`
 	if !finance.Ready(db) {
 		return "(SELECT *,0 AS financeID,CAST(round(amount*100) AS INTEGER) AS minor FROM records WHERE " + visible + ")"
 	}
@@ -64,7 +66,7 @@ func list(db *sql.DB, f Filter, direction, tag string) ([]Record, error) {
  coalesce(m.created,0),coalesce(m.version,0),m.pinned,CASE WHEN kind='note' THEN coalesce(m.folder_id,0) END,
  coalesce(tm.version,0),
  CASE WHEN kind='habit' THEN EXISTS(SELECT 1 FROM habit_goals g WHERE g.record_id=id
- AND (g.kind!='daily' OR g.target!=1000)) OR EXISTS(SELECT 1 FROM habit_entries h WHERE h.record_id=id
+ AND (g.kind!='daily' OR g.target!=1000 OR g.record_type!='')) OR EXISTS(SELECT 1 FROM habit_health_links l WHERE l.record_id=id) OR EXISTS(SELECT 1 FROM habit_special_days d WHERE d.record_id=id AND d.date=?1) OR EXISTS(SELECT 1 FROM habit_entries h WHERE h.record_id=id
  AND h.date=?1 AND (h.amount!=1000 OR h.note!='')) ELSE 0 END,
  CASE WHEN kind='habit' THEN coalesce((SELECT version FROM habit_meta WHERE record_id=id),0) ELSE 0 END
  FROM ` + source + ` LEFT JOIN note_meta m ON m.record_id=id AND kind='note'

@@ -58,15 +58,12 @@ func ServeFeed(db *sql.DB, w http.ResponseWriter, r *http.Request) {
 // 先关闭游标再写网络，避免慢客户端长期占用唯一的数据库连接。
 func calendarBatch(ctx context.Context, db *sql.DB, after, last int64, taskLoc *time.Location) ([]Event, int64, error) {
 	const size = 128
-	// 订阅链接可能分享给第三方，不发布账目及其发生时间。
+	// 订阅链接可能分享给第三方，不发布账目、习惯、健康记录及其发生时间。
 	rows, err := db.QueryContext(ctx, `SELECT id,kind,title,date,time,updated,done FROM records
- WHERE id>? AND id<=? AND kind NOT IN ('expense','income')
+ WHERE id>? AND id<=? AND kind NOT IN ('expense','income','habit','health','med','water','weight','sport')
  AND (kind!='task' OR (date!='' AND `+tasks.VisibleRecordsSQL+`))
- AND (kind!='habit' OR (EXISTS(SELECT 1 FROM habit_meta h WHERE h.record_id=records.id AND h.archived_at IS NULL)
- AND (SELECT g.kind FROM habit_goals g WHERE g.record_id=records.id AND g.effective<=?
- ORDER BY g.effective DESC LIMIT 1) NOT IN ('weekly','weekdays')))
  AND NOT EXISTS(SELECT 1 FROM countdown_meta WHERE record_id=records.id AND archived=1)
- ORDER BY id LIMIT ?`, after, last, time.Now().In(taskLoc).Format(time.DateOnly), size)
+ ORDER BY id LIMIT ?`, after, last, size)
 	if err != nil {
 		return nil, after, err
 	}
@@ -80,7 +77,7 @@ func calendarBatch(ctx context.Context, db *sql.DB, after, last int64, taskLoc *
 		if err = rows.Scan(&after, &kind, &e.Title, &e.Date, &e.Time, &stamp, &done); err != nil {
 			return nil, after, err
 		}
-		if (kind == "task" || kind == "habit") && e.Time != "" {
+		if kind == "task" && e.Time != "" {
 			e.instant, err = tasks.TimePoint(e.Date, e.Time, taskLoc)
 			if err != nil {
 				// 切换时区后，旧时刻可能落入夏令时缺口。跳过该项，不截断后续事件。
@@ -89,7 +86,6 @@ func calendarBatch(ctx context.Context, db *sql.DB, after, last int64, taskLoc *
 		}
 		e.ID = kind + "-" + strconv.FormatInt(after, 10)
 		e.Updated = time.Unix(stamp, 0)
-		e.Daily = kind == "habit"
 		e.Title = records.PublicTitle(kind, e.Title, "记录")
 		if done {
 			e.Title = "✓ " + e.Title

@@ -96,7 +96,7 @@ func TestTaskLegacyMigration(t *testing.T) {
 		t.Cleanup(func() { db.Close() })
 		taskCount(t, db, "SELECT count(*) FROM (SELECT * FROM expected_records EXCEPT SELECT * FROM records)", 0)
 		taskCount(t, db, "SELECT count(*) FROM (SELECT * FROM records EXCEPT SELECT * FROM expected_records)", 0)
-		taskCount(t, db, "SELECT count(*) FROM task_migrations", 7)
+		taskCount(t, db, "SELECT count(*) FROM task_migrations", 8)
 		taskCount(t, db, "SELECT count(*) FROM task_meta", 5)
 		taskCount(t, db, `SELECT count(*) FROM records r JOIN task_meta m ON m.record_id=r.id
 			WHERE r.kind='task' AND m.list_id=1 AND m.created_at IS NULL AND m.completed_at IS NULL
@@ -142,11 +142,11 @@ func TestTaskMigrationRollback(t *testing.T) {
 		t.Fatal(err)
 	}
 	taskCount(t, db, "SELECT count(*) FROM task_meta WHERE record_id=42", 1)
-	taskSQL(t, db, "INSERT INTO task_migrations VALUES(8,unixepoch())")
+	taskSQL(t, db, "INSERT INTO task_migrations VALUES(9,unixepoch())")
 	if err := initRecordMetadata(db); err == nil {
 		t.Fatal("不应接受未来版本")
 	}
-	taskCount(t, db, "SELECT max(version) FROM task_migrations", 8)
+	taskCount(t, db, "SELECT max(version) FROM task_migrations", 9)
 }
 
 func TestTaskV7HabitHistoryAndRollback(t *testing.T) {
@@ -173,7 +173,7 @@ func TestTaskV7HabitHistoryAndRollback(t *testing.T) {
 		if err := initRecordMetadata(db); err != nil {
 			t.Fatal(err)
 		}
-		taskCount(t, db, "SELECT count(*) FROM task_migrations", 7)
+		taskCount(t, db, "SELECT count(*) FROM task_migrations", 8)
 		taskCount(t, db, "SELECT count(*) FROM habit_entries WHERE record_id=91 AND amount=1000 AND updated IS NULL AND date IN ('2024-02-29','2024-03-01')", 2)
 		taskCount(t, db, "SELECT count(*) FROM records WHERE id=91 AND title='晨读' AND body='笔记' AND remind=1", 1)
 		taskCount(t, db, "SELECT count(*) FROM focus_sessions", 0)
@@ -205,7 +205,7 @@ func TestTaskV2Upgrade(t *testing.T) {
 		if err := initRecordMetadata(db); err != nil {
 			t.Fatal(err)
 		}
-		taskCount(t, db, "SELECT count(*) FROM task_migrations", 7)
+		taskCount(t, db, "SELECT count(*) FROM task_migrations", 8)
 		taskCount(t, db, "SELECT count(*) FROM task_meta WHERE record_id=91 AND version=7 AND status='doing' AND due_time='12:00'", 1)
 		taskCount(t, db, "SELECT count(*) FROM task_tag_links WHERE record_id=91", 1)
 		got := Pref(db, "tasks.instance")
@@ -241,7 +241,7 @@ func TestTaskV3Upgrade(t *testing.T) {
 		if err = initRecordMetadata(db); err != nil {
 			t.Fatal(err)
 		}
-		taskCount(t, db, "SELECT count(*) FROM task_migrations", 7)
+		taskCount(t, db, "SELECT count(*) FROM task_migrations", 8)
 		taskCount(t, db, "SELECT count(*) FROM task_requests WHERE request_id='saved' AND result_id=55 AND result_version=4", 1)
 		taskCount(t, db, "SELECT count(*) FROM task_meta WHERE record_id=55 AND deleted_at=789 AND version=4", 1)
 		taskCount(t, db, "SELECT count(*) FROM task_tag_links WHERE record_id=55", 1)
@@ -274,7 +274,7 @@ func TestTaskV5Upgrade(t *testing.T) {
 		if err = initRecordMetadata(db); err != nil {
 			t.Fatal(err)
 		}
-		taskCount(t, db, "SELECT count(*) FROM task_migrations", 7)
+		taskCount(t, db, "SELECT count(*) FROM task_migrations", 8)
 		taskCount(t, db, "SELECT count(*) FROM task_meta WHERE record_id=82 AND due_date='2024-02-29' AND status='done' AND series_id IS NULL", 1)
 		taskCount(t, db, "SELECT count(*) FROM records WHERE id=82 AND remind=1 AND done=1 AND body='正文'", 1)
 		taskCount(t, db, "SELECT count(*) FROM deliveries WHERE record=82 AND state='sent'", 1)
@@ -287,6 +287,7 @@ func TestTaskIncompleteSchema(t *testing.T) {
 	for _, damage := range []string{
 		"DROP TRIGGER task_created", "DROP INDEX task_by_parent", "DROP TRIGGER task_alerts_lifecycle",
 		"DROP INDEX task_alerts_due", "DROP INDEX task_series_head", "DROP INDEX task_alerts_by_record",
+		"DROP INDEX habit_events_day", "DROP VIEW habit_special_days", "DROP TRIGGER habit_health_update",
 	} {
 		t.Run(damage, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "incomplete.db")

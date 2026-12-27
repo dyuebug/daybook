@@ -57,9 +57,13 @@ func ValidDate(s string) bool {
 }
 
 func (r *Record) validateAt(clockDay string, location *time.Location) error {
+	return r.validateFields(clockDay, location, false)
+}
+
+func (r *Record) validateFields(clockDay string, location *time.Location, extendedHealth bool) error {
 	r.Title = strings.TrimSpace(r.Title)
 	undatedTask := r.Kind == "task" && r.Date == "" && r.Time == "" && !r.Remind
-	if kinds[r.Kind] == "" || (!undatedTask && !ValidDate(r.Date)) {
+	if (kinds[r.Kind] == "" && !(extendedHealth && r.Kind == "health")) || (!undatedTask && !ValidDate(r.Date)) {
 		return errors.New("类别或日期无效")
 	}
 	// 任务在 SaveLegacy 事务中读取个人时区并验证时刻，避免受电脑时区的夏令时影响。

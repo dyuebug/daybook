@@ -66,8 +66,10 @@ export function editor(k, r = {}) {
   contents += `<label>备注<textarea rows="2" name="body" maxlength="18000">${esc(r.body)}</textarea></label>`
   if (['task', 'habit', 'med'].includes(k))
     contents +=
-      check('remind', '到时发送通知', r.remind) +
-      '<small>需在设置中连接渠道。已完成或已打卡的项目不再提醒。</small>'
+      check('remind', k === 'task' ? '到时发送通知' : '到时站内提醒', r.remind) +
+      (k === 'task'
+        ? '<small>需在设置中连接渠道。已完成的项目不再提醒。</small>'
+        : '<small>请保持页面打开。仅站内提醒，不发送到外部渠道。</small>')
   return dialog(
     (r.id ? '编辑' : '新增') + label(k),
     contents,
@@ -92,7 +94,7 @@ export async function saveRecord(editing, v, update, active = () => true) {
   if (k === 'task' && !rec.date && (rec.time || rec.remind)) throw new Error('请先选择任务日期')
   if (rec.remind && !rec.time) throw new Error('请为提醒选择时间')
   if (rec.remind && rec.done && k === 'med') throw new Error('项目已完成，请取消提醒或取消完成状态')
-  if (rec.remind && s.local) {
+  if (rec.remind && k === 'task' && s.local) {
     const { channels } = await api('settings')
     if (!active()) return
     if (!Object.keys(channels).length && !confirm('尚未连接通知渠道。先保存记录，稍后去设置中连接？')) return

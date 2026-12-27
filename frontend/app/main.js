@@ -11,6 +11,7 @@ import { saveSettings, settingsAction, tests } from '../pages/settings/channels.
 import { closeBinding, error, modal, show, toast } from './dialog.js'
 import { activeCounts, activeNotebook, go, navigate, render } from './navigation.js'
 import { countEvents } from '../pages/countdown/api.js'
+import { requestId } from '../pages/tasks/drafts.js'
 import { startNotices } from '../pages/tasks/notices.js'
 import { bookAction, canLeave, changeMonth, dirty, edited, financialForm, ledgerAction, ledgerSubmit, openMoney } from '../pages/ledger/ledger.js'
 
@@ -53,7 +54,7 @@ async function update(path, body, msg) {
   try {
     await refreshRecords()
   } catch (e) {
-    if (e.message === 'PAIR' || (path !== 'save' && path !== 'check' && path !== 'delete')) throw e
+    if (e.message === 'PAIR' || (path !== 'save' && path !== 'check' && path !== 'delete' && path !== 'health')) throw e
     toast(msg + '，列表刷新失败，请重新加载页面')
     return
   }
@@ -91,6 +92,22 @@ function openEditor(k, r = {}) {
   if (k === 'task') modal.querySelector('#editor').dataset.task = ''
   if (k === 'habit') modal.querySelector('#editor').dataset.habit = ''
 }
+let waterBusy = false, pendingWater
+async function quickWater() {
+  if (waterBusy) return
+  if (pendingWater?.instance !== s.instance) pendingWater = null
+  if (pendingWater && !confirm('上次饮水记录结果未知。按原请求核对 '+pendingWater.date+' 的 250 mL？本次不会再加一杯。')) return
+  pendingWater ??= {action:'drink',instance:s.instance,requestId:requestId(),date:s.day,amount:250}
+  waterBusy = true
+  try {
+    await update('health', pendingWater, '已记录 250 mL')
+    pendingWater = null
+  } catch (e) {
+    if (e.status && e.status < 500) pendingWater = null
+    if (pendingWater && e.message !== 'PAIR') return toast('结果待核对，请再次点击饮水并按提示重试')
+    throw e
+  } finally { waterBusy = false }
+}
 async function action(act) {
   if (bookAction(act)) return ledgerAction(act)
   const [cmd, arg] = act.split(':')
@@ -122,7 +139,7 @@ async function action(act) {
       break
     case 'remove': {
       const original = modal.open && editing?.kind === 'habit' && editing.id === +arg ? editing : r
-      if (confirm(original.kind === 'habit' ? '确定删除习惯及其全部打卡历史？' : '确定删除这条记录？'))
+      if (confirm(original.kind === 'habit' ? '确定删除此习惯？打卡历史会保留。' : '确定删除这条记录？'))
         return update('delete', { id: original.id, taskVersion: original.taskVersion, habitVersion: original.habitVersion }, '记录已删除')
       break
     }
@@ -133,6 +150,7 @@ async function action(act) {
         r.done ? '已撤销' : r.kind === 'habit' ? '打卡成功' : '已完成',
       )
     case 'drink':
+      if (s.habitHealthVersion && s.instance) return quickWater()
       return update('save', { kind: 'water', title: '喝水', amount: 250, date: s.day }, '已记录 250 mL')
     case 'template':
       return update('save', { kind: 'habit', date: s.day, title: templates[+arg] }, '已添加每日习惯')

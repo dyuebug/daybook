@@ -74,12 +74,12 @@ func DeleteRecord(db *sql.DB, id int64) error {
 			if money {
 				return ErrMigration
 			}
-			_, e := tx.Exec("DELETE FROM records WHERE id=? AND kind!='task'", id)
+			_, e := tx.Exec("DELETE FROM records WHERE id=? AND kind NOT IN ('task','habit','health','med','water','weight','sport')", id)
 			return e
 		}
 		tid, e := recordID(tx, id)
 		if e == sql.ErrNoRows {
-			_, e = tx.Exec("DELETE FROM records WHERE id=? AND kind NOT IN ('income','expense','task')", id)
+			_, e = tx.Exec("DELETE FROM records WHERE id=? AND kind NOT IN ('income','expense','task','habit','health','med','water','weight','sport')", id)
 			return e
 		}
 		if e != nil {

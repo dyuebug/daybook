@@ -53,7 +53,7 @@ export function settings(config, tests) {
   }
   return `<section><h2>每日饮水目标</h2><form id="goal">${field('goal', '目标（mL）', s.goal, 'number', 'min="1" max="50000" required')}<button class="primary">保存目标</button></form></section>
  <section id="assistant-models" aria-label="Agent 助手模型服务"></section>
- <section><h2>通知渠道</h2><p>提醒会发送到所有已配置的渠道。群成员可见待办、习惯和倒数日的标题，用药仅显示类别。<br>点击「发送测试消息」会立即向该渠道发送一条不含个人记录的消息。</p>
+ <section><h2>通知渠道</h2><p>群成员可见待办和倒数日的标题。习惯和用药仅站内提醒，请保持页面打开。<br>点击「发送测试消息」会立即向该渠道发送一条不含个人记录的消息。</p>
  ${Object.entries(channels)
    .map(([k, name]) =>
      channelRow(
@@ -66,7 +66,7 @@ export function settings(config, tests) {
      ),
    )
    .join('')}</section>
- <section><h2>全局 ICS 日历订阅</h2><p>使用日历客户端的「从网址订阅」功能。链接持有人可读取全部日程，健康和笔记仅显示类别。默认链接仅限本机，跨设备请替换为可访问的 HTTPS 服务地址。</p>
+ <section><h2>全局 ICS 日历订阅</h2><p>使用日历客户端的「从网址订阅」功能。订阅不含习惯与健康记录，笔记仅显示类别。默认链接仅限本机，跨设备请替换为可访问的 HTTPS 服务地址。</p>
  <div class="chips">${btn('copy:feed', icon('copy', 16) + '复制订阅链接', 'soft')}${btn('reset:feed', '重置链接', 'line')}</div></section>
  <section><h2>手机配对</h2><p>启用 HTTPS 访问后，在手机浏览器打开服务地址并粘贴配对码。重置会断开其他设备。</p>
  <div class="chips">${btn('copy:pair', icon('smartphone', 16) + '复制配对码', 'soft')}${btn('reset:pair', '重置配对码', 'line')}</div></section>`

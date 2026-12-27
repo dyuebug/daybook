@@ -67,6 +67,9 @@ var taskFocus string
 //go:embed migrations/009_record_habits.sql
 var taskHabits string
 
+//go:embed migrations/010_record_habit_health.sql
+var taskHabitHealth string
+
 // 任务独立编号，不占用全库 user_version。脚本与版本记录随外层事务一起提交。
 func migrateTasks(tx *sql.Tx) error {
 	if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS task_migrations(
@@ -77,13 +80,18 @@ func migrateTasks(tx *sql.Tx) error {
 	if err := tx.QueryRow("SELECT coalesce(max(version),0),count(*) FROM task_migrations").Scan(&version, &count); err != nil {
 		return err
 	}
-	scripts := []string{recordTasks, taskRequests, taskBatches, taskRepeat, taskAlerts, taskFocus, taskHabits}
+	scripts := []string{recordTasks, taskRequests, taskBatches, taskRepeat, taskAlerts, taskFocus, taskHabits, taskHabitHealth}
 	if version != count || version > len(scripts) {
 		return fmt.Errorf("不支持或不连续的任务数据库版本 %d", version)
 	}
 	for i := version; i < len(scripts); i++ {
 		if _, err := tx.Exec(scripts[i]); err != nil {
 			return fmt.Errorf("任务数据库升级到版本 %d 失败: %w", i+1, err)
+		}
+		if i+1 == 8 {
+			if err := verifyHabitHealthBackfill(tx); err != nil {
+				return err
+			}
 		}
 		if _, err := tx.Exec("INSERT INTO task_migrations(version,applied_at) VALUES(?,unixepoch())", i+1); err != nil {
 			return err
@@ -99,6 +107,22 @@ func migrateTasks(tx *sql.Tx) error {
 		 ('task_series','task_occurrences','task_alerts'))=3
 		AND (SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN
 		 ('focus_settings','focus_sessions','focus_segments','habit_meta','habit_goals','habit_entries','habit_pauses','habit_notices'))=8
+		AND (SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN
+		 ('habit_events','health_metrics','health_details','habit_health_links'))=4
+		AND (SELECT count(*) FROM sqlite_schema WHERE type='index' AND name IN
+		 ('habit_events_day','habit_events_special','habit_events_legacy','health_details_time','health_zero_date','habit_health_metric','habit_health_open'))=7
+		AND EXISTS(SELECT 1 FROM sqlite_schema WHERE type='view' AND name='habit_special_days')
+		AND (SELECT count(*) FROM sqlite_schema WHERE type='trigger' AND tbl_name='habit_health_links'
+		 AND name IN ('habit_health_insert','habit_health_update'))=2
+		AND (SELECT count(*) FROM pragma_table_info('habit_meta') WHERE name IN
+		 ('category','pinned','step','end_date','deleted_at'))=5
+		AND (SELECT count(*) FROM pragma_table_info('habit_goals') WHERE name IN
+		 ('direction','record_type','limit_value'))=3
+		AND (SELECT count(*) FROM pragma_table_info('health_metrics') WHERE name IN ('trend','sort_order'))=2
+		AND EXISTS(SELECT 1 FROM pragma_table_info('task_requests') WHERE name='health_effects')
+		AND EXISTS(SELECT 1 FROM pragma_table_info('habit_pauses') WHERE name='reason')
+		AND EXISTS(SELECT 1 FROM pragma_table_info('habit_events') WHERE name='note_set')
+		AND EXISTS(SELECT 1 FROM pragma_table_info('health_details') WHERE name='notice_read_version')
 		AND EXISTS(SELECT 1 FROM sqlite_schema WHERE type='index' AND name='focus_single_active' AND tbl_name='focus_sessions')
 		AND EXISTS(SELECT 1 FROM focus_settings WHERE id=1)
 		AND (SELECT count(*) FROM sqlite_schema WHERE type='trigger' AND name IN ('habit_created','habit_edited','habit_unlinked'))=3
@@ -201,4 +225,27 @@ func Query[T any](db Queryer, query string, scan func(*sql.Rows, *T) error, args
 		out = append(out, item)
 	}
 	return out, rows.Err()
+}
+
+// 只在 v8 首次回填时对账。后续改撤事件后，日投影与旧汇总允许不同。
+func verifyHabitHealthBackfill(tx *sql.Tx) error {
+	var ok bool
+	err := tx.QueryRow(`SELECT
+ (SELECT count(*) FROM habit_events)=(SELECT count(*) FROM habit_entries)
+ AND NOT EXISTS (SELECT 1 FROM habit_entries a WHERE NOT EXISTS
+    (SELECT 1 FROM habit_events e WHERE e.record_id=a.record_id AND e.date=a.date AND e.action='legacy_daily'
+     AND e.amount=a.amount AND e.note=a.note AND e.updated IS a.updated AND e.occurred_at IS NULL
+     AND e.timezone='' AND e.revoked_at IS NULL))
+ AND (SELECT count(*) FROM health_details)=(SELECT count(*) FROM records WHERE kind IN ('water','weight','sport','med'))
+ AND NOT EXISTS (SELECT 1 FROM health_details d LEFT JOIN records r ON r.id=d.record_id
+    WHERE r.id IS NULL OR r.kind!=d.metric OR r.kind NOT IN ('water','weight','sport','med')
+    OR d.measured_at IS NOT NULL OR d.timezone!='' OR d.deleted_at IS NOT NULL)
+ AND NOT EXISTS (SELECT 1 FROM habit_health_links)`).Scan(&ok)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("习惯或健康历史回填校验失败，已中止升级")
+	}
+	return nil
 }

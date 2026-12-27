@@ -128,7 +128,10 @@ func TestLegacyTaskCrossDayTimezone(t *testing.T) {
 	testutil.Save(t, a.db, Record{Kind: "task", Title: "全天任务", Date: "2026-03-01"})
 	testutil.Save(t, a.db, Record{Kind: "med", Title: "用药", Date: "2026-03-02", Time: "00:06", Remind: true})
 	body := testutil.Request(t, a.routes(), "/calendar/"+storage.Pref(a.db, "feed")+".ics", "", 200).Body.String()
-	for _, line := range []string{"DTSTART:20260302T000500Z", "DTSTART;VALUE=DATE:20260301", "DTSTART:20260302T000600Z"} {
+	if strings.Contains(body, "DTSTART:20260302T000600Z") {
+		t.Fatal("订阅不应包含用药时刻")
+	}
+	for _, line := range []string{"DTSTART:20260302T000500Z", "DTSTART;VALUE=DATE:20260301"} {
 		if !strings.Contains(body, line) {
 			t.Fatalf("跨日订阅缺少 %s: %s", line, body)
 		}
@@ -143,14 +146,14 @@ func TestLegacyTaskCrossDayTimezone(t *testing.T) {
 		delay time.Duration
 		want  int
 	}{
-		{-8 * time.Hour, 0}, {-time.Minute, 0}, {2 * time.Minute, 2}, {3 * time.Minute, 2},
+		{-8 * time.Hour, 0}, {-time.Minute, 0}, {2 * time.Minute, 1}, {3 * time.Minute, 1},
 	} {
 		if err := a.reminders.Dispatch(now.Add(step.delay), send); err != nil || len(sent) != step.want {
 			t.Fatalf("跨日调度 %s: %v %v", step.delay, sent, err)
 		}
 	}
 	all := strings.Join(sent, " ")
-	if !strings.Contains(all, "16:05 待办") || !strings.Contains(all, "00:06 用药") {
+	if !strings.Contains(all, "16:05 待办") || strings.Contains(all, "用药") {
 		t.Fatalf("跨日提醒类别或时间错误: %v", sent)
 	}
 }

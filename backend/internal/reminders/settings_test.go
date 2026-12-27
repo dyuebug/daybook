@@ -23,10 +23,10 @@ func TestQQReminder(t *testing.T) {
 		t.Fatal("unexpected QQ status or credentials exposed")
 	}
 	now := time.Date(2024, 3, 1, 12, 0, 0, 0, time.Local)
-	testutil.Save(t, a.DB, records.Record{Kind: "med", Date: "2024-03-01", Time: "12:00", Remind: true, Title: "私密药名"})
+	testutil.Save(t, a.DB, records.Record{Kind: "task", Date: "2024-03-01", Time: "12:00", Remind: true, Title: "测试事项"})
 	calls := 0
 	send := func(_ context.Context, kind string, c notify.Config, msg string) error {
-		if kind != "qq" || c.AppID != "123456" || c.Target != "group" || c.Secret != "example-key" || c.OpenID != "example-group" || msg != "日序提醒 | 12:00 用药" {
+		if kind != "qq" || c.AppID != "123456" || c.Target != "group" || c.Secret != "example-key" || c.OpenID != "example-group" || msg != "日序提醒 | 12:00 待办 · 测试事项" {
 			t.Fatal("unexpected QQ reminder or config")
 		}
 		calls++

@@ -7,13 +7,20 @@ import (
 )
 
 type habitDay struct {
-	Date     string    `json:"date"`
-	Planned  bool      `json:"planned"`
-	Amount   float64   `json:"amount"`
-	Progress float64   `json:"progress"`
-	Note     string    `json:"note"`
-	Done     bool      `json:"done"`
-	Goal     habitGoal `json:"goal"`
+	Date             string    `json:"date"`
+	Planned          bool      `json:"planned"`
+	Amount           float64   `json:"amount"`
+	Progress         float64   `json:"progress"`
+	Note             string    `json:"note"`
+	Done             bool      `json:"done"`
+	Goal             habitGoal `json:"goal"`
+	Recorded         bool      `json:"recorded"`
+	State            string    `json:"state"`
+	Completion       float64   `json:"completion"`
+	PeriodCompletion float64   `json:"periodCompletion"`
+	PeriodDone       bool      `json:"periodDone"`
+	Closed           bool      `json:"closed"`
+	Transition       bool      `json:"transition,omitempty"`
 }
 type habitStats struct {
 	Streak      int     `json:"streak"`
@@ -37,26 +44,90 @@ func (h *habit) goalAt(date string) habitGoal {
 	return h.goals[i].habitGoal
 }
 
-func (h *habit) planned(date string, g habitGoal) bool {
+// 空状态代表排期内。写入校验只看排期，以便能重新编辑一个已跳过的日期。
+func (h *habit) outsidePlan(date string, g habitGoal) string {
 	if date < h.StartDate {
-		return false
+		return "before_start"
+	}
+	if h.EndDate != "" && date > h.EndDate {
+		return "ended"
 	}
 	for _, p := range h.pauses {
 		if p.since <= date && (p.until == "" || date < p.until) {
-			return false
+			return "paused"
 		}
 	}
-	return g.Kind != "weekdays" || slices.Contains(g.Weekdays, habitWeekday(habitDate(date)))
+	if g.Kind == "weekdays" && !slices.Contains(g.Weekdays, habitWeekday(habitDate(date))) {
+		return "non_plan"
+	}
+	return ""
 }
+
+func (h *habit) planned(date string, g habitGoal) bool {
+	return h.outsidePlan(date, g) == ""
+}
+
+func (g habitGoal) met(amount int64, recorded bool) bool {
+	if g.limited() {
+		return recorded && amount <= habitUnits(g.Target)
+	}
+	return amount > 0 && amount >= habitUnits(g.Target)
+}
+
+func (g habitGoal) completion(amount int64, recorded bool) float64 {
+	if g.met(amount, recorded) {
+		return 1
+	}
+	if g.limited() || habitUnits(g.Target) <= 0 {
+		return 0
+	}
+	return float64(amount) / float64(habitUnits(g.Target))
+}
+
 func (h *habit) day(date string) habitDay {
-	e := h.entries[date]
+	e, exists := h.entries[date]
 	g := h.goalAt(date)
-	planned := h.planned(date, g)
+	d := habitDay{Date: date, Goal: g, Amount: float64(e.amount) / 1000, Note: e.note, Recorded: exists && !e.skipped}
+	d.State = h.outsidePlan(date, g)
+	if h.today != "" && date > h.today {
+		d.State = "future"
+	}
+	if d.State != "" {
+		return d
+	}
+	if e.skipped {
+		d.State = "skipped"
+		return d
+	}
+	d.Planned = true
+	d.Closed = date < h.today
 	progress := e.amount
 	if g.Kind == "weekly" {
-		progress = h.weeks[habitISO(habitMonday(habitDate(date)))]
+		monday := habitMonday(habitDate(date))
+		progress = h.weeks[habitISO(monday)]
+		sunday := habitISO(monday.AddDate(0, 0, 6))
+		d.Closed = sunday < h.today
+		d.Transition = h.StartDate > habitISO(monday) || h.EndDate != "" && h.EndDate < sunday
 	}
-	return habitDay{date, planned, float64(e.amount) / 1000, float64(progress) / 1000, e.note, planned && progress >= habitUnits(g.Target), g}
+	// 保留旧 Done/Progress 的周累计语义。日格只根据当天贡献着色。
+	d.Progress = float64(progress) / 1000
+	d.PeriodDone = g.met(progress, d.Recorded)
+	d.Done = d.PeriodDone
+	d.Completion = g.completion(e.amount, d.Recorded)
+	d.PeriodCompletion = g.completion(progress, d.Recorded)
+	switch {
+	case !d.Recorded:
+		d.State = "unrecorded"
+	case g.Kind == "weekly" && e.amount > 0:
+		d.State = "contributed"
+	case d.Done:
+		d.State = "done"
+	case d.Completion > 0:
+		d.State = "partial"
+	default:
+		d.State = "failed"
+	}
+	return d
 }
 
 // 统计以所选日期所在周和月份为窗口。周目标按该周第一个有效计划日归月。
@@ -97,6 +168,9 @@ func (h *habit) stats(date, today string) habitStats {
 	lastWeek := ""
 	currentWeek := habitISO(habitMonday(habitDate(today)))
 	end := habitDate(today)
+	if h.EndDate != "" && h.EndDate < today {
+		end = habitDate(h.EndDate)
+	}
 	if h.Archived {
 		for _, p := range h.pauses {
 			if p.until == "" && p.since <= today {
@@ -106,11 +180,11 @@ func (h *habit) stats(date, today string) habitStats {
 	}
 	for d := habitDate(h.StartDate); !d.After(end); d = d.AddDate(0, 0, 1) {
 		key := habitISO(d)
-		goal := h.goalAt(key)
-		if !h.planned(key, goal) {
+		day := h.day(key)
+		goal := day.Goal
+		if !day.Planned {
 			continue
 		}
-		amount := h.entries[key].amount
 		closed := key < today
 		if goal.Kind == "weekly" {
 			week := habitISO(habitMonday(d))
@@ -118,10 +192,9 @@ func (h *habit) stats(date, today string) habitStats {
 				continue
 			}
 			lastWeek = week
-			amount = h.weeks[week]
 			closed = week < currentWeek
 		}
-		done := amount >= habitUnits(goal.Target)
+		done := day.Done
 		if key[:7] == date[:7] {
 			unit := "天"
 			if goal.Kind == "weekly" {
@@ -144,7 +217,7 @@ func (h *habit) stats(date, today string) habitStats {
 		if done {
 			out.Streak++
 			out.Longest = max(out.Streak, out.Longest)
-		} else if closed {
+		} else if closed && !day.Transition {
 			out.Streak = 0
 		}
 	}
@@ -162,7 +235,12 @@ func (h *habit) history(offset int) ([]habitDay, bool) {
 	days := []habitDay{}
 	end := min(len(keys), offset+50)
 	for i := offset; i < end; i++ {
-		days = append(days, h.day(keys[i]))
+		day := h.day(keys[i])
+		// 切换时区回退时，历史保留此前记录的原日结果，日历及统计仍排除未来日。
+		if day.State == "future" && day.Goal.Kind != "weekly" && day.Recorded {
+			day.Done = day.Goal.met(h.entries[day.Date].amount, true)
+		}
+		days = append(days, day)
 	}
 	return days, end < len(keys)
 }

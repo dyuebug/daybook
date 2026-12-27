@@ -128,7 +128,7 @@ func TestQQAssistantLifecycle(t *testing.T) {
 		checkSend := func(_ context.Context, kind string, c notify.Config, msg string) error {
 			want := notify.TestMessage
 			if calls == 2 {
-				want = "日序提醒 | 12:00 用药"
+				want = "日序提醒 | 12:00 待办 · 测试事项"
 			}
 			if kind != "qq" || c.AppID != "897654321" || c.Secret != "assistant-secret" || c.Target != target || c.OpenID != "assistant-target" || msg != want {
 				t.Fatal("incorrect assistant delivery")
@@ -162,7 +162,7 @@ func TestQQAssistantLifecycle(t *testing.T) {
 		checkAssistantState(t, a, true, true)
 		request(t, a, settings, `{"action":"test","kind":"qq"}`, 200)
 		now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.Local)
-		testutil.Save(t, a.DB, records.Record{Kind: "med", Title: "私密药名", Date: "2026-01-01", Time: "12:00", Remind: true})
+		testutil.Save(t, a.DB, records.Record{Kind: "task", Title: "测试事项", Date: "2026-01-01", Time: "12:00", Remind: true})
 		if err := a.Dispatch(now, checkSend); err != nil || calls != 3 {
 			t.Fatalf("assistant deliveries: %d, err=%v", calls, err)
 		}

@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
 
 	"daybook/backend/internal/finance"
 	"daybook/backend/internal/tasks"
@@ -23,6 +22,8 @@ func ServeHTTP(db *sql.DB, w http.ResponseWriter, r *http.Request) {
 	var result any
 	var err error
 	switch r.Method + " " + r.URL.Path {
+	case "GET /api/health", "POST /api/health":
+		result, err = healthHTTP(db, w, r)
 	case "GET /api/list":
 		f := Filter{Day: q.Get("day"), Kind: q.Get("kind"), Search: q.Get("q")}
 		if q.Has("offset") {
@@ -91,9 +92,6 @@ func ServeHTTP(db *sql.DB, w http.ResponseWriter, r *http.Request) {
 				}
 				rec.Version = *p.Version
 			}
-			if rec.Kind == "water" && rec.ID == 0 && rec.Time == "" {
-				rec.Time = time.Now().Format("15:04")
-			}
 			err = save(db, &rec, p.Tag == nil)
 			result = rec
 		}
@@ -134,7 +132,7 @@ func ServeHTTP(db *sql.DB, w http.ResponseWriter, r *http.Request) {
 				if p.TaskVersion != nil || p.Version != nil || *p.HabitVersion <= 0 {
 					err = tasks.ErrInvalid
 				} else {
-					err = deleteHabitVersion(db, p.ID, *p.HabitVersion)
+					err = tasks.SoftDeleteHabit(db, p.ID, *p.HabitVersion)
 				}
 			} else if p.TaskVersion != nil && p.Version != nil {
 				err = tasks.ErrInvalid
@@ -151,6 +149,19 @@ func ServeHTTP(db *sql.DB, w http.ResponseWriter, r *http.Request) {
 		webapi.Fail(w, 404, "接口不存在")
 		return
 	}
+	if r.URL.Path == "/api/health" {
+		switch {
+		case errors.Is(err, tasks.ErrNotFound):
+			webapi.Fail(w, http.StatusNotFound, "健康记录不存在")
+			return
+		case errors.Is(err, tasks.ErrConflict):
+			webapi.Fail(w, http.StatusConflict, "健康记录、关联习惯或请求已变更，请刷新后核对")
+			return
+		case err == tasks.ErrInvalid:
+			webapi.Fail(w, http.StatusBadRequest, "健康记录或查询参数无效")
+			return
+		}
+	}
 	if errors.Is(err, errNoteConflict) || errors.Is(err, tasks.ErrConflict) {
 		webapi.Fail(w, http.StatusConflict, err.Error())
 		return
@@ -165,6 +176,19 @@ func ServeHTTP(db *sql.DB, w http.ResponseWriter, r *http.Request) {
 
 func deleteLegacyRecord(db *sql.DB, id int64) error {
 	if id > 0 && id <= finance.RecordOffset {
+		var kind string
+		if err := db.QueryRow("SELECT kind FROM records WHERE id=?", id).Scan(&kind); err != nil && err != sql.ErrNoRows {
+			return err
+		}
+		if kind == "habit" {
+			return tasks.SoftDeleteHabit(db, id, 0)
+		}
+		if kind == "health" {
+			return tasks.ErrConflict // 扩展测量必须校验版本
+		}
+		if legacyHealthKind(kind) {
+			return deleteLegacyHealth(db, id)
+		}
 		// 已软删除的待办也由任务模块处理，禁止再次删除时落入物理删除分支。
 		if handled, err := tasks.DeleteLegacy(db, id); handled || err != nil {
 			return err

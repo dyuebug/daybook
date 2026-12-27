@@ -75,8 +75,8 @@ func TestAccessAndCalendar(t *testing.T) {
 	w := testutil.Request(t, remote.routes(), feed, "", 200, "X-Daybook", "")
 	s := w.Body.String()
 	if !strings.HasPrefix(w.Header().Get("Content-Type"), "text/calendar") ||
-		!strings.Contains(s, "RRULE:FREQ=DAILY") || !strings.Contains(s, "散步") ||
-		strings.Count(s, "BEGIN:VEVENT") != 3 || strings.Contains(s, "药品名称") || strings.Contains(s, "私密") {
+		strings.Contains(s, "RRULE:FREQ=DAILY") || strings.Contains(s, "散步") || strings.Contains(s, "UID:med-") ||
+		strings.Count(s, "BEGIN:VEVENT") != 1 || strings.Contains(s, "药品名称") || strings.Contains(s, "私密") {
 		t.Fatal("unexpected calendar contents")
 	}
 	testutil.Request(t, a.routes(), "/api/settings", `{"action":"feed"}`, 200)
@@ -88,7 +88,7 @@ func TestCalendarBatches(t *testing.T) {
 	a := testApp(t)
 	_, err := a.db.Exec(`WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i<300)
  INSERT INTO records(kind,title,date,time,body,tag,amount,distance,kcal,done,remind,updated)
- SELECT 'water','喝水','2024-03-01','12:00','','',250,0,0,0,0,0 FROM seq`)
+ SELECT 'note','笔记','2024-03-01','12:00','','',250,0,0,0,0,0 FROM seq`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +98,7 @@ func TestCalendarBatches(t *testing.T) {
 		t.Fatal("incomplete calendar")
 	}
 	for i := 1; i <= 300; i++ {
-		if strings.Count(body, fmt.Sprintf("UID:water-%d@daybook.local\r\n", i)) != 1 {
+		if strings.Count(body, fmt.Sprintf("UID:note-%d@daybook.local\r\n", i)) != 1 {
 			t.Fatalf("missing or duplicate event %d", i)
 		}
 	}

@@ -8,39 +8,45 @@ import (
 )
 
 // 复盘仅输出聚合事实，不序列化统计页面的明细、名称或备注。
-func aiReview(tx *sql.Tx, now time.Time, period string) (string, error) {
+type reviewText struct {
+	local    string
+	external string
+}
+
+func aiReview(tx *sql.Tx, now time.Time, period string) (reviewText, error) {
 	switch period {
 	case "today", "yesterday", "week", "month":
 	default:
-		return "", ErrInvalid
+		return reviewText{}, ErrInvalid
 	}
 	loc, err := Location(tx)
 	if err != nil {
-		return "", err
+		return reviewText{}, err
 	}
 	w, err := insightPeriod(now.In(loc), period, "", "")
 	if err != nil {
-		return "", err
+		return reviewText{}, err
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "统计区间 %s 至 %s（个人时区）\n", habitISO(w.Start), habitISO(w.End.Add(-time.Second)))
 	if err = aiReviewTasks(tx, w, &b); err != nil {
-		return "", err
+		return reviewText{}, err
 	}
 	var sessions, seconds int64
 	err = tx.QueryRow(insightFocusSpans+`SELECT count(DISTINCT sid), coalesce(sum(b-a),0) FROM parts`,
 		w.Start.Unix(), min(w.Now.Unix(), w.End.Unix())).Scan(&sessions, &seconds)
 	if err != nil {
-		return "", err
+		return reviewText{}, err
 	}
 	if sessions == 0 {
 		b.WriteString("本期无有效专注记录，数据不足。\n")
 	} else {
 		fmt.Fprintf(&b, "本期有效专注 %d 次，共 %d 分 %d 秒。\n", sessions, seconds/60, seconds%60)
 	}
+	external := b.String()
 	habits, err := habitInsights(tx, w, false)
 	if err != nil {
-		return "", err
+		return reviewText{}, err
 	}
 	switch {
 	case period == "today" && habits.TodayPlanned == 0:
@@ -52,7 +58,7 @@ func aiReview(tx *sql.Tx, now time.Time, period string) (string, error) {
 	default:
 		fmt.Fprintf(&b, "本期习惯目标达成 %d/%d，周目标按首个计划日归属。", habits.Done, habits.Planned)
 	}
-	return b.String(), nil
+	return reviewText{local: b.String(), external: external}, nil
 }
 
 func aiReviewTasks(tx *sql.Tx, w insightWindow, b *strings.Builder) error {

@@ -16,10 +16,12 @@ import (
 const firstHabitGoal = "0001-01-01"
 
 type habitGoal struct {
-	Kind     string  `json:"kind"`
-	Target   float64 `json:"target"`
-	Unit     string  `json:"unit"`
-	Weekdays []int   `json:"weekdays"`
+	Kind       string  `json:"kind"`
+	Target     float64 `json:"target"`
+	Unit       string  `json:"unit"`
+	Weekdays   []int   `json:"weekdays"`
+	Direction  string  `json:"direction,omitempty"`
+	RecordType string  `json:"recordType,omitempty"`
 }
 type habitReminder struct {
 	Time     string `json:"time"`
@@ -34,16 +36,23 @@ type habitDef struct {
 	TaskID      int64           `json:"taskId"`
 	Goal        habitGoal       `json:"goal"`
 	Reminders   []habitReminder `json:"reminders"`
+	Category    string          `json:"category,omitempty"`
+	Pinned      bool            `json:"pinned,omitempty"`
+	Step        float64         `json:"step,omitempty"`
+	EndDate     string          `json:"endDate,omitempty"`
 }
 type habit struct {
 	habitDef
 	ID       int64       `json:"id"`
 	Version  int64       `json:"version"`
 	Archived bool        `json:"archived"`
+	Paused   bool        `json:"paused"`
+	Deleted  bool        `json:"deleted,omitempty"`
 	GoalFrom string      `json:"goalFrom"`
 	Day      habitDay    `json:"day"`
 	Stats    *habitStats `json:"stats,omitempty"`
 	order    int64
+	today    string
 	goals    []habitPlan
 	entries  map[string]habitEntry
 	weeks    map[string]int64
@@ -55,8 +64,9 @@ type habitPlan struct {
 }
 type habitPause struct{ since, until string }
 type habitEntry struct {
-	amount int64
-	note   string
+	amount  int64
+	note    string
+	skipped bool
 }
 
 var habitIcon = regexp.MustCompile("^[a-z][a-z0-9-]{0,47}$")
@@ -66,6 +76,52 @@ func habitInvalid(text string) error { return fmt.Errorf("%w：%s", ErrInvalid, 
 func habitUnits(n float64) int64     { return int64(math.Round(n * 1000)) }
 func validHabitValue(n float64, kind string) bool {
 	return n >= 0 && n <= 999999 && float64(habitUnits(n))/1000 == n && (kind == "quantity" || math.Trunc(n) == n)
+}
+
+func (g habitGoal) limited() bool {
+	return g.RecordType == "limit" || g.RecordType == "quit"
+}
+
+// 旧版本的 kind 同时决定计量精度和执行周期，新类型允许指定星期的小数数量。
+func (g habitGoal) validAmount(n float64) bool {
+	switch {
+	case g.RecordType == "boolean":
+		return n == 0 || n == 1
+	case g.RecordType == "" || g.Kind == "weekly":
+		return validHabitValue(n, g.Kind)
+	default:
+		return validHabitValue(n, "quantity")
+	}
+}
+
+func (g *habitGoal) validate() error {
+	if g.Unit == "" {
+		g.Unit = "次"
+	}
+	if g.Direction == "" {
+		g.Direction = "build"
+		if g.limited() {
+			g.Direction = "quit"
+		}
+	}
+	if !slices.Contains([]string{"daily", "weekly", "weekdays", "quantity"}, g.Kind) ||
+		!slices.Contains([]string{"", "boolean", "quantity", "duration", "limit", "quit"}, g.RecordType) ||
+		!slices.Contains([]string{"build", "quit"}, g.Direction) || !validText(g.Unit, 12) {
+		return habitInvalid("请核对目标类型、方向和单位")
+	}
+	if g.Kind == "weekly" {
+		if g.limited() || g.Target <= 0 || !validHabitValue(g.Target, "weekly") || g.RecordType == "boolean" && g.Target > 7 {
+			return habitInvalid("周目标需要正整数次数，布尔型每周最多七次，不支持每日上限")
+		}
+	} else if !g.validAmount(g.Target) || (!g.limited() && g.Target == 0) {
+		return habitInvalid("请核对目标值，仅限制和戒除型允许零上限")
+	}
+	if g.Kind != "weekdays" {
+		g.Weekdays = []int{}
+	} else if habitMask(g.Weekdays) <= 0 {
+		return habitInvalid("请选择有效的执行星期")
+	}
+	return nil
 }
 func habitMask(days []int) int {
 	mask := 0
@@ -87,6 +143,15 @@ func habitDays(mask int) []int {
 	return days
 }
 func (d *habitDef) validate(tx *sql.Tx, current *habit) error {
+	// 旧表单只回传 v7 字段，不允许把反向目标悄悄改成正向计次或清空扩展配置。
+	if current != nil && d.Goal.Direction == "" && d.Goal.RecordType == "" && d.Step == 0 &&
+		d.Category == "" && !d.Pinned && d.EndDate == "" {
+		if current.Goal.RecordType != "" {
+			return fmt.Errorf("%w：请使用支持此习惯类型的客户端编辑", ErrConflict)
+		}
+		d.Goal.Direction = current.Goal.Direction
+		d.Category, d.Pinned, d.Step, d.EndDate = current.Category, current.Pinned, current.Step, current.EndDate
+	}
 	d.Name = strings.TrimSpace(d.Name)
 	if d.Icon == "" {
 		d.Icon = "check"
@@ -100,17 +165,21 @@ func (d *habitDef) validate(tx *sql.Tx, current *habit) error {
 	if !validText(d.Name, 120) || !habitIcon.MatchString(d.Icon) || !habitColor.MatchString(d.Color) || !ValidDate(d.StartDate) {
 		return habitInvalid("请核对习惯名称、说明、图标、颜色和开始日")
 	}
-	g := &d.Goal
-	if g.Unit == "" {
-		g.Unit = "次"
+	d.Category = strings.TrimSpace(d.Category)
+	if d.Category != "" && !validText(d.Category, 40) {
+		return habitInvalid("分类最多 40 个字符")
 	}
-	if !slices.Contains([]string{"daily", "weekly", "weekdays", "quantity"}, g.Kind) || !validHabitValue(g.Target, g.Kind) || g.Target <= 0 || !validText(g.Unit, 12) {
-		return habitInvalid("请核对目标类型、数量和单位")
+	if d.EndDate != "" && (!ValidDate(d.EndDate) || d.EndDate < d.StartDate) {
+		return habitInvalid("结束日期不能早于开始日期")
 	}
-	if g.Kind != "weekdays" {
-		g.Weekdays = []int{}
-	} else if habitMask(g.Weekdays) <= 0 {
-		return habitInvalid("请选择有效的执行星期")
+	if err := d.Goal.validate(); err != nil {
+		return err
+	}
+	if d.Step == 0 {
+		d.Step = 1
+	}
+	if !d.Goal.validAmount(d.Step) {
+		return habitInvalid("请核对默认单次增加值")
 	}
 	if len(d.Reminders) > 8 {
 		return habitInvalid("最多设置 8 个提醒")
@@ -152,6 +221,7 @@ func habitMonday(d time.Time) time.Time { return d.AddDate(0, 0, 1-habitWeekday(
 type habitEntryRange struct{ first, last string }
 
 type habitRead struct {
+	planIDs     []int64 // 联动写入只批量读取指定习惯的配置，包括待恢复的习惯。
 	periods     []habitEntryRange
 	today       string // 周累计截止日。完整历史保留跨区后暂时晚于今天的打卡。
 	compactDate string // 非空时只读取列表所需周及选中项的完整历史。
@@ -169,6 +239,13 @@ func readHabitData(tx *sql.Tx, id int64, opt habitRead) ([]*habit, error) {
 	if id != 0 {
 		where = " WHERE record_id=?"
 		args = append(args, id)
+	} else if len(opt.planIDs) != 0 {
+		ids, err := json.Marshal(opt.planIDs)
+		if err != nil {
+			return nil, err
+		}
+		where = " WHERE record_id IN (SELECT value FROM json_each(?))"
+		args = append(args, string(ids))
 	}
 	read := func(query string, scan func(*sql.Rows) error) error {
 		rows, err := tx.Query(query, args...)
@@ -184,21 +261,29 @@ func readHabitData(tx *sql.Tx, id int64, opt habitRead) ([]*habit, error) {
 		return rows.Err()
 	}
 	body, reminders := "r.body", "h.reminders"
-	if len(opt.periods) > 0 {
+	if len(opt.periods) > 0 || len(opt.planIDs) > 0 {
 		body, reminders = "''", "'[]'"
 	} else if opt.compactDate != "" {
 		body = "CASE WHEN h.record_id=?1 THEN r.body ELSE '' END"
 		reminders = "CASE WHEN h.record_id=?1 THEN h.reminders ELSE '[]' END"
 		args = []any{opt.detailID}
 	}
+	filter := where
+	if id == 0 && len(opt.planIDs) == 0 {
+		filter = " WHERE h.deleted_at IS NULL"
+	}
 	err := read(`SELECT h.record_id,r.title,`+body+`,r.date,h.icon,h.color,h.sort_order,h.version,h.archived_at IS NOT NULL,
+ h.category,h.pinned,h.step,h.end_date,h.deleted_at IS NOT NULL,
  coalesce(h.task_id,0),`+reminders+` FROM habit_meta h JOIN records r ON r.id=h.record_id
-`+where+` ORDER BY h.archived_at IS NOT NULL,h.sort_order,h.record_id`, func(rows *sql.Rows) error {
-		h := &habit{entries: map[string]habitEntry{}, weeks: map[string]int64{}}
+`+filter+` ORDER BY h.archived_at IS NOT NULL,h.pinned DESC,h.sort_order,h.record_id`, func(rows *sql.Rows) error {
+		h := &habit{today: opt.today, entries: map[string]habitEntry{}, weeks: map[string]int64{}}
 		var raw string
-		if err := rows.Scan(&h.ID, &h.Name, &h.Description, &h.StartDate, &h.Icon, &h.Color, &h.order, &h.Version, &h.Archived, &h.TaskID, &raw); err != nil {
+		var step int64
+		if err := rows.Scan(&h.ID, &h.Name, &h.Description, &h.StartDate, &h.Icon, &h.Color, &h.order, &h.Version, &h.Archived,
+			&h.Category, &h.Pinned, &step, &h.EndDate, &h.Deleted, &h.TaskID, &raw); err != nil {
 			return err
 		}
+		h.Step = float64(step) / 1000
 		if err := json.Unmarshal([]byte(raw), &h.Reminders); err != nil {
 			return err
 		}
@@ -212,14 +297,17 @@ func readHabitData(tx *sql.Tx, id int64, opt habitRead) ([]*habit, error) {
 	if opt.compactDate != "" {
 		args = nil
 	}
-	err = read("SELECT record_id,effective,kind,target,unit,weekdays FROM habit_goals"+where+" ORDER BY record_id,effective", func(rows *sql.Rows) error {
+	err = read("SELECT record_id,effective,kind,coalesce(limit_value,target),unit,weekdays,direction,record_type FROM habit_goals"+where+" ORDER BY record_id,effective", func(rows *sql.Rows) error {
 		var key, target int64
 		var mask int
 		var g habitPlan
-		if err := rows.Scan(&key, &g.since, &g.Kind, &target, &g.Unit, &mask); err != nil {
+		if err := rows.Scan(&key, &g.since, &g.Kind, &target, &g.Unit, &mask, &g.Direction, &g.RecordType); err != nil {
 			return err
 		}
 		h := byID[key]
+		if h == nil {
+			return nil
+		}
 		g.Target, g.Weekdays = float64(target)/1000, habitDays(mask)
 		h.goals = append(h.goals, g)
 		h.Goal = g.habitGoal
@@ -236,38 +324,93 @@ func readHabitData(tx *sql.Tx, id int64, opt habitRead) ([]*habit, error) {
 			return nil, fmt.Errorf("习惯 %d 缺少目标", h.ID)
 		}
 	}
-	err = read("SELECT record_id,since,coalesce(until_day,'') FROM habit_pauses"+where, func(rows *sql.Rows) error {
+	err = read("SELECT record_id,since,coalesce(until_day,''),reason FROM habit_pauses"+where, func(rows *sql.Rows) error {
 		var key int64
 		var p habitPause
-		if err := rows.Scan(&key, &p.since, &p.until); err != nil {
+		var reason string
+		if err := rows.Scan(&key, &p.since, &p.until, &reason); err != nil {
 			return err
 		}
 		h := byID[key]
+		if h == nil {
+			return nil
+		}
+		if reason == "pause" && p.until == "" {
+			h.Paused = true
+		}
 		h.pauses = append(h.pauses, p)
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	entries := "SELECT record_id,date,amount,note FROM habit_entries" + where
-	if opt.entryDate != "" {
-		entries += " AND date=?"
-		args = append(args, opt.entryDate)
-	} else if opt.compactDate != "" {
-		// 分开查询详情和其余习惯的当周数据，按复合主键定位，避免 OR 扫描完整历史。
+	if len(opt.planIDs) > 0 {
+		return list, nil
+	}
+	for _, source := range []string{"habit_entries", "habit_special_days", linkedZeroDays} {
+		var query string
+		query, args = opt.entryRangeSQL(id, source)
+		if err := read(query, func(rows *sql.Rows) error {
+			var key int64
+			var date string
+			var e habitEntry
+			if err := rows.Scan(&key, &date, &e.amount, &e.note, &e.skipped); err != nil {
+				return err
+			}
+			h := byID[key]
+			if h == nil {
+				return nil
+			}
+			if source == linkedZeroDays {
+				if _, exists := h.entries[date]; exists || !h.planned(date, h.goalAt(date)) {
+					return nil
+				}
+			}
+			h.entries[date] = e
+			if opt.today == "" || date <= opt.today {
+				h.weeks[habitISO(habitMonday(habitDate(date)))] += e.amount
+			}
+			return nil
+		}); err != nil {
+			return nil, err
+		}
+	}
+	return list, nil
+}
+
+// 分别读取正数汇总和零确认/跳过。先合并两个来源再联表会导致 SQLite 物化全部历史。
+func (opt habitRead) entrySQL(id int64, special bool) (string, []any) {
+	if special {
+		return opt.entryRangeSQL(id, "habit_special_days")
+	}
+	return opt.entryRangeSQL(id, "habit_entries")
+}
+
+func (opt habitRead) entryRangeSQL(id int64, table string) (string, []any) {
+	amount, note, skipped := "e.amount", "e.note", "0"
+	switch table {
+	case "habit_special_days":
+		amount, skipped = "0", "e.action='skip'"
+	case linkedZeroDays:
+		amount, note = "0", "''"
+	}
+	if len(opt.periods) > 0 {
+		note = "''"
+	}
+	fields := "SELECT e.record_id,e.date," + amount + "," + note + "," + skipped + " FROM "
+	single := fields + table + " e"
+	ranged := fields + "habit_meta h CROSS JOIN " + table + " e ON e.record_id=h.record_id WHERE h.deleted_at IS NULL "
+	switch {
+	case opt.entryDate != "":
+		return single + " WHERE e.record_id=? AND e.date=?", []any{id, opt.entryDate}
+	case opt.compactDate != "":
 		monday := habitMonday(habitDate(opt.compactDate))
-		entries = `SELECT record_id,date,amount,note FROM habit_entries WHERE record_id=?1
- UNION ALL SELECT e.record_id,e.date,e.amount,e.note FROM habit_meta h
- CROSS JOIN habit_entries e ON e.record_id=h.record_id
- WHERE h.record_id<>?1 AND e.date BETWEEN ?2 AND ?3`
-		args = []any{opt.detailID, habitISO(monday), habitISO(monday.AddDate(0, 0, 6))}
-	} else if len(opt.periods) > 0 {
-		// 从习惯表驱动 (record_id,date) 主键范围查询，避免为每次总览扫描历史记录。
+		return single + " WHERE e.record_id=?1 UNION ALL " + ranged + "AND h.record_id<>?1 AND e.date BETWEEN ?2 AND ?3", []any{opt.detailID, habitISO(monday), habitISO(monday.AddDate(0, 0, 6))}
+	case len(opt.periods) > 0:
 		var queries []string
-		args = nil
+		var args []any
 		for _, p := range opt.periods {
-			query := `SELECT e.record_id,e.date,e.amount,'' FROM habit_meta h
- CROSS JOIN habit_entries e ON e.record_id=h.record_id WHERE e.date BETWEEN ? AND ?`
+			query := ranged + "AND e.date BETWEEN ? AND ?"
 			args = append(args, p.first, p.last)
 			if id != 0 {
 				query += " AND h.record_id=?"
@@ -275,23 +418,12 @@ func readHabitData(tx *sql.Tx, id int64, opt habitRead) ([]*habit, error) {
 			}
 			queries = append(queries, query)
 		}
-		entries = strings.Join(queries, " UNION ALL ")
+		return strings.Join(queries, " UNION ALL "), args
+	case id != 0:
+		return single + " WHERE e.record_id=?", []any{id}
+	default:
+		return single, nil
 	}
-	err = read(entries, func(rows *sql.Rows) error {
-		var key int64
-		var date string
-		var e habitEntry
-		if err := rows.Scan(&key, &date, &e.amount, &e.note); err != nil {
-			return err
-		}
-		h := byID[key]
-		h.entries[date] = e
-		if opt.today == "" || date <= opt.today {
-			h.weeks[habitISO(habitMonday(habitDate(date)))] += e.amount
-		}
-		return nil
-	})
-	return list, err
 }
 
 func habitNoteOK(note string) bool { return utf8.RuneCountInString(note) <= 500 }

@@ -90,11 +90,12 @@ func (q aiRequest) source(tx *sql.Tx) (*aiSource, error) {
 		if len(q.IDs) != 0 || q.Text != "" {
 			return nil, ErrInvalid
 		}
-		s.Facts, err = aiReview(tx, time.Unix(q.Stamp, 0).In(loc), q.Mode)
+		review, err := aiReview(tx, time.Unix(q.Stamp, 0).In(loc), q.Mode)
 		if err != nil {
 			return nil, err
 		}
-		data["facts"] = s.Facts
+		// 复盘页面保留完整本地统计，外部模型仅接收任务和专注数据。
+		s.Facts, data["facts"] = review.local, review.external
 	case "split", "describe", "estimate":
 		if len(q.IDs) != 1 {
 			return nil, ErrInvalid

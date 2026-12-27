@@ -11,9 +11,11 @@ import (
 // 参数仅限调用方写死的 SQL 列名或绑定占位符，不拼接任何用户文本。
 func HabitScheduledSQL(id, date string) string {
 	return fmt.Sprintf(`EXISTS(SELECT 1 FROM habit_meta hm JOIN habit_goals hg ON hg.record_id=hm.record_id
- WHERE hm.record_id=%[1]s AND hg.effective=(
+ WHERE hm.record_id=%[1]s AND hm.deleted_at IS NULL AND (hm.end_date='' OR hm.end_date>=%[2]s)
+ AND hg.effective=(
  SELECT max(hg2.effective) FROM habit_goals hg2 WHERE hg2.record_id=hm.record_id AND hg2.effective<=%[2]s)
  AND (hg.kind!='weekdays' OR hg.weekdays & (1 << ((CAST(strftime('%%w',%[2]s) AS INTEGER)+6)%%7)))
+ AND NOT EXISTS(SELECT 1 FROM habit_special_days sd WHERE sd.record_id=hm.record_id AND sd.date=%[2]s AND sd.action='skip')
  AND NOT EXISTS(SELECT 1 FROM habit_pauses hp WHERE hp.record_id=hm.record_id
  AND hp.since<=%[2]s AND (hp.until_day IS NULL OR hp.until_day>%[2]s)))`, id, date)
 }
@@ -25,12 +27,16 @@ func HabitMetSQL(id, date string) string {
 
 // HabitMetUntilSQL 供首页回看和补卡核销使用。周目标累计到本地今天或当周周日，日目标保留原始日期。
 func HabitMetUntilSQL(id, date, until string) string {
-	return fmt.Sprintf(`EXISTS(SELECT 1 FROM habit_goals hg
- WHERE hg.record_id=%[1]s AND hg.effective=(SELECT max(hg2.effective) FROM habit_goals hg2
+	return fmt.Sprintf(`EXISTS(SELECT 1 FROM habit_goals hg JOIN habit_meta hm ON hm.record_id=hg.record_id
+ WHERE hg.record_id=%[1]s AND hm.deleted_at IS NULL AND %[2]s<=%[3]s
+ AND hg.effective=(SELECT max(hg2.effective) FROM habit_goals hg2
  WHERE hg2.record_id=hg.record_id AND hg2.effective<=%[2]s)
- AND hg.target<=(SELECT sum(he.amount) FROM habit_entries he WHERE he.record_id=hg.record_id
+ AND CASE WHEN hg.limit_value IS NOT NULL THEN
+   EXISTS(SELECT 1 FROM habit_special_days sd WHERE sd.record_id=hg.record_id AND sd.date=%[2]s AND sd.action='confirm')
+   OR EXISTS(SELECT 1 FROM habit_entries he WHERE he.record_id=hg.record_id AND he.date=%[2]s AND he.amount<=hg.limit_value)
+ ELSE hg.target<=(SELECT sum(he.amount) FROM habit_entries he WHERE he.record_id=hg.record_id
  AND he.date BETWEEN CASE WHEN hg.kind='weekly' THEN date(%[2]s,'-6 days','weekday 1') ELSE %[2]s END
- AND CASE WHEN hg.kind='weekly' THEN min(%[3]s,date(%[2]s,'weekday 0')) ELSE %[2]s END))`, id, date, until)
+ AND CASE WHEN hg.kind='weekly' THEN min(%[3]s,date(%[2]s,'weekday 0')) ELSE %[2]s END) END)`, id, date, until)
 }
 
 type HabitNotice struct {
@@ -47,8 +53,8 @@ type habitReader interface {
 
 func HabitNotices(db habitReader) ([]HabitNotice, error) {
 	rows, err := db.Query(`SELECT n.id,n.record_id,r.title,n.date,n.time,n.fire_at
- FROM habit_notices n JOIN records r ON r.id=n.record_id
- WHERE n.state='unread' ORDER BY n.fire_at DESC,n.id DESC LIMIT 100`)
+ FROM habit_notices n JOIN records r ON r.id=n.record_id JOIN habit_meta h ON h.record_id=n.record_id
+ WHERE n.state='unread' AND h.deleted_at IS NULL ORDER BY n.fire_at DESC,n.id DESC LIMIT 100`)
 	if err != nil {
 		return nil, err
 	}
@@ -75,8 +81,8 @@ func DispatchHabitAlerts(db *sql.DB, now time.Time) error {
 		weekday := habitWeekday(now.In(loc))
 		rows, err := tx.Query(`SELECT h.record_id,a.value,h.remind_from FROM habit_meta h
   JOIN records r ON h.record_id=r.id
-  CROSS JOIN json_each(h.reminders) a
-  WHERE h.archived_at IS NULL AND h.reminders!='[]' AND r.date<=?1
+  CROSS JOIN json_each(CASE WHEN r.remind=1 AND r.time!='' THEN json_insert(h.reminders,'$[#]',json_object('time',r.time)) ELSE h.reminders END) a
+  WHERE h.archived_at IS NULL AND (h.reminders!='[]' OR r.remind=1) AND r.date<=?1
   AND json_extract(a.value,'$.time')<=?2
   AND NOT EXISTS(SELECT 1 FROM habit_notices n WHERE n.record_id=h.record_id AND n.date=?1 AND n.time=json_extract(a.value,'$.time'))
   AND `+HabitScheduledSQL("h.record_id", "?1")+" AND NOT "+HabitMetSQL("h.record_id", "?1"), today, now.In(loc).Format("15:04"))

@@ -31,6 +31,7 @@ func TestDispatch(t *testing.T) {
 	}
 	const day = "2024-02-29"
 	now := time.Date(2024, 3, 1, 0, 3, 0, 0, time.Local)
+	testutil.Save(t, a.DB, records.Record{Kind: "task", Date: day, Time: "23:59", Remind: true, Title: "测试任务"})
 	testutil.Save(t, a.DB, records.Record{Kind: "med", Date: day, Time: "23:59", Remind: true, Title: "私密药名"})
 	testutil.Save(t, a.DB, records.Record{Kind: "task", Date: day, Time: "23:58", Remind: true, Title: "已完成", Done: true})
 	testutil.Save(t, a.DB, records.Record{Kind: "task", Date: day, Time: "23:52", Remind: true, Title: "超出补发范围"})
@@ -40,7 +41,7 @@ func TestDispatch(t *testing.T) {
 	}
 	calls := map[string]int{}
 	send := func(_ context.Context, channel string, _ notify.Config, text string) error {
-		if strings.Contains(text, "私密药名") || !strings.Contains(text, "用药") {
+		if strings.Contains(text, "私密药名") || !strings.Contains(text, "测试任务") {
 			t.Fatalf("unexpected notification %q", text)
 		}
 		calls[channel]++
@@ -138,7 +139,7 @@ func TestTaskRetryAfterTimezoneChanges(t *testing.T) {
 	}
 }
 
-func TestFutureTaskBatchDoesNotBlockMedication(t *testing.T) {
+func TestFutureTaskBatchDoesNotBlockCountdown(t *testing.T) {
 	a := testService(t)
 	if err := tasks.SetTimezone(a.DB, "America/Los_Angeles"); err != nil {
 		t.Fatal(err)
@@ -156,13 +157,13 @@ func TestFutureTaskBatchDoesNotBlockMedication(t *testing.T) {
 	time.Local = time.UTC
 	defer func() { time.Local = old }()
 	now := time.Date(2026, 3, 1, 12, 1, 0, 0, time.UTC)
-	testutil.Save(t, a.DB, records.Record{Kind: "med", Title: "用药", Date: "2026-03-01", Time: "12:01", Remind: true})
+	testutil.Save(t, a.DB, records.Record{Kind: "count", Title: "纪念日", Date: "2026-03-01", Time: "12:01", Remind: true})
 	var sent []string
 	err := a.Dispatch(now, func(_ context.Context, _ string, _ notify.Config, text string) error {
 		sent = append(sent, text)
 		return nil
 	})
-	if err != nil || len(sent) != 1 || !strings.Contains(sent[0], "用药") {
-		t.Fatalf("未到期的待办影响了用药提醒: %v, %v", sent, err)
+	if err != nil || len(sent) != 1 || !strings.Contains(sent[0], "纪念日") {
+		t.Fatalf("未到期的待办影响了倒数日提醒: %v, %v", sent, err)
 	}
 }

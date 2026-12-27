@@ -14,9 +14,13 @@ func TestTaskAIReview(t *testing.T) {
 	now := time.Date(2024, 12, 31, 16, 5, 0, 0, time.UTC)
 	review := func(period string, expected ...string) {
 		t.Helper()
-		text, err := transaction(db, func(tx *sql.Tx) (string, error) {
+		facts, err := transaction(db, func(tx *sql.Tx) (reviewText, error) {
 			return aiReview(tx, now, period)
 		})
+		text := facts.local
+		if strings.Contains(facts.external, "习惯") || strings.Contains(facts.external, "私密") || !strings.Contains(facts.external, "专注") {
+			t.Fatal("模型复盘必须只含任务及专注数据")
+		}
 		alertCheck(t, err)
 		if strings.Contains(text, "私密") {
 			t.Fatal("复盘包含个人明细")
@@ -80,9 +84,13 @@ func TestTaskAIReviewWeeklyHabitAcrossYear(t *testing.T) {
 	h = habitHit(t, db, now, h, "2024-12-31", 2)
 	check := func(period, want string) {
 		t.Helper()
-		text, err := transaction(db, func(tx *sql.Tx) (string, error) {
+		facts, err := transaction(db, func(tx *sql.Tx) (reviewText, error) {
 			return aiReview(tx, now, period)
 		})
+		text := facts.local
+		if strings.Contains(facts.external, "习惯") || strings.Contains(facts.external, "私密") || !strings.Contains(facts.external, "专注") {
+			t.Fatal("模型复盘必须只含任务及专注数据")
+		}
 		alertCheck(t, err)
 		if !strings.Contains(text, want) || strings.Contains(text, "私密") {
 			t.Fatalf("%s 期望 %q，得到 %s", period, want, text)

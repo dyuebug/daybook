@@ -101,8 +101,14 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 		goal, _ := strconv.Atoi(storage.Pref(a.db, "goal"))
 		now := time.Now()
 		privacy, precision := finance.DisplaySettings(a.db)
+		loc, err := tasks.Location(a.db)
+		if err != nil {
+			webapi.Fail(w, 500, "读取个人时区失败")
+			return
+		}
 		webapi.Reply(w, map[string]any{
 			"today": now.Format(time.DateOnly), "clock": now.Format("15:04"), "local": a.local, "goal": goal,
+			"habitHealthVersion": 1, "habitToday": now.In(loc).Format(time.DateOnly), "habitTimezone": loc.String(), "instance": storage.Pref(a.db, "tasks.instance"),
 			"ledgerPrivacy": privacy, "ledgerPrecision": precision,
 		})
 	case "GET /api/assistant", "POST /api/assistant", "GET /api/assistant/models", "POST /api/assistant/models":

@@ -8,7 +8,9 @@ import { requestId } from './drafts.js'
 import { message } from './store.js'
 import { refreshNotices } from './notices.js'
 import { advance } from './calendar-time.js'
-import { measurements, measurementAction, measurementBody } from './habit-measurements.js'
+import { measurements, measurementAction, measurementBody, measurementDirty } from './habit-measurements.js'
+import { moodRecord, moodLabels } from '../../shared/mood.js'
+import { bindTimer, timerTarget } from '../../shared/habit-timer.js'
 import { prepareLinks, previewLinks, linkRequest } from './habit-links.js'
 import { createHome, isBinary } from './habit-home.js'
 import { habitDetail, button, dayStep } from './habits-view.js'
@@ -54,7 +56,9 @@ export function createHabits(host,{store,signal,layer,toast,openTask}) {
   const home = createHome(list,host,signal)
   list.querySelector('.hh-head').insertAdjacentHTML('afterend',reportNav('habit'))
   const readBadge = badgeReader(list,signal)
-  bindOutbox(host,m.instance,signal)
+  bindOutbox(host,m.instance,signal,home.showPending)
+  list.querySelector('.hh-head').insertAdjacentHTML('afterend','<div class="hh-timer-slot"></div>')
+  let startTimer, lastMood=-Infinity
   let filter = 'all', category = '', scroll = 0, returnDate = '', returnCell = ''
   let active = false, archived = false, data, selected = 0, offset = 0
   let healthChanged = false
@@ -102,6 +106,16 @@ export function createHabits(host,{store,signal,layer,toast,openTask}) {
     // 切换历史日期、打开详情和翻页不会改变未读数。
     if (refreshBadge || out.today!==data?.today) readBadge(m.instance)
     data = out
+    startTimer ??= bindTimer(find('.hh-timer-slot'),m.instance,signal,result=>{
+      if (!result.pendingSync) announceHealth(m.instance)
+      if (signal.aborted) return
+      toast(result.pendingSync?'计时已暂存，等待同步':'计时已保存')
+      if (!result.pendingSync) {
+        healthChanged = true
+        flushHealth()
+        refreshNotices()
+      }
+    })
     if (category && !data.categories?.includes(category.slice(1))) category = ''
     addButton.hidden = false
     data.items ||= []
@@ -232,7 +246,9 @@ export function createHabits(host,{store,signal,layer,toast,openTask}) {
       let result
       if (record && !saved) {
         const name=h?.name || body.metric || '健康记录'
-        const label=['drink','create','check'].includes(body.action) && body.amount!=null
+        const label=health && body.metric && body.metric===data.home.health.moodMetric && body.action==='create'
+          ? '心情 · '+moodLabels[body.amount-1]
+          : ['drink','create','check'].includes(body.action) && body.amount!=null
           ? name+' +'+body.amount+' '+(h?.day.goal.unit || '')
           : name+' · '+({delete:'撤销测量',create:'新增测量',update:'修改测量',editEvent:'修改',set:'校正',
               revokeEvent:'撤销',confirm:'确认零值',cancel:'取消打卡',skip:'跳过'}[body.action] || body.action)
@@ -268,7 +284,7 @@ export function createHabits(host,{store,signal,layer,toast,openTask}) {
       dirty = false
       if (form) dialog.close()
       refreshNotices()
-      const text = health ? body.action==='delete'?'已撤销测量':'已保存测量' : success[body.action]
+      const text = health ? body.action==='delete'?'已撤销测量':body.metric && body.metric===data.home.health.moodMetric?'已记录心情':'已保存测量' : success[body.action]
       toast(completed ? text+'，目标已达成' : text)
     } catch(err) {
       if (signal.aborted) return
@@ -372,7 +388,7 @@ export function createHabits(host,{store,signal,layer,toast,openTask}) {
     if (measureButton && !retry) {
       try {
         const body = measurementAction(dialog.querySelector('form'),measureButton)
-        dirty = [...dialog.querySelectorAll('.th-measure-editor input,.th-measure-editor textarea')].some(el=>el.value!==el.defaultValue)
+        dirty = measurementDirty(dialog.querySelector('.th-measure-editor'))
         report('')
         if (body && confirm((dirty?'放弃当前修改并':'')+'撤销这笔健康记录？关联习惯会同步更新。')) return write('health',null,body)
       } catch(err) { report(err.message) }
@@ -512,6 +528,12 @@ export function createHabits(host,{store,signal,layer,toast,openTask}) {
       case 'edit': return edit(action,h)
       case 'links': return measure(null,h,true)
       case 'health': return measure(el.dataset.metric)
+      case 'timer': return startTimer(timerTarget(h,info),data.date,data.home.dayEnd)
+      case 'mood': {
+        if (performance.now()-lastMood<550) return
+        lastMood=performance.now()
+        return write('health',null,moodRecord(data.home.health.moodMetric,+el.dataset.score))
+      }
       case 'entry':
       case 'review': return info.link ? measure(info.link.metric,h) : edit('entry',h)
       case 'editEvent': return edit(action,h,data.events.find(v=>v.id===+el.dataset.event))

@@ -1,5 +1,6 @@
 import { add, diff } from '../../shared/dates.js'
 import { esc, icon } from '../../shared/ui.js'
+import { moodLabels } from '../../shared/mood.js'
 
 const format = new Intl.NumberFormat('zh-CN',{maximumFractionDigits:3})
 export const number = n => n==null?'—':format.format(n)
@@ -19,16 +20,18 @@ export function targetText(m) {
 const statNames = {latest:'最近值',change:'较前次',average:'平均值'}
 export function trend(data,m) {
   const {summary:s,from,to} = data
+  const mood = m.code===data.moodMetric
   const daily = ['sum','sleep','med'].includes(m.aggregation)
   const pair = m.aggregation==='pair'
   const target = targetText(m)
   const stats = Object.entries(statNames).map(([k,label])=>{
     if (daily) label = {latest:'最近日合计',change:'较前一记录日',average:'记录日均'}[k]
+    if (mood && k==='latest' && s.latest!=null) label+=' · '+moodLabels[s.latest-1]
     return `<div><small>${label}</small><b data-stat="${k}">${reading(s[k],s[k+'Secondary'],k==='change')}</b></div>`
   }).join('')
   const points = s.points || []
   return `<div class="hp-stats">${stats}</div>
-    <div class="hp-chart">${points.length?plot(points,from,to,m):'<p class="hp-quiet">这个区间还没有记录</p>'}</div>
+    <div class="hp-chart">${points.length?plot(points,from,to,m,mood):'<p class="hp-quiet">这个区间还没有记录</p>'}</div>
     <div class="hp-legend">
       <span>${daily?'按日合计':'每日均值'} · ${esc(m.unit)}</span>
       ${pair?'<span class="hp-pair">收缩压</span><span class="hp-pair">舒张压</span>':''}
@@ -38,18 +41,18 @@ export function trend(data,m) {
     <small>${daily?'无记录日不按零计入平均。':'最近值、变化及平均按区间内的逐笔测量计算。'}${pair?'两项数值分别统计。':''}</small>`
 }
 
-function plot(points,from,to,m) {
+function plot(points,from,to,m,mood) {
   const pair = m.aggregation==='pair'
   const values = points.flatMap(p=>pair?[p.amount,p.secondary]:[p.amount])
   const guides = targetText(m) && !pair ? [m.minimum,m.maximum].filter(v=>v!=null) : []
   const low = Math.min(...values,...guides), high = Math.max(...values,...guides)
   const pad = Math.max((high-low)*.15, high*.025, .01)
-  const base = m.aggregation==='sum'?0:Math.max(0,low-pad)
-  const top = Math.max(high+pad,base+.01)
+  const base = mood?1:m.aggregation==='sum'?0:Math.max(0,low-pad)
+  const top = mood?5:Math.max(high+pad,base+.01)
   const range = diff(to,from)
   const x = p => range?6+88*diff(p.date,from)/range:50
   const y = v => 94-(v-base)/(top-base)*88
-  const ticks = [top,(top+base)/2,base].map(v=>
+  const ticks = (mood?[5,4,3,2,1]:[top,(top+base)/2,base]).map(v=>
     `<span class="hp-tick" style="top:${y(v)}%">${number(+v.toPrecision(4))}</span>`).join('')
   const lines = guides.map(v=>`<line class="hp-guide" x1="0" y1="${y(v)}" x2="100" y2="${y(v)}"/>`).join('')
   // 日期定位用 UTC 日差。空缺处断线，避免把未记录的日期误画成连续测量。

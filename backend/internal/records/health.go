@@ -176,7 +176,8 @@ func (x *measurement) sameTime(old measurement, legacy bool) bool {
 
 func (x *measurement) validateMeasurement(tx *sql.Tx, old measurement, now time.Time, legacy bool) error {
 	var name, aggregation string
-	err := tx.QueryRow("SELECT name,unit,aggregation FROM health_metrics WHERE code=?", x.Metric).Scan(&name, &x.Unit, &aggregation)
+	var mood bool
+	err := tx.QueryRow("SELECT name,unit,aggregation,code="+storage.MoodMetricSQL+" FROM health_metrics WHERE code=?", x.Metric).Scan(&name, &x.Unit, &aggregation, &mood)
 	if err == sql.ErrNoRows {
 		return tasks.ErrInvalid
 	}
@@ -185,6 +186,9 @@ func (x *measurement) validateMeasurement(tx *sql.Tx, old measurement, now time.
 	}
 	if x.Metric == "distance" || x.Metric == "kcal" {
 		return errors.New("距离和能量请在同一笔运动记录中填写")
+	}
+	if mood && (x.Amount < 1 || x.Amount > 5 || x.Amount != math.Trunc(x.Amount)) {
+		return errors.New("心情请选择 1 至 5 分的整数")
 	}
 	if x.Title == "" && !legacy && x.Metric != "med" {
 		x.Title = name

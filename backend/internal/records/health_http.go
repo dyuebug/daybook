@@ -199,7 +199,14 @@ func healthGet(tx *sql.Tx, raw, instance string, now time.Time) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := map[string]any{"instance": instance, "today": today, "clock": now.Format("15:04"), "timezone": now.Location().String(), "metrics": metrics, "items": items[:min(50, len(items))], "more": len(items) > 50}
+	var moodMetric string
+	if err = tx.QueryRow("SELECT " + storage.MoodMetricSQL).Scan(&moodMetric); err != nil {
+		return nil, err
+	}
+	out := map[string]any{
+		"instance": instance, "today": today, "clock": now.Format("15:04"), "timezone": now.Location().String(),
+		"metrics": metrics, "moodMetric": moodMetric, "items": items[:min(50, len(items))], "more": len(items) > 50,
+	}
 	if summary {
 		if err := healthSummary(tx, out, metrics, code, where, args, now); err != nil {
 			return nil, err
@@ -403,6 +410,16 @@ func (m healthMetric) save(tx *sql.Tx, version int64, local bool, result *int64)
 		return tasks.ErrInvalid
 	}
 	var err error
+	if version > 0 && (m.Minimum != nil || m.Maximum != nil) {
+		var mood bool
+		if err := tx.QueryRow("SELECT ?="+storage.MoodMetricSQL, m.Code).Scan(&mood); err != nil {
+			return err
+		}
+		if mood && (m.Minimum != nil && (*m.Minimum < 1 || *m.Minimum > 5) ||
+			m.Maximum != nil && (*m.Maximum < 1 || *m.Maximum > 5)) {
+			return errors.New("心情参考范围应在 1 至 5 分之间")
+		}
+	}
 	// 饮水显示目标与旧设置共享 prefs.goal。习惯目标及历史配置独立。
 	var waterGoal int
 	// 旧版隐藏、改名请求可以原样回传不带目标值的 observe 或 higher。

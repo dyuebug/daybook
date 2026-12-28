@@ -1,5 +1,6 @@
 import { esc, icon } from '../../shared/ui.js'
 import { cn } from '../../shared/dates.js'
+import { moodFace, moodLabels } from '../../shared/mood.js'
 import { sleepTimes } from '../tasks/habit-measurements.js'
 import { number, reading, trend, targetText } from './trend.js'
 
@@ -27,16 +28,31 @@ function todayCard(m,data) {
     </button>`
 }
 
+function moodRow(data,m) {
+  if (!m) return ''
+  const {amount}=data.overview[m.code]
+  const face=amount==null?icon('cloud-sun',23):moodFace(amount,27)
+  const label=amount==null?'今天心情如何？':'心情 · '+moodLabels[amount-1]+' '+amount+'分'
+  return `<div class="hp-mood">
+    <button type="button" data-hp-metric="${esc(m.code)}" aria-pressed="${m.code===data.metric}" aria-label="${esc(label)}，查看心情趋势与历史">
+      ${face}${esc(label)}${icon('chevron-right',15)}
+    </button>
+    ${control('noteMood','记心情','plus')}
+  </div>`
+}
+
 function overview(data,expanded) {
   const primary = [...looks.keys()].slice(0,6)
   const visible = data.metrics.filter(m=>!m.hidden)
   const top = primary.map(code=>visible.find(m=>m.code===code)).filter(Boolean)
-  const extra = visible.filter(m=>!primary.includes(m.code))
+  const mood = visible.find(m=>m.code===data.moodMetric)
+  const extra = visible.filter(m=>!primary.includes(m.code) && m!==mood)
   const hidden=data.metrics.filter(m=>m.hidden)
   const shown = expanded || extra.some(m=>m.code===data.metric) || hidden.some(m=>m.code===data.metric)
   return `<section class="hp-overview">
     <div class="hp-bar"><h2>今日概览</h2><small>${cn(data.today)}</small></div>
     <div class="hp-cards">${top.map(m=>todayCard(m,data)).join('')}</div>
+    ${moodRow(data,mood)}
     <details class="hp-more" ${shown?'open':''}><summary>更多指标与设置 ${icon('chevron-down',15)}</summary>
       <div class="hp-cards">${extra.map(m=>todayCard(m,data)).join('')}</div>
       <div class="hp-links">${control('custom','自定义指标','plus','soft')}
@@ -57,10 +73,12 @@ function rangePicker(data,span) {
     </form>`
 }
 
-function historyRow(r,m) {
+function historyRow(r,m,isMood) {
   let value=reading(r.amount,r.secondary)+' '+r.unit
   const desc=[]
-  if (r.metric==='med') {
+  if (isMood) {
+    value=moodLabels[r.amount-1]+' · '+value
+  } else if (r.metric==='med') {
     value=r.title+' '+r.tag
     desc.push(r.done?'已服用':r.remind?'待服用 · 站内提醒':'未服用')
   } else if (r.metric==='sport') {
@@ -77,6 +95,7 @@ function historyRow(r,m) {
   desc.push(r.body)
   const detail=[r.date,r.time,value].filter(Boolean).join(' ')
   return `<article class="hp-record" data-hp-id="${r.id}">
+    ${isMood?moodFace(r.amount,30):''}
     <div><b>${esc(value)}</b><small>${esc(r.date)}　${esc(r.time||'时间未知')}</small>
       ${desc.some(Boolean)?'<p>'+esc(desc.filter(Boolean).join(' · '))+'</p>':''}</div>
     ${control('edit','编辑','','',detail)+control('delete','删除','','hp-delete',detail)}
@@ -84,7 +103,7 @@ function historyRow(r,m) {
 }
 
 function history(data,m,offset) {
-  const rows = data.items.map(r=>historyRow(r,m)).join('')
+  const rows = data.items.map(r=>historyRow(r,m,m.code===data.moodMetric)).join('')
   return `<section class="hp-history">
     <div class="hp-bar"><h2>历史记录</h2>${linkToOld(m.code)}</div>
     <small>${data.from} 至 ${data.to} · ${data.summary.count} 笔</small>
@@ -111,7 +130,7 @@ function linked(links,m) {
 
 export function dashboard(data,span,offset,expanded) {
   const m=data.metrics.find(m=>m.code===data.metric)
-  const [glyph,color]=look(m.code)
+  const [glyph,color]=m.code===data.moodMetric?['cloud-sun','#bc7941']:look(m.code)
   const target=targetText(m)
   return `${overview(data,expanded)}
     <div class="hp-split" style="--tone:${color}">

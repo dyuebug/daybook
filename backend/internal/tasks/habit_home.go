@@ -26,13 +26,15 @@ type habitHomeCard struct {
 }
 
 type habitHomeHealth struct {
-	Hidden    []string `json:"hidden"`
-	Water     *float64 `json:"water"`
-	Steps     *float64 `json:"steps"`
-	Sport     *float64 `json:"sport"`
-	Sleep     *float64 `json:"sleep"`
-	Weight    *float64 `json:"weight"`
-	WaterGoal int      `json:"waterGoal"`
+	Hidden     []string `json:"hidden"`
+	Water      *float64 `json:"water"`
+	Steps      *float64 `json:"steps"`
+	Sport      *float64 `json:"sport"`
+	Sleep      *float64 `json:"sleep"`
+	Weight     *float64 `json:"weight"`
+	Mood       *int     `json:"mood"`
+	MoodMetric string   `json:"moodMetric"`
+	WaterGoal  int      `json:"waterGoal"`
 }
 
 type habitHome struct {
@@ -41,12 +43,13 @@ type habitHome struct {
 	Rate      *int                     `json:"rate"`
 	Hour      int                      `json:"hour"`
 	Clock     string                   `json:"clock"`
+	DayEnd    int64                    `json:"dayEnd"`
 	Health    habitHomeHealth          `json:"health"`
 	Cards     map[int64]*habitHomeCard `json:"cards"`
 }
 
 // 仅取所选自然日。SUM 的 NULL 表示无记录，不能与明确记录 0 步混用。
-// 睡眠已按醒来日入账，称重取当日最后一笔，排序沿用健康原件查询规则。
+// 睡眠已按醒来日入账，称重和心情取当日最后一笔，排序沿用健康原件查询规则。
 const habitHomeHealthSQL = `SELECT
  sum(r.amount) FILTER (WHERE d.metric='water'),
  sum(r.amount) FILTER (WHERE d.metric='steps'),
@@ -56,6 +59,11 @@ const habitHomeHealthSQL = `SELECT
  JOIN health_metrics m ON m.code=d.metric AND m.hidden=0
  WHERE r.date=?1 AND r.kind='weight' AND d.metric='weight' AND d.deleted_at IS NULL
  ORDER BY ` + storage.HealthOrderTimeSQL + ` DESC,r.time DESC,r.id DESC LIMIT 1),
+ (SELECT CAST(r.amount AS INTEGER) FROM records r JOIN health_details d ON d.record_id=r.id
+ JOIN health_metrics m ON m.code=d.metric AND m.hidden=0
+ WHERE r.date=?1 AND r.kind='health' AND d.metric=` + storage.MoodMetricSQL + ` AND d.deleted_at IS NULL
+ ORDER BY ` + storage.HealthOrderTimeSQL + ` DESC,r.time DESC,r.id DESC LIMIT 1),
+ ` + storage.MoodMetricSQL + `,
  (SELECT value FROM prefs WHERE key='goal')
  FROM records r JOIN health_details d ON d.record_id=r.id
  JOIN health_metrics m ON m.code=d.metric AND m.hidden=0
@@ -72,6 +80,7 @@ const habitHomeCardsSQL = `SELECT h.record_id,
 
 func readHabitHome(tx *sql.Tx, date string, now time.Time) (*habitHome, error) {
 	out := &habitHome{Hour: now.Hour(), Clock: now.Format("15:04"), Cards: make(map[int64]*habitHomeCard)}
+	out.DayEnd = time.Date(now.Year(), now.Month(), now.Day()+1, 0, 0, 0, 0, now.Location()).Unix()
 	h := &out.Health
 	hidden, err := storage.Query(tx, "SELECT code FROM health_metrics WHERE hidden=1 ORDER BY code", func(rows *sql.Rows, code *string) error {
 		return rows.Scan(code)
@@ -80,7 +89,7 @@ func readHabitHome(tx *sql.Tx, date string, now time.Time) (*habitHome, error) {
 		return nil, err
 	}
 	h.Hidden = hidden
-	if err := tx.QueryRow(habitHomeHealthSQL, date).Scan(&h.Water, &h.Steps, &h.Sport, &h.Sleep, &h.Weight, &h.WaterGoal); err != nil {
+	if err := tx.QueryRow(habitHomeHealthSQL, date).Scan(&h.Water, &h.Steps, &h.Sport, &h.Sleep, &h.Weight, &h.Mood, &h.MoodMetric, &h.WaterGoal); err != nil {
 		return nil, err
 	}
 	rows, err := tx.Query(habitHomeCardsSQL, date)

@@ -174,6 +174,37 @@ func migrateTasks(tx *sql.Tx) error {
 	return nil
 }
 
+// MoodMetricSQL 由服务端初始化。旧版允许用户使用 mood 等任意合法编码。
+const MoodMetricSQL = "(SELECT value FROM prefs WHERE key='health.moodMetric')"
+
+func initMoodMetric(tx *sql.Tx) error {
+	var valid bool
+	err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM health_metrics
+		WHERE code=p.value AND unit='分' AND aggregation='measurement')
+		FROM prefs p WHERE p.key='health.moodMetric'`).Scan(&valid)
+	if err == nil && !valid {
+		return fmt.Errorf("心情指标映射无效，请检查数据库备份")
+	}
+	if err != sql.ErrNoRows {
+		return err
+	}
+	// 同名自定义指标即使单位恰好一致，也不能改变其历史含义和输入范围。
+	code := "mood"
+	for suffix := 1; ; suffix++ {
+		err = tx.QueryRow(`INSERT INTO health_metrics(code,name,unit,aggregation)
+			VALUES(?,'心情','分','measurement') ON CONFLICT(code) DO NOTHING RETURNING code`, code).Scan(&code)
+		if err != sql.ErrNoRows {
+			break
+		}
+		code = fmt.Sprintf("mood_%d", suffix)
+	}
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec("INSERT INTO prefs(key,value) VALUES('health.moodMetric',?)", code)
+	return err
+}
+
 func initRecordMetadata(db *sql.DB) error {
 	tx, err := db.Begin()
 	if err != nil {
@@ -187,6 +218,9 @@ func initRecordMetadata(db *sql.DB) error {
 		return err
 	}
 	if err := migrateTasks(tx); err != nil {
+		return err
+	}
+	if err := initMoodMetric(tx); err != nil {
 		return err
 	}
 	return tx.Commit()

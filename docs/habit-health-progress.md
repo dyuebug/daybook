@@ -1,5 +1,37 @@
 # 习惯与健康阶段进度
 
+## 2026-12-28 · 阶段 4 和 5 今日、健康、心情与计时
+
+在 `0436a0b` 上继续完善正式页面 `/#habit` 和 `/#health`，复用现有 Go 统计与阶段 3 的离线写入协议。未引入依赖、独立演示页或新的流水表。操作入口见[使用指南](habit-health-guide.md#今日卡片心情和计时)，数据边界见[数据模型](habit-health-data-model.md)和[API](habit-health-api.md)。
+
+### 实现与文件
+
+| 范围 | 新增或修改文件 | 主要变化 |
+| --- | --- | --- |
+| 今日与打卡 | `frontend/pages/tasks/{habit-home.js,habit-home.css,habit-heatmap.js,habits.js,habit-measurements.js}` | 调整问候、健康概览和独立卡片，按宽度显示 12 至 24 周热力图。保留点格补录、局部更新和月历。增加待同步笔数、心情快选和计时入口。 |
+| 健康与共用控件 | `frontend/pages/health/{page.js,view.js,trend.js,health.css}`，新增 `frontend/shared/{mood.js,mood.css,habit-timer.js,habit-timer.css}` | 五级心情支持同日多次、备注、编辑、删除、恢复、隐藏、目标和趋势。计时可暂停、继续、确认保存和放弃。已开始的计时记入开始日。 |
+| 本机存储 | `frontend/shared/{habit-db.js,habit-offline.js}`、`frontend/habit-sw.js` | 快照只增补必要参数。健康页单独访问也可离线快记心情。活动计时草稿保存在本机，确认后与其他记录共用 IndexedDB 队列、版本校验和原号重放。公开资源缓存版本升至 2。 |
+| 服务端 | `backend/internal/storage/sqlite.go`、`backend/internal/records/{health.go,health_http.go}`、`backend/internal/tasks/habit_home.go` | 维持 SQLite v9。启动事务初始化独立心情编码，保留用户同名自定义指标。校验 1 至 5 分，返回实际编码、所选日最近值与下一次午夜。关联运动只写健康原件。 |
+| 测试与文档 | `backend/internal/{storage/habit_health_test.go,records/health_test.go,tasks/habit_home_test.go}`，新增 `tools/{habit-timer.test.mjs,habit-mood-timer-smoke.cjs}`，更新 `docs/habit-health-{refactor-plan,data-model,api,guide,progress}.md` | 覆盖旧编码冲突、重复启动、回滚、时间归属、同步重放、原件唯一性、三档触屏截图。 |
+
+### 实测与修正
+
+首轮发现同一分钟内先快选再通过表单新增心情时，表单默认时间仅保留分钟，使最近值仍指向前一笔。已改为未调整时间的当日新增按实际秒写入，手工补录与仅修改备注仍沿用原规则。重放测试按真实接口分别核对健康回执和习惯事件 ID、内容及数量。看图后调整了 360px 心情标题、热力图间距及暗色低进度对比度，计时产生的微小正进度显示为小于 1%。截图等待操作提示消失后再采集。
+
+在仓库根目录执行 `go build -buildvcs=false -o "$dir/daybook.exe" .`。本轮 `$dir` 为 `artifacts/habit-phase45-1798465932787`，保存构建产物和回归日志。浏览器使用本机已有 Playwright 与 Edge，随机回环端口和独立临时 SQLite。以下证据目录相对于本机 `artifacts/`，不随源码提交。
+
+| 执行项 | 结果和证据 |
+| --- | --- |
+| `go test -count=1 ./...`、`go vet ./...`、`node --test tools/*.test.mjs` | 全部退出 0。Node 140 项通过，0 跳过。日志 `check0.log` 至 `check2.log`。 |
+| `node tools/habit-mood-timer-smoke.cjs "$dir/daybook.exe"` | `habit-mood-timer-cE66KJ`。心情 4 改 3，离线记 5，暂停后断网刷新、继续并保存 2 秒。再次刷新两笔原包一致，联网清队后重放仍只有一条手动事件。关联运动 1 秒换算 0.017 分钟，健康原件一条，手动事件零条，放弃无写入。 |
+| 同一脚本的健康页与过期快照 | 新增心情 4 后概览和最近值均为 4。全新浏览器上下文仅访问健康页，断网刷新记 2，联网后按时间倒序为 2、4、5、3。单独模拟过期计划，可继续旧计时，放弃后禁止新开，队列为空。 |
+| `habit-mobile-smoke.cjs` | `mobile-after-SiLIbg`。8 种视口、两种主题、6 个路由，检查滚动、布局、键盘、返回、接口次数和公开静态资源缓存。实看 360×800、390×844、412×915 首页和健康截图。 |
+| `habit-offline-smoke.cjs` | `habit-offline-4JX57Y`。饮水在线 250 mL 加离线 250 mL，重放后仍为两笔共 500 mL。冲突、丢响应、无效回执、401、存储失败和实例隔离均通过。 |
+| `habit-home-smoke.cjs`、`health-integration-smoke.cjs` | `habit-home-ZG7kpd`、`health-integration-TnDxrs`。首页脚本使用开发模式。热力图补录、修改撤销、健康双标签联动、跨夜睡眠和离线恢复通过。 |
+| `habit-report-smoke.cjs`、`tasks-habits-smoke.cjs` | `habit-report-R6P20w`、`habit-compat-pTZ7zk`。统计、连续、跨年、勋章重算通过。用临时服务调用任务兼容脚本导出函数，9 种宽度双主题通过。 |
+
+**验收边界**。可用附件中没有 HabitPath 原图，依据文字描述和正式页面的实际截图调整。未在 Android 真机验证系统输入法、后台冻结、安装和安全区。离线刷新依赖已准备好的 Service Worker 与安全上下文。计时依赖设备时钟，清除站点数据可能丢失草稿和待同步记录。未读取或修改真实个人数据库。
+
 ## 2026-12-28 · 阶段 3 离线记录与可靠同步
 
 **已完成饮水链路并扩展到其他记录。** 沿用原有 Go 接口、SQLite v9、`task_requests` 及健康原件，未改生产库或新增依赖。本阶段按用户新要求允许最小快捷卡片及待同步原包持久化。见[使用说明](habit-health-guide.md#离线打卡和待同步记录)、[本机数据模型](habit-health-data-model.md#阶段-3-本机存储与同步)和[写入协议](habit-health-api.md#阶段-3-离线写入协议)。

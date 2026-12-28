@@ -3,6 +3,8 @@ import { cn } from '../../shared/dates.js'
 import { firstDay } from './calendar-time.js'
 import { button, shade, symbol, status, dayStep } from './habits-view.js'
 import { heatmaps } from './habit-heatmap.js'
+import { moodStrip } from '../../shared/mood.js'
+import { timerTarget } from '../../shared/habit-timer.js'
 
 const metrics = [
   ['water','饮水','droplet','mL','#2789dc'],
@@ -47,6 +49,7 @@ function greeting(data) {
         <strong>${rate==null?'—':rate+'<em>%</em>'}</strong><small>${current?'今日':'当日'}完成率</small>
       </div>
     </div>${healthStrip(data)}
+    ${current && !home.health.hidden?.includes(home.health.moodMetric) ? moodStrip(home.health.moodMetric,home.health.mood) : ''}
   </section>`
 }
 
@@ -89,9 +92,10 @@ function cardColor(value) {
   return color
 }
 
-function card(h,info) {
+function card(h,info,current) {
   const {day:d} = h, g=d.goal
-  const unit = g.unit || '次', pct = Math.round(d.periodCompletion*100)
+  const unit = g.unit || '次', rounded = Math.round(d.periodCompletion*100)
+  const pct = rounded===0 && d.periodCompletion>0 ? '&lt;1' : rounded===100 && d.periodCompletion<1 ? '&gt;99' : rounded
   const canWrite = d.planned && !h.archived
   const text = d.planned ? (g.kind==='weekly'?'本周 ':'')+(d.recorded || d.progress>0 ? d.progress : '0')+' / '+g.target+' '+unit : status(h)
   const limit = ['limit','quit'].includes(g.recordType)
@@ -110,8 +114,10 @@ function card(h,info) {
   <div class="hh-bottom">
     <div class="hh-amount">${d.done?icon('circle-check',15):''}<b>${esc(actual)}</b></div>
     ${d.planned?`<progress value="${progress[0]}" max="${progress[1]}" aria-label="${esc(h.name)}目标进度" aria-valuetext="${pct}%${d.done?'，已达标':''}"></progress><span>${pct}%</span>`:''}
+    ${current && canWrite && timerTarget(h,info)?button('timer','开始计时 '+h.name,'timer','class="hh-start-timer"','计时'):''}
     ${canWrite?button('entry','记录数量和备注 '+h.name,'pencil-line','class="hh-edit"'):''}${extra}
-  </div>`
+  </div>
+  <div class="hh-queued" hidden></div>`
 }
 
 function empty(data,archived,filter) {
@@ -133,6 +139,20 @@ export function createHome(list,host,signal) {
   const maps = heatmaps(host,signal)
   const feed = list.querySelector('.hh-cards')
   const rows = new Map()
+  let pending=[]
+  function showPending(records=pending) {
+    pending=records
+    const counts=new Map()
+    for (const {body,path} of records) {
+      const id=path==='health'?body.habitId:body.id
+      if (id) counts.set(id,(counts.get(id)||0)+1)
+    }
+    for (const [id,row] of rows) {
+      const badge=row.querySelector('.hh-queued')
+      badge.hidden=!counts.has(id)
+      badge.textContent=badge.hidden?'':counts.get(id)+' 笔待同步 · 进度以服务端确认为准'
+    }
+  }
   const update = (cls,html)=>{
     const node=list.querySelector(cls)
     if (node._html!==html) node.innerHTML=node._html=html
@@ -163,13 +183,14 @@ export function createHome(list,host,signal) {
         rows.set(h.id,row)
       }
       const info=data.home.cards[h.id]
-      const key=JSON.stringify([h,info.streak,info.streakUnit,info.link,info.lastEventId])
+      const current=data.date===data.today
+      const key=JSON.stringify([h,info.streak,info.streakUnit,info.link,info.lastEventId,current])
       if (row._key!==key) {
         const chart=row.querySelector('.hh-chart')
         row._key=key
         row.style.setProperty('--hue',cardColor(h.color))
         row.classList.remove('hh-completed')
-        row.innerHTML=card(h,info)
+        row.innerHTML=card(h,info,current)
         if(chart) row.querySelector('.hh-chart').replaceWith(chart)
       }
       maps.set(row,info.days,data.date)
@@ -177,11 +198,12 @@ export function createHome(list,host,signal) {
       if (before!==row) feed.insertBefore(row,before)
       before=row.nextElementSibling
     }
+    showPending()
   }
   function restoreFocus(id,date) {
     const row=rows.get(id)
     if (date && maps.focus(row,date)) return
     row?.querySelector('[data-th=open]')?.focus({preventScroll:true})
   }
-  return {render,restoreFocus}
+  return {render,restoreFocus,showPending}
 }

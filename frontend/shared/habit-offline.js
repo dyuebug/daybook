@@ -3,6 +3,8 @@ import { requestId } from '../pages/tasks/drafts.js'
 import { readCards, saveCards, pendingRecords } from './habit-db.js'
 import { writeRecord, syncRecords, discardRecord, openOfflineRecords, hasRecordSession } from './habit-data.js'
 import { prepareHabitShell } from './habit-shell.js'
+import { bindTimer, timerTarget } from './habit-timer.js'
+import { moodLabels, moodRecord, moodStrip } from './mood.js'
 
 // 仅保留今天快捷打卡所需的字段，不保存 API 响应、历史、备注或测量列表。
 export function rememberHabits(data,quickCheck) {
@@ -13,12 +15,13 @@ export function rememberHabits(data,quickCheck) {
     if (!h.day.planned || h.archived || ['limit','quit'].includes(h.day.goal.recordType)) continue
     const quick=quickCheck(h,link,data.date)
     if (!quick || (quick.binary && h.day.recorded && h.day.amount>0)) continue
-    cards.push({id:h.id,name:h.name,amount:h.day.amount,unit:h.day.goal.unit,...quick})
+    cards.push({id:h.id,name:h.name,amount:h.day.amount,unit:h.day.goal.unit,timer:timerTarget(h,{link}),...quick})
   }
-  return saveCards({instance:data.instance,date:data.date,cards})
+  const {hidden,moodMetric}=data.home.health
+  return saveCards({instance:data.instance,date:data.date,dayEnd:data.home.dayEnd,cards,moodMetric:hidden?.includes(moodMetric)?null:moodMetric})
 }
 
-export function bindOutbox(root,instance,signal) {
+export function bindOutbox(root,instance,signal,onChange) {
   const panel=document.createElement('section')
   panel.className='hh-outbox'
   panel.hidden=true
@@ -31,11 +34,13 @@ export function bindOutbox(root,instance,signal) {
       const rows=await pendingRecords(instance)
       if (signal.aborted || id!==revision) return
       if (!hasRecordSession(instance)) {
+        onChange?.([])
         panel.hidden=false
         panel.textContent='同步已暂停，请重新连接原服务核对记录'
         return
       }
       const canSync=navigator.onLine && !root.closest('.hh-offline')
+      onChange?.(rows)
       panel.hidden=!rows.length
       panel.innerHTML=rows.length ? '<strong>待同步 · '+rows.length+' 笔</strong>'+
         rows.map(row=>{
@@ -84,11 +89,16 @@ export async function offlineHome(reconnect) {
   const view=document.querySelector('#view')
   view.innerHTML='<section class="hh-offline"><h1>离线打卡</h1><p role="status">网络已断开，显示上次保存的计划</p>'+
     '<button type="button" data-connect>重新连接</button><div class="hh-pending"></div>'+
+    '<div class="hh-timer-slot"></div>'+moodStrip(cache?.moodMetric,null,true)+
     (cache?.cards.length?'<h2>记入 '+esc(cache.date)+'</h2>'+cache.cards.map(c=>
       '<article data-th-id="'+esc(c.id)+'"><div><strong>'+esc(c.name)+'</strong><p>上次确认 '+esc(c.amount)+' '+esc(c.unit)+'</p></div>'+
+      (c.timer?'<button type="button" data-th="timer">计时</button>':'')+
       '<button type="button" class="primary" data-th="check">'+(c.binary?'打卡':'+ '+esc(c.body.amount)+' '+esc(c.unit))+'</button></article>').join(''):'<p>没有可离线打卡的计划，联网后可查看完整记录。</p>')+'</section>'
   const root=view.firstElementChild
   bindOutbox(root.querySelector('.hh-pending'),instance,signal)
+  const startTimer=bindTimer(root.querySelector('.hh-timer-slot'),instance,signal,()=>{
+    root.querySelector('p').textContent='计时已保存在本机，等待同步'
+  })
   let connecting=false, busy=false, timer, lastCheck
   async function resume() {
     if (connecting || signal.aborted) return
@@ -109,14 +119,18 @@ export async function offlineHome(reconnect) {
   timer=setInterval(()=>{ if (navigator.onLine) resume() },15000)
   root.querySelector('[data-connect]').addEventListener('click',resume,{signal})
   root.addEventListener('click',async e=>{
-    const button=e.target.closest('[data-th=check]')
+    const button=e.target.closest('[data-th]')
     if (!button || busy || connecting) return
-    const card=cache.cards.find(c=>c.id===Number(button.closest('article').dataset.thId))
-    if (lastCheck?.id===card.id && performance.now()-lastCheck.at<550) return
-    lastCheck={id:card.id,at:performance.now()}
+    const score=+button.dataset.score
+    const card=!score && cache.cards.find(c=>c.id===Number(button.closest('article').dataset.thId))
+    if (button.dataset.th==='timer') return startTimer(card.timer,cache.date,cache.dayEnd)
+    const id=score?'mood':card.id
+    if (lastCheck?.id===id && performance.now()-lastCheck.at<550) return
+    lastCheck={id,at:performance.now()}
     busy=button.disabled=true
     try {
-      await writeRecord(card.path,{...card.body,instance,requestId:requestId()},
+      if (score) await writeRecord('health',{...moodRecord(cache.moodMetric,score),instance,requestId:requestId()},'心情 · '+moodLabels[score-1])
+      else await writeRecord(card.path,{...card.body,instance,requestId:requestId()},
         card.name+' +'+card.body.amount+' '+card.unit)
     } catch (err) { root.querySelector('p').textContent=err.message }
     finally { busy=button.disabled=false }

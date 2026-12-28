@@ -1,0 +1,32 @@
+.hh-mood {
+  display:grid; grid-template-columns:minmax(0,1.6fr) repeat(5,minmax(44px,1fr));
+  align-items:center; border-top:1px solid var(--line); padding:3px 0;
+  margin:0 4%; font-size:14px;
+}
+:is(#tasks,.hh-offline) .hh-mood button {
+  border-radius:12px; padding:0; min-height:44px; min-width:0; display:flex; align-items:center;
+  gap:0; justify-content:center; background:transparent; color:var(--ink); font-size:14px;
+}
+#tasks .hh-mood [data-th=health] { justify-content:flex-start; white-space:nowrap; }
+#tasks .hh-mood [data-th=health] svg { color:var(--sub); }
+.hh-mood .hh-face { flex:none; }
+.hh-mood [aria-pressed=true] .hh-face { outline:2px solid var(--green); outline-offset:2px; border-radius:50%; }
+.hh-mood [data-score]:active .hh-face { transform:scale(.92); }
+.hh-mood-options { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:3px; }
+:is(#th-dialog,#hp-dialog) .hh-mood-options label {
+  min-width:0; display:flex; flex-direction:column; align-items:center; gap:5px; padding:9px 0;
+  position:relative; border-radius:13px; color:var(--ink); font-size:14px; cursor:pointer;
+}
+:is(#th-dialog,#hp-dialog) .hh-mood-options input[type=radio] {
+  position:absolute; inset:0; opacity:0; min-height:0; padding:0; width:100%; height:100%; margin:0; cursor:pointer;
+}
+.hh-mood-options label:has(:checked) { background:var(--light); box-shadow:inset 0 0 0 2px var(--green); }
+.hh-mood-options label:focus-within { outline:2px solid var(--ink); outline-offset:1px; }
+@container habit-list (max-width:340px) {
+  .hh-mood { margin:0 2%; }
+  #tasks .hh-mood [data-th=health] { font-size:13px; padding-left:4px; }
+}
+@container habit-list (max-width:310px) {
+  .hh-mood { grid-template-columns:minmax(0,1fr) repeat(5,44px); margin:0 4px; }
+  #tasks .hh-mood [data-th=health] svg { display:none; }
+}

@@ -28,7 +28,7 @@ Go 在事务内先核对请求回执，再校验新请求的版本。相同原�
 
 ## 首页批量接口
 
-首页沿用 SQLite v8，无新增迁移。前后端一起更新。旧请求不带首页选项时保持原有响应。
+首页使用 v8 引入的记录结构，当前数据库版本为 v9。前后端一起更新。旧请求不带首页选项时保持原有响应。
 
 - `GET /api/tasks/habits?view=home&compact=1&instance=INSTANCE` 读取个人时区当天。可加 `date` 回看历史，`id` 同时读取所选习惯的目标版本、原始事件、月历和历史，`offset` 翻页。未选中的卡片省略详细统计、说明和提醒内容，打开详情后再编辑完整配置。
 - `home` 包含 `hour/clock`、`planned/done/remaining` 和整数百分比 `rate`。没有计划时返回 null。健康摘要 `health` 按当日汇总饮水、步数、运动和睡眠分钟，体重取当日最近一次。未测量返回 null，隐藏项按 `hidden` 排除。
@@ -36,6 +36,12 @@ Go 在事务内先核对请求回执，再校验新请求的版本。相同原�
 - `POST /api/tasks/habits` 在原参数上增加 `home:true`，用 `detailId` 指明正在查看的习惯，列表传 0。服务端从写入事务的同一快照生成首页，视图参数不改变幂等指纹。失败时页面不预先增加进度。结果未知保留原请求号和内容，版本冲突改为重新读取。
 - 关联卡片通过 `POST /api/health` 写入原件。快捷饮水支持携带 `habitId/habitVersion`。当天直接累计且单位匹配的关联指标可用 `create` 携带日期、省略时刻，由服务端记时。成功后重新读取首页。若仅重读失败，重试只发 GET。关联日的编辑和撤销按原件 ID 与版本处理。
 - 睡眠可将 `endAt` 换为成对的 `endDate/endTime`，与 `date/time` 一样按个人时区解析。夏令时跳过或重复的本地时刻拒绝，需改用带偏移的明确时刻。睡眠仍按醒来日入账。
+
+### 阶段 4、5 新增字段和写入约定
+
+- `GET /api/tasks/habits?view=home` 的 `home.dayEnd` 为服务端个人时区下一个午夜的 Unix 秒，用来判断今天的计划是否过期。`home.health.moodMetric` 是实际心情编码，`home.health.mood` 是所选日期最近一次有效心情，隐藏或无记录时为 null。
+- `GET /api/health` 顶层返回 `moodMetric`。使用该编码查历史或提交 `POST /api/health`，避免误用同名自定义指标。心情 `create/update` 的 `amount` 为 1 至 5 的整数，目标参考值允许区间内的小数。快捷新增以 `measuredAt` 固定记录瞬间，手动补录沿用 `date/time`，只改分数或备注保留原时刻。删除和恢复沿用原件 ID 与版本。
+- 计时保存使用开始时的日期、版本和稳定 `requestId`。普通时长按 `POST /api/tasks/habits` 的 `check` 写入 `id/version/amount/occurredAt`。关联运动走 `POST /api/health` 的 `create`，带 `metric=sport`、`habitId/habitVersion`、`amount` 和 `measuredAt`，只写一份运动原件。两条路径均带实例号，重试使用相同原包。
 
 ## 习惯接口
 

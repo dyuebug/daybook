@@ -32,6 +32,9 @@ func TestHabitHomeSnapshot(t *testing.T) {
 	db := openAlertDB(t, ":memory:")
 	now := habitDate("2025-01-01").Add(13 * time.Hour)
 	empty := habitHomeGet(t, db, now, "").Home
+	if empty.DayEnd != habitDate("2025-01-02").Unix() {
+		t.Fatal("计时截止时间未使用下一次本地午夜", empty.DayEnd)
+	}
 	if empty.Hour != 13 || empty.Clock != "13:00" || empty.Rate != nil || len(empty.Cards) != 0 || empty.Health.WaterGoal != 2000 || empty.Health.Water != nil || empty.Health.Hidden == nil {
 		t.Fatal(empty)
 	}
@@ -164,6 +167,32 @@ func TestHabitHomeHealthAndLink(t *testing.T) {
 	m = habitHomeGet(t, db, now, "").Home.Health
 	if m.Steps != nil || m.Weight != nil || strings.Join(m.Hidden, ",") != "steps,weight" {
 		t.Fatal("已隐藏指标仍然显示")
+	}
+}
+
+func TestHabitHomeMood(t *testing.T) {
+	db := openAlertDB(t, ":memory:")
+	now := habitDate("2025-01-01")
+	_, err := db.Exec(`INSERT INTO records VALUES
+		(501,'health','心情','2024-12-31','20:00','','',5,0,0,0,0,1),
+		(502,'health','心情','2024-12-31','20:00','','',4,0,0,0,0,1),
+		(503,'health','心情','2024-12-31','08:00','','',3,0,0,0,0,1),
+		(504,'health','心情','2024-12-31','22:00','','',1,0,0,0,0,1);
+		INSERT INTO health_details(record_id,metric,measured_at)
+			SELECT id,'mood',unixepoch(date||' '||time) FROM records WHERE kind='health';
+		UPDATE health_details SET deleted_at=1 WHERE record_id=504`)
+	alertCheck(t, err)
+	if m := habitHomeGet(t, db, now, "").Home.Health; m.Mood != nil || m.MoodMetric != "mood" {
+		t.Fatal(m)
+	}
+	const yesterday = "&date=2024-12-31"
+	if m := habitHomeGet(t, db, now, yesterday).Home.Health; m.Mood == nil || *m.Mood != 4 {
+		t.Fatal(m)
+	}
+	_, err = db.Exec("UPDATE health_metrics SET hidden=1 WHERE code='mood'")
+	alertCheck(t, err)
+	if m := habitHomeGet(t, db, now, yesterday).Home.Health; m.Mood != nil || strings.Join(m.Hidden, ",") != "mood" {
+		t.Fatal(m)
 	}
 }
 

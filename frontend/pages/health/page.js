@@ -6,6 +6,7 @@ import { add, date, diff, monthStart } from '../../shared/dates.js'
 import { announceHealth } from '../../shared/health-sync.js'
 import { syncRecords, writeRecord } from '../../shared/habit-data.js'
 import { bindOutbox } from '../../shared/habit-offline.js'
+import { saveMoodShortcut } from '../../shared/habit-db.js'
 import { requestId } from '../tasks/drafts.js'
 import { refreshNotices } from '../tasks/notices.js'
 import { healthRequest } from '../tasks/habit-measurements.js'
@@ -58,20 +59,27 @@ export function mountHealth(view,metric='water') {
     clearEdit()
     if (reload) load()
   }
-  function openEdit(type,record) {
-    const m=data.metrics.find(m=>m.code===data.metric)
+  function openEdit(type,record,metric=data.metric) {
+    const m=data.metrics.find(m=>m.code===metric)
     const goal=type==='goal'||type==='custom'
     const target=type==='custom'?null:m
-    edit={goal,target,record}
+    // 快捷记录心情时，表单指标可能与下方分析区不同。
+    edit={goal,target,record,snapshot:{...data,metric}}
     const title=goal?target?'目标设置 · '+m.name:'自定义指标':(record?'编辑':'新增')+m.name
     dialog.innerHTML=`<form autocomplete="off">
       <div class="hp-bar"><h2 id="hp-heading">${esc(title)}</h2>
       <button type="button" data-hp="close" aria-label="关闭">${icon('x')}</button></div>
-      <div class="hp-fields"><fieldset>${goal?goalForm(target):recordForm(data,record)}</fieldset></div>
+      <div class="hp-fields"><fieldset>${goal?goalForm(target):recordForm(edit.snapshot,record)}</fieldset></div>
       <output role="alert"></output>
       <div class="hp-footer">${button('close','取消')}<button type="submit" class="primary">保存</button></div>
     </form>`
     const form=dialog.querySelector('form')
+    if (goal && target && metric===data.moodMetric) {
+      for (const input of [form.elements.minimum,form.elements.maximum]) {
+        input.min=1
+        input.max=5
+      }
+    }
     if (goal) {
       syncGoal(form)
       if (target?.code==='water' && !s.local) {
@@ -82,7 +90,8 @@ export function mountHealth(view,metric='water') {
     dialog.showModal()
     editLayer(true)
     fit()
-    form.querySelector('fieldset input:not([disabled]),fieldset select')?.focus({preventScroll:true})
+    const focus=form.querySelector('[name=amount]:checked') || form.querySelector('fieldset input:not([disabled]),fieldset select')
+    focus?.focus({preventScroll:true})
     form.querySelector('.hp-fields').scrollTop=0
   }
 
@@ -116,6 +125,10 @@ export function mountHealth(view,metric='water') {
       if (current.metric!==metric) undo=null
       if (customRange || html!==lastHTML) content.innerHTML=lastHTML=html
       data=result
+      const mood=data.metrics.find(m=>m.code===data.moodMetric)
+      saveMoodShortcut(instance,mood && !mood.hidden ? mood.code : null).catch(()=>{
+        if (!signal.aborted) toast('心情快捷入口未保存，请检查本机存储权限')
+      })
       current={metric,span,offset,from,to}
       s.habitToday=result.today
       s.goal=result.metrics.find(m=>m.code==='water')?.minimum??s.goal
@@ -153,7 +166,7 @@ export function mountHealth(view,metric='water') {
       if (config) out=await healthRequest('health',body,signal)
       else {
         const action=({create:'新增',update:'修改',delete:'删除',restore:'恢复'})[body.action]
-        const metric=data.metrics.find(m=>m.code===data.metric)
+        const metric=edit?.target || data.metrics.find(m=>m.code===data.metric)
         const label=body.action==='drink'?'饮水 +'+body.amount+' mL':action+(metric?.name || '测量')+'记录'
         out=await writeRecord('health',body,label)
       }
@@ -191,10 +204,11 @@ export function mountHealth(view,metric='water') {
     }
     undo=body.action==='delete'?{action:'restore',id:out.id,version:out.version}:null
     announceHealth(instance)
-    if (body.metric==='med' || data.metric==='med') refreshNotices()
+    if ((body.metric||data.metric)==='med') refreshNotices()
     const text=({delete:'记录已删除',restore:'记录已恢复',metric:'指标已保存',update:'记录已更新'})[body.action]||'记录已保存'
     let next={...current}
     if (body.action==='metric') next={...next,metric:body.definition.code,offset:0}
+    if (body.metric && body.metric===data.moodMetric) next.metric=body.metric
     if (out.item && (out.item.date<current.from || out.item.date>current.to)) {
       next={...next,span:'custom',from:out.item.date,to:out.item.date,offset:0}
     } else if (['drink','create'].includes(body.action)) next.offset=0
@@ -241,6 +255,7 @@ export function mountHealth(view,metric='water') {
       lastCup=performance.now()
       return write({action:'drink',date:data.today,amount:250})
     }
+    if (hp==='noteMood') return openEdit('add',null,data.moodMetric)
     if (['custom','goal','add'].includes(hp)) return openEdit(hp)
     const id=Number(el.closest('[data-hp-id]')?.dataset.hpId)
     const r=data.items.find(v=>v.id===id)
@@ -263,7 +278,7 @@ export function mountHealth(view,metric='water') {
     if (!edit || !dialog.open || form.querySelector('.primary').disabled) return
     if (pending) return write()
     try {
-      return write(edit.goal?goalBody(form,edit.target,requestId()):recordBody(form,data,edit.record))
+      return write(edit.goal?goalBody(form,edit.target,requestId()):recordBody(form,edit.snapshot,edit.record))
     } catch(err) { warn(err.message) }
   })
   root.addEventListener('input',e=>{

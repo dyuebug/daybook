@@ -1,0 +1,18 @@
+.hh-timer,.hh-timer-error {
+  margin:10px auto; padding:12px 15px; max-width:700px;
+  color:var(--ink); border-radius:17px; background:var(--paper); overflow-wrap:anywhere;
+}
+.hh-timer { background:color-mix(in srgb,var(--green) 7%,var(--paper)); }
+.hh-timer-title,.hh-timer-actions { display:flex; align-items:center; gap:8px; }
+.hh-timer-title svg,.hh-timer-title time { color:var(--green); flex:none; }
+.hh-timer-title strong { font-size:16px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.hh-timer-title time { margin-left:auto; font-size:23px; line-height:1.3; font-variant-numeric:tabular-nums; font-weight:650; }
+.hh-timer-meta { color:var(--sub); margin:3px 0 10px; font-size:13px; }
+.hh-timer-actions { flex-wrap:wrap; font-size:14px; justify-content:flex-end; }
+:is(#tasks,.hh-offline) .hh-timer-actions button {
+  flex:1 0 auto; color:var(--ink); background:var(--paper); font-size:14px;
+  border-radius:12px; padding:7px 12px; min-height:44px;
+}
+:is(#tasks,.hh-offline) .hh-timer-actions .primary { color:#fff; background:#17694f; }
+:is(#tasks,.hh-offline) .hh-timer-actions [data-timer=discard] { color:var(--tk-red,var(--ink)); }
+.hh-timer-error { font-size:14px; color:var(--tk-red,var(--ink)); }

@@ -35,6 +35,13 @@ export const readCards = instance=>transaction('cards','readonly',(store,done)=>
   store.get(instance).onsuccess = e=>done(e.target.result)
 })
 export const saveCards = snapshot=>transaction('cards','readwrite',store=>store.put(snapshot))
+// 只访问过健康页也能离线记心情。事务内合并，保留习惯页的日期和快捷卡片。
+export const saveMoodShortcut = (instance,moodMetric)=>transaction('cards','readwrite',store=>{
+  store.get(instance).onsuccess = e=>{
+    const snapshot=e.target.result || {instance,cards:[]}
+    if (snapshot.moodMetric!==moodMetric) store.put({...snapshot,moodMetric})
+  }
+})
 export const pendingRecords = instance=>transaction('outbox','readonly',(store,done)=>{
   store.index('instance').getAll(instance).onsuccess = e=>done(e.target.result)
 })

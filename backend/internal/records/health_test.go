@@ -17,11 +17,13 @@ import (
 )
 
 type healthItem struct {
+	Body                                                  string
 	ID, Version                                           int64
 	Metric, Date, Time, Timezone, MeasuredAt, EndAt, Unit string
 	Amount, Secondary, BMI                                float64
 }
 type healthResponse struct {
+	MoodMetric                     string
 	ID, Version                    int64
 	Instance                       string
 	Today, Clock, Metric, From, To string
@@ -141,6 +143,65 @@ func TestHealthMeasurementHistory(t *testing.T) {
 	a.call(409, "/api/health?instance=other", "")
 	a.call(409, "/api/health", `{"action":"delete","id":1,"version":1,"instance":"other","requestId":"unknown"}`)
 	a.call(400, "/api/health", `{"action":"create"}`)
+}
+
+func TestHealthMoodHistoryAndHabit(t *testing.T) {
+	a := newHealthAPI(t)
+	const target = `"action":"metric","version":1,"definition":{"code":"mood","name":"心情","unit":"分","aggregation":"measurement","trend":"range","minimum":2,"maximum":`
+	a.post(400, "mood-range", target+"6}")
+	a.post(200, "mood-range", target+"5}")
+	h := testutil.Save(t, a.db, records.Record{Kind: "habit", Title: "记录心情", Date: "2024-02-01"})
+	if _, err := a.db.Exec(`INSERT INTO habit_health_links(record_id,valid_from,metric,mode)
+		VALUES(?,'2024-02-01','mood','exists')`, h.ID); err != nil {
+		t.Fatal(err)
+	}
+	base := `"action":"create","metric":"mood","date":"2024-02-29","time":"09:00","body":"慢慢来","amount":`
+	for _, amount := range []string{"0", "-1", "1.5", "6"} {
+		a.post(400, "morning", base+amount)
+	}
+	first := a.post(200, "morning", base+"1")
+	again := a.post(200, "morning", base+"1")
+	if first.Item.Unit != "分" || first.Item.Body != "慢慢来" || !again.Replayed || again.ID != first.ID ||
+		len(first.AffectedHabits) != 1 || first.AffectedHabits[0] != h.ID {
+		t.Fatal(first, again)
+	}
+	a.post(409, "morning", base+"2")
+	last := a.post(200, "evening", strings.Replace(base, "09:00", "20:00", 1)+"5")
+	history := a.call(200, "/api/health?view=summary&metric=mood&from=2024-02-29", "")
+	if history.MoodMetric != "mood" || len(history.Items) != 2 || history.Items[0].ID != last.ID ||
+		*history.Summary.Latest != 5 || *history.Summary.Average != 3 || history.Summary.Days != 1 {
+		t.Fatal(history)
+	}
+	a.number(1000, "SELECT amount FROM habit_entries WHERE record_id=?", h.ID)
+	a.number(0, "SELECT count(*) FROM habit_events WHERE record_id=?", h.ID)
+	change := fmt.Sprintf(`"action":"update","id":%d,"version":1,"amount":`, last.ID)
+	a.post(400, "adjust", change+"7")
+	a.post(200, "adjust", change+"4")
+	a.post(409, "stale", change+"2")
+	a.post(200, "delete-last", fmt.Sprintf(`"action":"delete","id":%d,"version":2`, last.ID))
+	a.number(1000, "SELECT amount FROM habit_entries WHERE record_id=?", h.ID)
+	a.post(200, "delete-first", fmt.Sprintf(`"action":"delete","id":%d,"version":1`, first.ID))
+	a.number(0, "SELECT count(*) FROM habit_entries WHERE record_id=?", h.ID)
+	restored := a.post(200, "restore", fmt.Sprintf(`"action":"restore","id":%d,"version":3`, last.ID))
+	if restored.Item.Amount != 4 || restored.Item.Date != "2024-02-29" {
+		t.Fatal(restored)
+	}
+	a.number(1000, "SELECT amount FROM habit_entries WHERE record_id=?", h.ID)
+}
+
+func TestHealthMoodCustomCode(t *testing.T) {
+	a := newHealthAPI(t)
+	if _, err := a.db.Exec(`UPDATE health_metrics SET code='mood_1' WHERE code='mood';
+		UPDATE prefs SET value='mood_1' WHERE key='health.moodMetric';
+		INSERT INTO health_metrics(code,name,unit,aggregation) VALUES('mood','其他','分','measurement')`); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.call(200, "/api/health", "").MoodMetric; got != "mood_1" {
+		t.Fatal(got)
+	}
+	body := `"action":"create","date":"2024-03-01","time":"12:00","amount":8,"metric":`
+	a.post(200, "custom", body+`"mood"`)
+	a.post(400, "mood", body+`"mood_1"`)
 }
 
 func TestHealthDistanceAndKcalHistoryExcludeUnmeasuredSport(t *testing.T) {

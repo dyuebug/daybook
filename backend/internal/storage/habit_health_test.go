@@ -97,7 +97,8 @@ func TestTaskV8HabitHealthMigration(t *testing.T) {
 		taskCount(t, db, `SELECT count(*) FROM habit_entries d JOIN habit_events e USING(record_id,date)
 			WHERE e.action='legacy_daily' AND e.amount=d.amount AND e.note=d.note AND e.updated IS d.updated
 			AND e.occurred_at IS NULL AND e.timezone='' AND e.revoked_at IS NULL`, 2)
-		taskCount(t, db, "SELECT count(*) FROM health_metrics", 14)
+		taskCount(t, db, "SELECT count(*) FROM health_metrics", 15)
+		taskCount(t, db, "SELECT count(*) FROM health_metrics WHERE code='mood' AND unit='分' AND aggregation='measurement'", 1)
 		taskCount(t, db, "SELECT count(*) FROM health_details", 5)
 		taskCount(t, db, `SELECT count(*) FROM health_details d JOIN records r ON d.record_id=r.id
 			WHERE d.metric=r.kind AND d.measured_at IS NULL AND d.timezone='' AND d.version=1`, 5)
@@ -128,6 +129,51 @@ func TestHabitHealthCustomMetricsReopen(t *testing.T) {
 	defer db.Close()
 	taskCount(t, db, "SELECT count(*) FROM health_metrics WHERE code='water' AND name='我的饮水' AND hidden=1 AND version=2", 1)
 	taskCount(t, db, "SELECT count(*) FROM health_metrics WHERE code='custom'", 1)
+}
+
+func TestMoodMetricKeepsCustomCodesOnUpgrade(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "mood.db")
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	// 构造启动前的 v9 副本。两个心情候选编码已有自定义含义，且其中一项恰好同单位。
+	taskSQL(t, db, `DELETE FROM prefs WHERE key='health.moodMetric';
+		UPDATE health_metrics SET name='旧评分',hidden=1,version=3 WHERE code='mood';
+		INSERT INTO health_metrics(code,name,unit,aggregation) VALUES('mood_1','累计','次','sum');
+		INSERT INTO records VALUES(501,'health','旧评分','2024-12-31','12:00','','',8,0,0,0,0,1);
+		INSERT INTO health_details(record_id,metric) VALUES(501,'mood');
+		CREATE TEMP TRIGGER block_mood BEFORE INSERT ON prefs WHEN NEW.key='health.moodMetric'
+			BEGIN SELECT RAISE(ABORT,'interrupt mood'); END;`)
+	if err = initRecordMetadata(db); err == nil || !strings.Contains(err.Error(), "interrupt mood") {
+		t.Fatalf("未在心情指标初始化后中断事务: %v", err)
+	}
+	taskCount(t, db, "SELECT count(*) FROM health_metrics WHERE code='mood_2'", 0)
+	if err = db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for attempt := range 2 {
+		db, err := Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		taskCount(t, db, "SELECT count(*) FROM task_migrations", 9)
+		taskCount(t, db, "SELECT count(*) FROM health_metrics", 17)
+		taskCount(t, db, "SELECT count(*) FROM health_metrics WHERE code='mood' AND name='旧评分' AND hidden=1 AND version=3", 1)
+		taskCount(t, db, "SELECT count(*) FROM health_details d JOIN records r ON r.id=d.record_id WHERE d.metric='mood' AND r.amount=8", 1)
+		taskCount(t, db, "SELECT count(*) FROM health_metrics WHERE code='mood_1' AND aggregation='sum'", 1)
+		taskCount(t, db, "SELECT count(*) FROM health_metrics WHERE code="+MoodMetricSQL+" AND code='mood_2' AND aggregation='measurement'", 1)
+		if attempt == 0 {
+			taskSQL(t, db, "UPDATE health_metrics SET hidden=1, name='今日心情',version=2 WHERE code='mood_2'")
+		} else {
+			taskCount(t, db, "SELECT count(*) FROM health_metrics WHERE code='mood_2' AND name='今日心情' AND hidden=1 AND version=2", 1)
+		}
+		if err = db.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 func TestTaskV8HabitHealthConstraints(t *testing.T) {

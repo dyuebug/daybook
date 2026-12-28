@@ -1,3 +1,6 @@
+@import '../../shared/habit-timer.css';
+@import '../../shared/mood.css';
+
 /* 限定在习惯路由，保留效率页的导航、配色和安全区。 */
 #tasks.hh-page { padding:0; border:0; border-radius:0; margin:0; box-shadow:none; --hh-bg:color-mix(in srgb,var(--canvas) 60%,#ecf3f8); background:var(--hh-bg); }
 #tasks.hh-page .tk-list { background:none; padding:0; max-width:1240px; }
@@ -53,7 +56,7 @@
 .hh-hero .hh-ring strong { color:inherit; position:relative; font-size:25px; line-height:1.2; font-weight:700; }
 .hh-ring em { font-size:15px; font-style:normal; }
 .hh-hero .hh-ring small { color:inherit; position:relative; font-size:12px; }
-.hh-health { display:flex; padding:10px 5px 12px; }
+.hh-health { display:flex; padding:6px 5px; }
 #tasks .hh-health button { flex:1; color:var(--ink); flex-direction:column; gap:4px; position:relative; border-radius:10px; }
 .hh-health button+button::before { content:""; height:28px; width:1px; background:var(--line); position:absolute; left:0; }
 .hh-health button span { font-size:13px; color:var(--sub); display:flex; align-items:center; gap:4px; }
@@ -145,6 +148,8 @@
 .hh-bottom progress::-webkit-progress-value { background:var(--hue); border-radius:6px; }
 #tasks .hh-bottom button { margin:0 -5px; color:var(--sub); }
 #tasks .hh-bottom button+button { margin-left:0; }
+#tasks .hh-bottom .hh-start-timer { font-size:13px; gap:3px; margin-left:2px; color:var(--accent); font-weight:600; }
+.hh-queued { font-size:13px; color:var(--sub); padding:0 0 10px; }
 .hh-bottom button svg { width:18px; }
 .hh-key { --hue:var(--green); --accent:var(--hue); margin:18px 0; color:var(--sub); font-size:14px; }
 .hh-key summary { cursor:pointer; justify-content:center; gap:6px; min-height:44px; }
@@ -168,14 +173,15 @@
 @keyframes hh-spin { to { transform:rotate(1turn); } }
 @keyframes hh-done { 40% { transform:scale(1.12); box-shadow:0 0 0 5px var(--soft); } }
 @container habit-list (max-width:555px) {
-  .hh-hero { min-height:130px; padding:8px 5% 24px; }
+  .hh-hero { min-height:115px; padding:4px 5% 16px; }
   .hh-hero::before { background-size:95% auto; mask-image:linear-gradient(90deg,transparent 10%,black 65%); }
   .hh-hero h2 { font-size:22px; }
-  .hh-hero h2 span { display:block; margin-top:3px; font-size:14px; }
+  .hh-hero h2 span { display:block; margin-top:2px; font-size:14px; }
   .hh-ring { width:86px; height:86px; }
   .hh-hero .hh-ring strong { font-size:22px; }
   .hh-card { padding:13px 15px 3px; }
-  .hh-tabs { gap:4px; min-height:55px; }
+  .hh-tabs { gap:4px; min-height:50px; }
+  #tasks.hh-page .hr-nav { padding:0; margin-top:10px; border:0; box-shadow:0 1px 4px #173e380a; }
   .hh-cards { gap:12px; }
   .hh-health strong { font-size:14px; }
   .hh-health strong small { margin-left:2px; }
@@ -223,6 +229,9 @@
   .hh-greeting .th-date { color:var(--ink); }
   .hh-ring circle:first-child { fill:#193934df; stroke:#48645f; }
   .hh-ring circle+circle { stroke:var(--green); }
+  .hh-cells [data-level="1"] { --fill:36%; }
+  .hh-cells [data-level="2"] { --fill:54%; }
+  .hh-cells [data-level="3"] { --fill:72%; }
   #tasks .hh-bottom progress { --hue:var(--accent); }
 }
 
@@ -233,8 +242,11 @@
 .hh-outbox,.hh-offline { width:min(100%,700px); margin:0 auto 12px; padding:14px; border-radius:16px; background:var(--paper); color:var(--ink); overflow-wrap:anywhere; line-height:1.6; }
 .hh-outbox { font-size:15px; border:1px solid var(--green); }
 .hh-outbox button,.hh-offline button { min-height:44px; padding:8px 14px; border-radius:12px; color:var(--green); background:var(--canvas); }
-.hh-offline article { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:14px 0; }
-.hh-offline article button { flex:none; color:var(--paper); background:var(--green); }
+.hh-offline article { display:flex; align-items:center; gap:6px; padding:12px 0; border-top:1px solid var(--line); flex-wrap:wrap; }
+.hh-offline article div { flex:1; min-width:0; }
+.hh-offline article [data-th=timer] { color:var(--green); background:var(--canvas); }
+.hh-offline .hh-mood { margin:14px 0; }
+.hh-offline article button { flex:none; max-width:100%; color:var(--paper); background:var(--green); }
 .hh-offline { margin-top:16px; }
 .hh-offline h1 { font-size:24px; }
 .hh-offline h2 { font-size:18px; }

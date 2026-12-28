@@ -78,7 +78,7 @@ export function heatmaps(host,signal) {
     const chart=row.querySelector('.hh-chart')
     width ??= model.width || chart.clientWidth
     if(!width) return
-    const weeks=Math.min(24,Math.max(12,Math.floor((width-20)/21)))
+    const weeks=Math.min(24,Math.max(12,Math.floor((width-20)/17)))
     if(model.width!==width) {
       model.width=width
       chart.style.setProperty('--weeks',weeks)

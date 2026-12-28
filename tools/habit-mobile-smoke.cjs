@@ -29,6 +29,19 @@ async function inspect(page, dir, name) {
   const problems = await page.evaluate(() => {
     const errors = []
     const nav = document.querySelector('.hr-nav')
+    for (const el of document.querySelectorAll('.hh-greeting .th-date,.hh-greeting > div,.te-heading h1,#top h1')) {
+      if (el.clientHeight>Math.max(44,parseFloat(getComputedStyle(el).lineHeight)*1.5)+1 ||
+          (el.matches('.hh-greeting > div') && el.clientHeight>32)) errors.push(['意外折行',el.innerText])
+    }
+    for (const el of document.querySelectorAll('.hh-bottom:has(.hh-start-timer) b,.hh-start-timer')) {
+      const range=document.createRange()
+      range.selectNodeContents(el.lastChild)
+      if (range.getClientRects().length>1) errors.push(['计时或数量折行',el.innerText])
+    }
+    for (const el of document.querySelectorAll('.ha-tools button,.hl-health,.hh-start-timer')) {
+      const rect=el.getBoundingClientRect()
+      if (rect.width && (rect.width<44 || rect.height<44)) errors.push(['触摸区域过小',el.outerHTML])
+    }
     if (nav?.clientWidth && !nav.querySelector('a[href="#habit-notices"] svg')?.getBoundingClientRect().width) errors.push('提醒图标不可见')
     const sleep = document.querySelector('.hp-card[data-hp-metric=sleep] strong')
     if (sleep && sleep.clientHeight>parseFloat(getComputedStyle(sleep).lineHeight)+1) errors.push('睡眠时长换行')

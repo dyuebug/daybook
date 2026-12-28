@@ -159,7 +159,7 @@
   #hp-range { grid-template-columns:minmax(0,1fr); }
   #hp-dialog :is(.th-dates,.hp-two) { grid-template-columns:minmax(0,1fr); }
 }
-@media(prefers-color-scheme:dark) {
+body[data-habit-mode=dark] {
   #health-page { --hp-alert:#ffaaa0; }
   #health-page :is(input,textarea,select) { border-color:#667f75; }
   #health-page .soft:hover { background:var(--light); }

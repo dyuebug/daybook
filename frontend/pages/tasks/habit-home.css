@@ -1,8 +1,9 @@
 @import '../../shared/habit-timer.css';
 @import '../../shared/mood.css';
+@import './habit-companion.css';
 
 /* 限定在习惯路由，保留效率页的导航、配色和安全区。 */
-#tasks.hh-page { padding:0; border:0; border-radius:0; margin:0; box-shadow:none; --hh-bg:color-mix(in srgb,var(--canvas) 60%,#ecf3f8); background:var(--hh-bg); }
+#tasks.hh-page { padding:0; border:0; border-radius:0; margin:0; box-shadow:none; background:var(--canvas); }
 #tasks.hh-page .tk-list { background:none; padding:0; max-width:1240px; }
 #tasks.hh-page .te-heading {
   margin:0 auto; width:min(100%,740px); padding-inline:16px; min-height:calc(66px + env(safe-area-inset-top));
@@ -35,24 +36,23 @@
 .hh-welcome { overflow:hidden; margin:0; padding:0; border:0; }
 .hh-hero {
   display:flex; justify-content:space-between; align-items:center; position:relative; isolation:isolate; gap:6px;
-  background:linear-gradient(108deg,#def4ed 15%,#e8f8f2 61%,#d6f0ed); padding:12px 6% 27px;
-  color:#164a42; min-height:150px;
+  background:var(--ha-sky); padding:12px 6% 27px; color:var(--ink); min-height:150px;
 }
-.hh-hero::before { content:""; position:absolute; z-index:-1; inset:0; background:url(./habit-hills.svg) no-repeat right bottom / auto 100%; }
+.hh-hero::before { content:""; position:absolute; z-index:-1; inset:0; background:url(./habit-hills.svg) no-repeat right bottom / auto 100%; opacity:.83; }
 .hh-greeting { margin-top:-5px; }
-.hh-greeting .th-date { position:relative; display:inline-flex; gap:6px; min-height:44px; align-items:center; color:#385e57; font-size:14px; }
+.hh-greeting .th-date { position:relative; display:inline-flex; gap:5px; min-height:44px; align-items:center; color:var(--sub); font-size:14px; white-space:nowrap; }
 .hh-greeting .th-date:focus-within { outline:2px solid currentColor; outline-offset:2px; border-radius:6px; }
 #tasks .hh-greeting #th-date, #tasks .hh-categories select { opacity:0; position:absolute; inset:0; width:100%; height:100%; cursor:pointer; }
 .hh-hero h2 { font-size:25px; line-height:1.3; margin-bottom:7px; letter-spacing:-.6px; }
 .hh-hero h2 span { font-size:16px; font-weight:500; letter-spacing:0; }
 #tasks .hh-hero h2 button { display:inline-flex; color:inherit; margin-left:6px; }
-.hh-greeting > div { display:flex; align-items:baseline; gap:4px; font-size:14px; }
+.hh-greeting > div { display:flex; flex-wrap:wrap; align-items:baseline; column-gap:14px; font-size:14px; }
+.hh-greeting > div span { white-space:nowrap; }
 .hh-greeting b { font-size:17px; }
-.hh-greeting i { width:1px; align-self:center; margin:0 6px; height:11px; background:currentColor; opacity:.35; }
 .hh-ring { width:92px; height:92px; flex:none; position:relative; display:grid; align-content:center; justify-items:center; gap:2px; }
 .hh-ring svg { position:absolute; inset:0; width:100%; height:100%; transform:rotate(-90deg); stroke-width:8px; }
-.hh-ring circle:first-child { stroke:#ffffffb8; fill:#f1fbf7d6; }
-.hh-ring circle+circle { stroke:#159981; }
+.hh-ring circle:first-child { fill:var(--paper); fill-opacity:.88; stroke:var(--paper); }
+.hh-ring circle+circle { stroke:var(--green); }
 .hh-hero .hh-ring strong { color:inherit; position:relative; font-size:25px; line-height:1.2; font-weight:700; }
 .hh-ring em { font-size:15px; font-style:normal; }
 .hh-hero .hh-ring small { color:inherit; position:relative; font-size:12px; }
@@ -148,7 +148,7 @@
 .hh-bottom progress::-webkit-progress-value { background:var(--hue); border-radius:6px; }
 #tasks .hh-bottom button { margin:0 -5px; color:var(--sub); }
 #tasks .hh-bottom button+button { margin-left:0; }
-#tasks .hh-bottom .hh-start-timer { font-size:13px; gap:3px; margin-left:2px; color:var(--accent); font-weight:600; }
+#tasks .hh-bottom .hh-start-timer { font-size:13px; gap:3px; margin-left:2px; color:var(--accent); font-weight:600; white-space:nowrap; flex:none; }
 .hh-queued { font-size:13px; color:var(--sub); padding:0 0 10px; }
 .hh-bottom button svg { width:18px; }
 .hh-key { --hue:var(--green); --accent:var(--hue); margin:18px 0; color:var(--sub); font-size:14px; }
@@ -189,10 +189,19 @@
 }
 @container habit-list (max-width:354px) {
   .hh-hero h2 { font-size:20px; }
-  .hh-hero { padding:4px 13px 24px; }
+  .hh-hero { padding:4px 12px 18px; gap:3px; }
+  .hh-greeting .th-date,.hh-greeting > div { font-size:13px; }
+  .hh-greeting .hh-weekday { display:none; }
+  .hh-greeting > div { column-gap:10px; }
+  .hh-greeting b { font-size:16px; }
+  .hh-ring { width:80px; height:80px; }
   .hh-categories>svg:first-child { display:none; }
   .hh-tabs { gap:2px; padding:0; }
   .hh-bottom { gap:5px; }
+  .hh-bottom:has(.hh-start-timer) { position:relative; gap:2px; padding-top:6px; }
+  .hh-bottom:has(.hh-start-timer) progress { position:absolute; top:2px; width:100%; height:4px; }
+  .hh-bottom:has(.hh-start-timer) .hh-amount { margin-right:auto; }
+  #tasks .hh-bottom .hh-start-timer svg { display:none; }
   .hh-health { padding-inline:2px; }
   .hh-health strong { font-size:14px; }
   .hh-health button span { gap:2px; }
@@ -222,18 +231,13 @@
   .hh-health { padding-block:6px; }
   .hh-tabs { min-height:48px; }
 }
-@media(prefers-color-scheme:dark) {
-  #tasks.hh-page { --hh-bg:var(--canvas); }
-  .hh-hero { color:var(--ink); background:#21433e; }
-  .hh-hero::before { opacity:.36; }
-  .hh-greeting .th-date { color:var(--ink); }
-  .hh-ring circle:first-child { fill:#193934df; stroke:#48645f; }
-  .hh-ring circle+circle { stroke:var(--green); }
-  .hh-cells [data-level="1"] { --fill:36%; }
-  .hh-cells [data-level="2"] { --fill:54%; }
-  .hh-cells [data-level="3"] { --fill:72%; }
-  #tasks .hh-bottom progress { --hue:var(--accent); }
-}
+[data-habit-mode=dark] .hh-hero::before { opacity:.35; }
+[data-habit-mode=dark] #tasks .hh-cells [data-cell=done] { background:color-mix(in srgb,var(--hue) 82%,#fff); }
+[data-habit-mode=dark] .hh-cells [data-cell=done]::before { border-color:#14202b; }
+[data-habit-mode=dark] .hh-cells [data-level="1"] { --fill:36%; }
+[data-habit-mode=dark] .hh-cells [data-level="2"] { --fill:54%; }
+[data-habit-mode=dark] .hh-cells [data-level="3"] { --fill:72%; }
+[data-habit-mode=dark] #tasks .hh-bottom progress { --hue:var(--accent); }
 
 .hh-events .th-line { border-bottom:1px solid var(--line); font-size:13px; }
 .hh-events span,.hh-page .th-title h2 { flex:1; min-width:0; overflow-wrap:anywhere; }
@@ -243,10 +247,14 @@
 .hh-outbox { font-size:15px; border:1px solid var(--green); }
 .hh-outbox button,.hh-offline button { min-height:44px; padding:8px 14px; border-radius:12px; color:var(--green); background:var(--canvas); }
 .hh-offline article { display:flex; align-items:center; gap:6px; padding:12px 0; border-top:1px solid var(--line); flex-wrap:wrap; }
-.hh-offline article div { flex:1; min-width:0; }
+.hh-offline article div { flex:1 1 110px; min-width:0; }
 .hh-offline article [data-th=timer] { color:var(--green); background:var(--canvas); }
 .hh-offline .hh-mood { margin:14px 0; }
-.hh-offline article button { flex:none; max-width:100%; color:var(--paper); background:var(--green); }
+.hh-offline article button { flex:none; min-width:44px; max-width:100%; color:var(--paper); background:var(--green); }
+@media(max-width:359px) {
+  .hh-offline article button { padding-inline:8px; }
+  .hh-offline article p { font-size:13px; }
+}
 .hh-offline { margin-top:16px; }
 .hh-offline h1 { font-size:24px; }
 .hh-offline h2 { font-size:18px; }

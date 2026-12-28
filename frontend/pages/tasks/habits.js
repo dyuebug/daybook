@@ -1,5 +1,6 @@
 import { esc, icon } from '../../shared/ui.js'
 import { sheetViewport } from '../../shared/habit-layers.js'
+import { mountHabitTools } from '../../shared/habit-appearance.js'
 import { badgeReader, reportNav } from '../habit-report/nav.js'
 import { announceHealth } from '../../shared/health-sync.js'
 import { isRecord, syncRecords, writeRecord } from '../../shared/habit-data.js'
@@ -40,9 +41,10 @@ export function createHabits(host,{store,signal,layer,toast,openTask}) {
   const root = host.closest('#tasks')
   root.classList.add('hh-page')
   const heading = root.querySelector('.te-heading')
-  heading.insertAdjacentHTML('beforeend','<a class="hl-health" href="#health">'+icon('heart-pulse',17)+'健康管理</a>'+
+  heading.insertAdjacentHTML('beforeend','<a class="hl-health" href="#health" aria-label="健康管理">'+icon('heart-pulse',17)+'健康管理</a>'+
     button('add','新建习惯','plus','id="th-add" hidden'))
   const addButton = heading.querySelector('#th-add')
+  mountHabitTools(heading,heading.querySelector('.hl-health'))
   addButton.addEventListener('click',()=>{
     if (data && !loading && !writing && !retry) edit('add')
   },{signal})

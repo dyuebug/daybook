@@ -76,14 +76,39 @@ export function enqueueRecord(path,body,label) {
 // 仅更新仍存在的行，避免另一标签已确认的记录被迟到的失败响应复活。
 export function settleRecord(row,state) {
   return transaction('outbox','readwrite',store=>{
-    if (!state) return store.delete(row.seq)
+    if (!state) {
+      store.get(row.seq).onsuccess = e=>{
+        if (e.target.result?.body.requestId===row.body.requestId) store.delete(row.seq)
+      }
+      return
+    }
     store.index('instance').getAll(row.body.instance).onsuccess = e=>{
       const rows=e.target.result
-      if (!rows.some(r=>r.seq===row.seq && r.state==='pending')) return
+      if (!rows.some(r=>r.seq===row.seq && r.state==='pending' && r.body.requestId===row.body.requestId)) return
       // 连带阻止后续预估版本，即使放弃冲突行也不能误中外部写入的新版本。
       for (const r of rows) {
         if (r.key===row.key && r.seq>=row.seq) store.put({...r,state:r.seq===row.seq?state:'blocked'})
       }
+    }
+  })
+}
+
+// 即使没有 Web Locks，也只允许一个标签处理所核对的那一版。后续操作仍逐笔阻塞。
+export function resolveRecord(row,replacement) {
+  return transaction('outbox','readwrite',(store,done)=>{
+    store.index('instance').getAll(row.body.instance).onsuccess = e=>{
+      const rows=e.target.result
+      const current=rows.find(r=>r.seq===row.seq)
+      if (!current || current.body.requestId!==row.body.requestId ||
+          current.state!==row.state || current.state==='pending') return done(false)
+      if (!replacement) store.delete(row.seq)
+      else {
+        if (rows.some(r=>r.key===current.key && r.seq<current.seq)) return done(false)
+        const field=current.path==='health'?'habitVersion':'version'
+        const body={...current.body,[field]:replacement.version,requestId:replacement.requestId}
+        store.put({...current,body,state:'pending',baseVersion:replacement.version})
+      }
+      done(true)
     }
   })
 }

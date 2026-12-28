@@ -1,8 +1,14 @@
 import { api } from './api.js'
 import { announceHealth } from './health-sync.js'
-import { enqueueRecord, pendingRecords, settleRecord } from './habit-db.js'
+import { enqueueRecord, pendingRecords, resolveRecord, settleRecord } from './habit-db.js'
+import { requestId } from '../pages/tasks/drafts.js'
 
 let active, offline, timer, delay=5000, running
+let sending
+const progress=()=>window.dispatchEvent(new Event('daybook:sync-progress'))
+export const recordInstance=()=>active || offline
+export const canSyncRecords=instance=>!!instance && instance===active && navigator.onLine
+export const syncingRecords=instance=>!!instance && (running===instance || sending===instance)
 export const isRecord=(path,action)=>path==='health'
   ? ['drink','create','update','delete','restore'].includes(action)
   : path==='tasks/habits' && ['check','set','confirm','skip','cancel','editEvent','revokeEvent'].includes(action)
@@ -43,6 +49,7 @@ export function connectRecords(info) {
   if (!info.instance || !info.habitHealthVersion) return disconnect()
   active=info.instance
   offline=null
+  signalChange(active)
   try { localStorage.setItem('habit.instance',active) } catch {}
 }
 
@@ -72,13 +79,21 @@ export function hasRecordSession(instance) {
   return !!instance && (instance===active || instance===offline)
 }
 
-export async function discardRecord(instance,seq) {
-  if (instance!==active) return
-  const row=(await pendingRecords(instance)).find(r=>r.seq===seq)
-  if (row && row.state!=='pending') {
-    await settleRecord(row)
-    changed(instance)
-  }
+// 仅在明确核对后，允许用新的请求号补一笔增量。原号始终对应原包。
+export async function reviewRecord(row,version) {
+  const {instance,action,amount}=row.body
+  if (version!=null && (!Number.isSafeInteger(version) || version<1 ||
+      !['conflict','blocked'].includes(row.state) || !(amount>0) ||
+      !(row.path==='tasks/habits'?action==='check':row.body.habitId && ['create','drink'].includes(action))))
+    throw Error('不能直接重新提交此操作')
+  await locked(instance,async()=>{
+    if (!canSyncRecords(instance)) throw Error('请先连接原服务')
+    const ok=await resolveRecord(row,version==null?null:{version,requestId:requestId()})
+    if (!ok) throw Error('这笔操作已变化，请核对最新列表')
+  })
+  changed(instance)
+  if (version!=null) await syncRecords()
+  else if (instance===active) refresh(instance)
 }
 
 // 后台只处理已认证的当前实例。同一资源的前序冲突会拦住依赖它的后续操作。
@@ -86,6 +101,7 @@ export async function syncRecords() {
   const instance=active
   if (!instance || !navigator.onLine || running===instance) return
   running=instance
+  progress()
   let updated=false,modified=false
   try {
     await locked(instance,async()=>{
@@ -110,6 +126,7 @@ export async function syncRecords() {
   } catch { signalChange(instance) }
   finally {
     if (running===instance) running=null
+    progress()
     if (updated || modified) {
       changed(instance)
       delay=5000
@@ -134,6 +151,8 @@ export async function writeRecord(path,body,label) {
     if (!row) throw Object.assign(Error('请先核对并处理同一记录的待同步操作'),{status:422})
     if (navigator.onLine && active===instance) {
       if (!row.waiting && row.state==='pending') {
+        sending=instance
+        progress()
         try {
           const result=await post(row)
           await settleRecord(row)
@@ -150,6 +169,9 @@ export async function writeRecord(path,body,label) {
             changed(instance)
             throw e
           }
+        } finally {
+          if (sending===instance) sending=null
+          progress()
         }
       }
       retryLater(instance)

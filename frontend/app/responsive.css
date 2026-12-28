@@ -290,12 +290,12 @@
   .habit-shell #top { gap:1px; }
   .habit-shell #top .soft { padding-inline:8px; }
 }
-@media (prefers-color-scheme:dark) and (hover:hover) {
+@media (hover:hover) {
   .habit-shell :is(#side button:not(.selected),.plain,.search,.soft):hover { background:var(--light); color:var(--green); }
 }
-/* 待办、专注和习惯共用一套工作区配色。 */
+/* 待办和专注跟随系统，习惯与健康单独设置。 */
 @media (prefers-color-scheme: dark) {
-  :root:has(body.tk-page, #health-page, #habit-report), dialog:has(#editor[data-task]) {
+  :root:has(body.tk-page:not(.habit-shell)), dialog:has(#editor[data-task]) {
     color-scheme: dark;
     --canvas: #141c1b;
     --paper: #1d2826;
@@ -306,9 +306,9 @@
     --light: #25463b;
     --line: #33443e;
   }
-  :is(.tk-page, body:has(#health-page, #habit-report)) #side button:not(.selected) { color: var(--sub); }
-  :is(.tk-page, body:has(#health-page, #habit-report)) #toast { color: var(--ink); }
-  :is(.tk-page, body:has(#health-page, #habit-report), dialog:has(#editor[data-task])) :is(output, .danger) { color: #ff9c92; }
+  .tk-page:not(.habit-shell) #side button:not(.selected) { color: var(--sub); }
+  .tk-page:not(.habit-shell) #toast { color: var(--ink); }
+  :is(.tk-page:not(.habit-shell), dialog:has(#editor[data-task])) :is(output, .danger) { color: #ff9c92; }
   :is(.tk-page, dialog:has(#editor[data-task])) :is(.line, .plain, .soft, .search, #side button:not(.selected)):hover { background: var(--light); }
   #editor[data-task] :is(input:not([type="checkbox"]), textarea, select) { border-color: #667f75; }
 }

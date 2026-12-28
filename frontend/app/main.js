@@ -14,6 +14,7 @@ import { countEvents } from '../pages/countdown/api.js'
 import { announceHealth } from '../shared/health-sync.js'
 import { connectRecords, syncRecords, writeRecord } from '../shared/habit-data.js'
 import { offlineHome } from '../shared/habit-offline.js'
+import { initHabitInstall } from '../shared/habit-install.js'
 import { requestId } from '../pages/tasks/drafts.js'
 import { startNotices } from '../pages/tasks/notices.js'
 import { bookAction, canLeave, changeMonth, dirty, edited, financialForm, ledgerAction, ledgerSubmit, openMoney } from '../pages/ledger/ledger.js'
@@ -346,7 +347,7 @@ document.addEventListener('keydown', (e) => {
   }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
     e.preventDefault()
-    if (!modal.open && !document.querySelector('#th-dialog[open],#hp-dialog[open]')) show(search())
+    if (!modal.open && !document.querySelector('#th-dialog[open],#hp-dialog[open],.habit-shell dialog[open]')) show(search())
   }
   if (e.key === 'Escape' && !e.isComposing) {
     if (closeHabitMenu && !modal.open) return closeHabitMenu()
@@ -403,4 +404,5 @@ window.addEventListener('daybook:health-change',({detail})=>{
 setInterval(() => {
   if (!activeCounts()) refresh().catch(error)
 }, 60000)
+initHabitInstall()
 init().catch(error)

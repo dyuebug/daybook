@@ -3,6 +3,7 @@ import { cn } from '../../shared/dates.js'
 import { firstDay } from './calendar-time.js'
 import { button, shade, symbol, status, dayStep } from './habits-view.js'
 import { heatmaps } from './habit-heatmap.js'
+import { habitCompanion } from './habit-companion.js'
 import { moodStrip } from '../../shared/mood.js'
 import { timerTarget } from '../../shared/habit-timer.js'
 
@@ -34,7 +35,8 @@ function greeting(data) {
   const current = date===today
   const greeting = !current ? '这一天的习惯' : hour<5?'夜深了':hour<11?'早上好':hour<14?'中午好':hour<18?'下午好':'晚上好'
   const caption = !current ? '回到今天' : !planned ? '今天没有计划' : !remaining ? '今天的习惯全部达成' : done ? '继续保持自己的节奏' : '从第一个小目标开始'
-  const stamp = cn(date).replace(/^\d+年/,current?'':'$&')
+  const stamp = current ? cn(date).replace(/^\d+年/,'') :
+    cn(date).replace(/(星期.)$/, '<span class="hh-weekday">$1</span>')
   return `<section class="hh-welcome">
     <div class="hh-hero">
       <div class="hh-greeting">
@@ -42,8 +44,9 @@ function greeting(data) {
           <input id="th-date" type="date" min="${firstDay}" max="${today}" value="${date}" aria-label="选择打卡日期">
         </label>
         <h2>${greeting} <span>${current?caption:button('today',caption,'arrow-right','',caption)}</span></h2>
-        <div aria-live="polite">已完成 <b>${done}</b> 项<i></i>还剩 <b>${remaining}</b> 项</div>
+        <div aria-live="polite"><span>已完成 <b>${done}</b> 项</span><span>还剩 <b>${remaining}</b> 项</span></div>
       </div>
+      ${habitCompanion(data)}
       <div class="hh-ring" role="img" aria-label="${current?'今日':'当日'}完成率 ${rate==null?'暂无计划':rate+'%'}">
         <svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="45"/><circle cx="50" cy="50" r="45" pathLength="100" opacity="${rate?1:0}" stroke-dasharray="${rate||0} 100"/></svg>
         <strong>${rate==null?'—':rate+'<em>%</em>'}</strong><small>${current?'今日':'当日'}完成率</small>

@@ -1,0 +1,127 @@
+/* 跟随工作区进出切换根背景、控件与滚动条。独立习惯和指标继续使用自己的颜色。 */
+:root:has(> .habit-shell) {
+  --green:var(--habit-accent);
+  --canvas:color-mix(in srgb,var(--green) 4%,#fcfcfa);
+  --light:color-mix(in srgb,var(--green) 10%,var(--paper));
+  --ink:color-mix(in srgb,var(--green) 16%,#202629);
+  --sub:color-mix(in srgb,var(--green) 15%,#586165);
+  --muted:var(--sub);
+  --line:color-mix(in srgb,var(--green) 12%,#f8f8f7);
+  --red:#ab3d34;
+  --ha-sky:color-mix(in srgb,var(--green) 9%,#f8fffe);
+  --ha-radius:16px;
+  --ha-gap:12px;
+  color-scheme:light;
+  accent-color:var(--green);
+}
+:root:has(> [data-habit-mode=dark]) {
+  color-scheme:dark;
+  --paper:color-mix(in srgb,var(--green) 6%,#171d20);
+  --canvas:color-mix(in srgb,var(--green) 4%,#101518);
+  --ink:color-mix(in srgb,var(--green) 10%,#f4f5f6);
+  --sub:color-mix(in srgb,var(--green) 12%,#b7bec5);
+  --light:color-mix(in srgb,var(--green) 15%,var(--paper));
+  --line:color-mix(in srgb,var(--ink) 15%,var(--paper));
+  --ha-sky:color-mix(in srgb,var(--green) 17%,var(--paper));
+  --red:#ffaba5;
+  --shadow:0 2px 8px #0001;
+}
+.habit-shell #side button:not(.selected) { color:var(--sub); }
+.habit-shell #toast { color:#f8fffd; }
+.habit-shell :is(output,.danger) { color:var(--red); }
+.habit-shell :is(#tasks .hh-timer-actions,.hh-offline .hh-timer-actions,#health-page,#habit-report) .primary,
+.habit-shell #tasks .th-habits button.primary {
+  background:var(--green); color:var(--paper);
+}
+.habit-shell:not([data-habit-palette=pine]) .hh-hero::before { mix-blend-mode:luminosity; opacity:.43; }
+[data-habit-mode=dark]:not([data-habit-palette=pine]) .hh-hero::before { opacity:.16; }
+[data-hide-companion] .hh-companion { display:none; }
+.habit-shell:has(.hh-offline) :is(#top,#bottom,#side):empty { display:none; }
+.habit-shell:has(.hh-offline) main { margin:0; padding-bottom:max(16px,env(safe-area-inset-bottom)); }
+.ha-tools { display:flex; flex:none; align-items:center; }
+.hh-offline .ha-tools { float:right; }
+.hh-offline > p[role=status] { clear:both; }
+.habit-shell :is(#top,#tasks,.hh-offline) .ha-tools button {
+  position:relative; justify-content:center; color:var(--sub); background:none;
+  gap:4px; min-height:44px; min-width:44px; padding:0 5px; font-size:13px; touch-action:manipulation;
+}
+.habit-shell :is(#top,#tasks,.hh-offline) .ha-tools [data-habit-look] { color:var(--green); }
+.ha-tools span { white-space:nowrap; }
+.habit-shell :is(#top,#tasks,.hh-offline) .ha-tools:is([data-sync-state=conflict],[data-sync-state=error],[data-sync-state=paused]) [data-habit-sync],
+#habit-look:is([data-sync-state=conflict],[data-sync-state=error],[data-sync-state=paused]) [data-habit-sync] span { color:var(--red); }
+.ha-tools:not([data-sync-state=synced]) [data-habit-sync]::after {
+  content:''; position:absolute; width:8px; height:8px; border-radius:50%; background:currentColor; top:7px; right:7px;
+}
+@media(min-width:601px) {
+  .ha-tools:not([data-sync-state=synced]) [data-habit-sync]::after { display:none; }
+}
+@media(max-width:600px) {
+  .ha-tools span { display:none; }
+  #top .ha-tools [data-habit-sync] { display:none; }
+  #top .ha-tools:not([data-sync-state=synced]) [data-habit-look]::after {
+    content:''; position:absolute; width:8px; height:8px; border-radius:50%; background:var(--red); top:7px; right:7px;
+  }
+  #tasks.hh-page .te-heading { gap:0; }
+  #tasks.hh-page .hl-health { padding-inline:4px; min-width:44px; justify-content:center; }
+}
+@media(max-width:389px) {
+  #tasks.hh-page .hl-health { font-size:0; gap:0; }
+  #tasks.hh-page .hl-health svg { display:block; width:21px; height:21px; }
+  .habit-shell #top .soft svg { display:none; }
+  .habit-shell #top .soft { justify-content:center; padding:0 8px; }
+}
+@media(max-width:355px) {
+  .habit-shell #top h1 { font-size:16px; }
+  .habit-shell #top { gap:0; }
+  #tasks.hh-page .te-heading { padding-inline:10px; }
+  #tasks.hh-page .te-heading h1 { font-size:17px; }
+}
+/* 窄屏短窗口也能独立滚动，关闭入口始终可达。 */
+body:has(#habit-look[open]) { overflow:hidden; }
+#habit-look {
+  padding:0; width:min(440px,100%); max-width:100%; border-radius:22px;
+  overscroll-behavior:contain; scrollbar-width:thin;
+}
+#habit-look button {
+  min-height:44px; min-width:44px; justify-content:center; touch-action:manipulation;
+  -webkit-tap-highlight-color:transparent;
+}
+#habit-look button:active { background-color:var(--light); }
+.ha-head {
+  position:sticky; top:0; display:flex; align-items:center; justify-content:space-between;
+  background:var(--paper); z-index:1; padding:6px 8px 4px 18px;
+}
+.ha-head h2 { font-size:18px; }
+.ha-body { padding:0 16px max(14px,env(safe-area-inset-bottom)); }
+.ha-body h3 { margin:16px 0 8px; font-size:15px; }
+.ha-modes,.ha-colors { display:grid; gap:4px; grid-template-columns:repeat(3,minmax(0,1fr)); }
+.ha-modes { background:var(--canvas); border-radius:var(--ha-radius); padding:4px; }
+.ha-modes button { font-size:14px; color:var(--sub); border-radius:12px; gap:5px; }
+.ha-modes [aria-pressed=true] { color:var(--green); background:var(--paper); box-shadow:var(--shadow); font-weight:650; }
+.ha-colors { grid-template-columns:repeat(4,minmax(0,1fr)); gap:6px; margin-bottom:var(--ha-gap); }
+.ha-colors button { padding:5px 0; gap:3px; flex-direction:column; border-radius:12px; font-size:13px; }
+.ha-colors i {
+  width:26px; height:26px; display:grid; place-items:center; border-radius:50%;
+  background:var(--day); color:var(--paper);
+}
+[data-habit-mode=dark] .ha-colors i { background:var(--night); }
+.ha-colors [aria-pressed=false] svg { visibility:hidden; }
+.ha-colors [aria-pressed=true] { color:var(--green); font-weight:650; background:var(--light); box-shadow:inset 0 0 0 1.5px; }
+#habit-look .ha-row {
+  border-top:1px solid var(--line); width:100%; border-radius:0; padding:0 2px;
+  min-height:52px; justify-content:flex-start; font-size:15px;
+}
+.ha-row :is(i,span),.ha-row[data-install] svg:last-child { margin-left:auto; }
+.ha-row span { font-size:13px; color:var(--sub); }
+.ha-row svg:first-child { color:var(--green); }
+.ha-row i { display:flex; background:var(--sub); width:40px; padding:3px; border-radius:18px; }
+.ha-row[aria-checked=true] i { justify-content:flex-end; background:var(--green); }
+.ha-row i::before { content:''; width:17px; height:17px; border-radius:50%; background:var(--paper); }
+.ha-body p { color:var(--sub); font-size:13px; margin-top:6px; }
+@media(max-width:600px) {
+  #habit-look { margin:auto auto 0; border-radius:22px 22px 0 0; }
+}
+@media(max-height:500px) and (min-width:560px) {
+  #habit-look { width:min(620px,96vw); }
+  .ha-colors { grid-template-columns:repeat(6,minmax(0,1fr)); }
+}

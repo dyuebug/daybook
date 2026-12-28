@@ -1,5 +1,6 @@
 import { esc, icon } from '../../shared/ui.js'
 import { symbol, shade, status } from '../tasks/habits-view.js'
+import { habitCompanion } from '../tasks/habit-companion.js'
 
 function medal(a) {
   const mark=a.habitId?symbol(a):icon('sun',22)
@@ -17,6 +18,7 @@ function earned(a) {
 
 export function awards(data) {
   return `<section class="hr-panel hr-awards-top">
+    ${habitCompanion({award:data.awards.length>0})}
     <h2>获得 <b>${data.awards.length}</b> 枚勋章</h2>
     <p>${data.awards.length?'每枚勋章都记下你最早达成目标的那一天。':'完成一次习惯目标，就能获得第一枚勋章。'}</p>
     <details class="hr-method"><summary>如何获得勋章</summary>

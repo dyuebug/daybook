@@ -1,5 +1,41 @@
 # 习惯与健康阶段进度
 
+## 2026-12-29 · 阶段 8 和 9 外观、移动安装和同步
+
+基于 `ff11b3b` 修改正式页面。无新增依赖、后端接口或数据库迁移。SQLite 仍为任务版本 v9，IndexedDB 仍为 `daybook-habit` v1，静态外壳 v3 升至 v4。入口见[外观与桌面安装](habit-health-guide.md#外观与桌面安装)和[离线及冲突核对](habit-health-guide.md#离线打卡和待同步记录)。
+
+### 文件与行为
+
+| 位置 | 本次文件 | 改动 |
+| --- | --- | --- |
+| `frontend/` | `index.html`、`app/{main.js,shell.js,responsive.css}`、`shared/habit-appearance.{js,css}` | 模块页头、设置抽屉、12 组配色、固定明暗或跟随系统、跨标签外观偏好。离开模块移除主题和清单入口。 |
+| `frontend/pages/` | `tasks/{habit-companion.js,habit-companion.css,habit-home.js,habit-home.css,habits.js,tasks.css}`、`habit-report/{awards.js,report.css}`、`health/health.css` | 原创芽芽六种状态、可关闭，完成和勋章仅执行一次 480ms 位移动画。卡片独立色、热图对勾、进度和计时排版。 |
+| `frontend/` | `habit.webmanifest`、`habit-512.png`、`habit-sw.js`、`shared/habit-install.{js,css}` | 复用 192px 图标，512px 适配遮罩。安装邀请与浏览器菜单指引、独立启动配置、资源校验及旧壳回退。 |
+| `frontend/shared/` | `habit-data.js`、`habit-db.js`、`habit-offline.js`、`habit-sync-panel.{js,css}` | 同步状态和原件对照。保留服务端或确认另记匹配的快捷增量。事务核对原队列序号、请求号和状态，拒绝过时操作，后续受阻项仍逐笔确认。 |
+| `tools/` | `habit-companion.test.mjs`、`habit-{appearance,mobile,sync-panel,upgrade}-smoke.cjs` | 角色、主题、响应式、升级失败和成功、联网回放及冲突测试。 |
+| `docs/` | `habit-health-{guide,progress,refactor-plan}.md` | 操作步骤、验收边界、证据和阶段表。 |
+
+### 实测与修正
+
+均使用临时 SQLite 和随机回环端口，使用 Playwright 驱动桌面 Edge，未操作真实服务。日志目录为 `artifacts/habit-phase89-1798474073271/`，下列截图目录也在本机 `artifacts/` 内。临时产物不随源码分发。
+
+- `go build -o <临时目录>/final.exe .` 和 `go build -o <临时目录>/backup.exe ./cmd/daybook-backup` 成功。`go test -count=1 ./...`、`go vet ./...`、`node --test tools/*.test.mjs` 通过，Node 144 项通过，0 跳过。
+- 运行 `node tools/<脚本名>-smoke.cjs <final.exe>`，下表 10 组均通过。导出脚本另传 `backup.exe`，升级脚本另传从 `ff11b3b` 取出的旧版 frontend 目录。
+
+| 脚本名 | 实测结果 | 临时证据目录 |
+| --- | --- | --- |
+| habit-mobile | 六页 × 浅深 × 320×568、360×800、375×812、390×844、412×915、430×932、768×1024、1440×900，共 96 组。检查溢出、方格边界、触控、滚动到底、缩短视口、返回及请求数量。清单无安装条件错误，缓存 161 项公开静态资源。 | `mobile-after-9d8vlP` |
+| habit-appearance | 12 色 × 两种手动模式、系统热切换、习惯独立色、切换不重读 API、持久化、800×360 横屏、六入口离线重开并联网返回。设置抽屉标题、说明、图标相对面板的最低抽样对比度 6.25∶1。减少动态效果时完成角色动画数为 0。 | `habit-appearance-fGYaPO` |
+| habit-upgrade | 隐去 512px 图标触发升级失败，停服断网刷新可用旧壳。补回后升级并再次停服刷新，队列原包和其他缓存不变。恢复网络并同号重放后仍为两笔共 500 mL。 | `habit-upgrade-GsBHPs` |
+| habit-sync-panel | 取消无写入，连续两次冲突、失效快照、丢响应重试后阅读仍为 14 页。饮水另记后重放仍 500 mL，体重 71 与 72 核对后保留 72，无覆盖请求。 | `habit-sync-panel-A9tc8M` |
+| habit-offline、habit-mood-timer | 在线 250 mL 加离线 250 mL，重放后 500 mL。会话失效、存储写失败、实例隔离、心情与计时重开通过。 | `habit-offline-PWQfvt`、`habit-mood-timer-W6hKSO` |
+| habit-home、health-integration | 零目标、布尔打卡、历史修改、撤销、健康关联、跨午夜、旧数据和双标签刷新通过。 | `habit-home-SB5fBL`、`health-integration-YjtuIE` |
+| habit-report、habit-export | 跨年统计、勋章重算、导出、隔离恢复和重启后新写入通过。 | `habit-report-PdoTbO`、`habit-export-uohA4j` |
+
+截图复核后修复了窄屏问候计数拆行、历史日期挤出进度环、运动卡计时和单位换行、离线页空导航留白。保留离屏热图卸载逻辑，测试仅对实际渲染的方格取色，同时核对所有习惯色。
+
+尚未验证 Android 真机安装、系统桌面独立启动、实际输入法、安全区、物理返回及低端机帧率。离线重开只展示快捷页，完整统计和历史需联网。浏览器主动清除站点数据可能丢失本机未同步记录，服务端备份不含浏览器队列。
+
 ## 2026-12-28 · 阶段 6 和 7 报告、成就、导出与恢复
 
 在 `ed15975` 上完善正式统计页，沿用 `#streak`、`#awards`、`#habit-notices` 及其后端规则。没有新增数据库迁移或依赖，仍为任务版本 v9。操作见[使用指南](habit-health-guide.md#周报月报与本机导出)和[停服备份与恢复](habit-health-guide.md#5-停服备份和恢复)，请求字段见[统计接口](habit-health-api.md#统计连续打卡与成就)。

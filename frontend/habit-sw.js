@@ -1,6 +1,6 @@
 // 仅安装公开页面资源。发布新页面依赖时递增版本，完整安装后才替换旧缓存。
 const prefix = 'daybook-habit-shell-'
-const version = prefix + '3'
+const version = prefix + '4'
 const images = new Set([
   '/brand.svg', '/icons.svg', '/landscape.svg', '/pages/tasks/habit-hills.svg',
   '/habit.webmanifest', '/habit-192.png', '/habit-512.png',
@@ -14,6 +14,7 @@ function isStatic(url) {
 }
 
 async function installShell() {
+  const fresh = !await caches.has(version)
   const cache = await caches.open(version)
   const seen = new Set()
   // 跟随入口样式、原生模块的静态 import 和样式的 @import。动态入口在 entries 显式列出。
@@ -25,6 +26,15 @@ async function installShell() {
     const request = new Request(url, { credentials: 'omit', redirect: 'error', cache: 'no-store' })
     const response = await fetch(request)
     if (response.status !== 200 || response.type !== 'basic') throw new Error('离线资源不可用')
+    // 部分静态服务会用状态码 200 返回 HTML 错误页。此时保持旧版本可用。
+    const mime = response.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase()
+    if ((url.pathname === '/' && mime !== 'text/html') ||
+        (url.pathname.endsWith('.js') && !['application/javascript', 'text/javascript'].includes(mime)) ||
+        (url.pathname.endsWith('.css') && mime !== 'text/css') ||
+        (url.pathname.endsWith('.png') && mime !== 'image/png') ||
+        (url.pathname.endsWith('.svg') && mime !== 'image/svg+xml')) {
+      throw new Error('离线资源类型不匹配')
+    }
     if (/\bprivate\b/i.test(response.headers.get('Cache-Control')) ||
         /\b(?:Authorization|Cookie|X-Daybook)\b/i.test(response.headers.get('Vary'))) {
       throw new Error('不能离线保存私有资源')
@@ -39,7 +49,12 @@ async function installShell() {
     }
     await Promise.all([cache.put(request, response), ...dependencies])
   }
-  await Promise.all(['/', ...entries, ...images].map(path => save(path)))
+  try {
+    await Promise.all(['/', ...entries, ...images].map(path => save(path)))
+  } catch (error) {
+    if (fresh) await caches.delete(version)
+    throw error
+  }
   await self.skipWaiting()
 }
 
@@ -47,7 +62,9 @@ self.addEventListener('install', event => event.waitUntil(installShell()))
 self.addEventListener('activate', event => event.waitUntil((async () => {
   await self.clients.claim()
   const keys = await caches.keys()
-  await Promise.all(keys.filter(k => k.startsWith(prefix) && k !== version).map(k => caches.delete(k)))
+  // 只淘汰本应用以前的静态外壳。待同步记录和草稿独立保存，不随版本清理。
+  await Promise.all(keys.filter(k => k.startsWith(prefix) && /^\d+$/.test(k.slice(prefix.length)) &&
+    k !== version).map(k => caches.delete(k)))
 })()))
 
 self.addEventListener('fetch', event => {

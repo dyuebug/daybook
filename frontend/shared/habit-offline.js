@@ -1,7 +1,9 @@
 import { esc } from './ui.js'
 import { requestId } from '../pages/tasks/drafts.js'
 import { readCards, saveCards, pendingRecords } from './habit-db.js'
-import { writeRecord, syncRecords, discardRecord, openOfflineRecords, hasRecordSession } from './habit-data.js'
+import { writeRecord, syncRecords, reviewRecord, openOfflineRecords, hasRecordSession, canSyncRecords } from './habit-data.js'
+import { openHabitSync } from './habit-sync-panel.js'
+import { mountOfflineTools } from './habit-appearance.js'
 import { prepareHabitShell } from './habit-shell.js'
 import { bindTimer, timerTarget } from './habit-timer.js'
 import { moodLabels, moodRecord, moodStrip } from './mood.js'
@@ -27,7 +29,7 @@ export function bindOutbox(root,instance,signal,onChange) {
   panel.hidden=true
   panel.setAttribute('aria-live','polite')
   root.prepend(panel)
-  let revision=0
+  let revision=0, visible=[]
   async function render() {
     const id=++revision
     try {
@@ -39,11 +41,13 @@ export function bindOutbox(root,instance,signal,onChange) {
         panel.textContent='同步已暂停，请重新连接原服务核对记录'
         return
       }
-      const canSync=navigator.onLine && !root.closest('.hh-offline')
+      const canSync=canSyncRecords(instance)
       onChange?.(rows)
+      visible=rows.slice(0,2)
       panel.hidden=!rows.length
-      panel.innerHTML=rows.length ? '<strong>待同步 · '+rows.length+' 笔</strong>'+
-        rows.map(row=>{
+      panel.innerHTML=rows.length ? '<div class="hs-more"><strong>待同步 · '+rows.length+' 笔</strong>'+
+        '<button type="button" data-review>'+(rows.some(r=>r.state!=='pending')?'核对差异':'查看全部')+'</button></div>'+
+        visible.map(row=>{
           const reason={conflict:'版本冲突，请核对服务端记录',rejected:'服务端拒绝，请核对记录',
             blocked:'前一笔未成功，请核对后重新记录'}[row.state]
           return '<div>'+esc(row.body.date || '')+' '+esc(row.label)+(reason?' · '+reason:'')+
@@ -56,11 +60,12 @@ export function bindOutbox(root,instance,signal,onChange) {
     }
   }
   panel.addEventListener('click',async e=>{
+    if (e.target.hasAttribute('data-review')) return openHabitSync()
     if (e.target.hasAttribute('data-sync')) return syncRecords()
-    const seq=Number(e.target.dataset.discard)
-    if (!seq || !confirm('已核对服务端记录？仅放弃这一笔本地操作，服务端记录不会被修改。')) return
-    try { await discardRecord(instance,seq) }
-    catch { panel.textContent='无法处理本地记录，请检查浏览器存储权限' }
+    const row=visible.find(r=>r.seq===Number(e.target.dataset.discard))
+    if (!row || !confirm('已核对服务端记录？仅放弃「'+row.label+'」这一笔本地操作，服务端记录不会被修改。')) return
+    try { await reviewRecord(row) }
+    catch { await render(); panel.append('无法处理这笔操作，请重新核对或检查浏览器存储权限') }
   },{signal})
   for (const name of ['daybook:outbox','online','offline','focus'])
     window.addEventListener(name,render,{signal})
@@ -78,7 +83,7 @@ export function bindOutbox(root,instance,signal,onChange) {
 
 // 离线启动不伪造 session、任务列表或今日统计。恢复认证后再挂载完整页面。
 export async function offlineHome(reconnect) {
-  if (!/^#(habit|health)(\/|$)/.test(location.hash)) return false
+  if (!/^#(habit|health|habit-stats|streak|awards|habit-notices)(\/|$)/.test(location.hash)) return false
   const instance=localStorage.getItem('habit.instance')
   if (!instance) return false
   const cache=await readCards(instance)
@@ -95,6 +100,7 @@ export async function offlineHome(reconnect) {
       (c.timer?'<button type="button" data-th="timer">计时</button>':'')+
       '<button type="button" class="primary" data-th="check">'+(c.binary?'打卡':'+ '+esc(c.body.amount)+' '+esc(c.unit))+'</button></article>').join(''):'<p>没有可离线打卡的计划，联网后可查看完整记录。</p>')+'</section>'
   const root=view.firstElementChild
+  mountOfflineTools(root,signal)
   bindOutbox(root.querySelector('.hh-pending'),instance,signal)
   const startTimer=bindTimer(root.querySelector('.hh-timer-slot'),instance,signal,()=>{
     root.querySelector('p').textContent='计时已保存在本机，等待同步'

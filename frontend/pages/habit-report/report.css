@@ -9,7 +9,7 @@
 .hr-nav b:not([hidden]) { position:absolute; top:0; right:1px; min-width:18px; padding:0 4px; line-height:18px; text-align:center; background:#b93238; color:white; font-size:12px; border-radius:15px; }
 .hr-open { width:fit-content; color:var(--green); min-height:44px; font-weight:600; font-size:14px; gap:6px; }
 #view>.hr-open { margin:-6px 0 10px; }
-#habit-report { max-width:1024px; margin:auto; overflow-wrap:anywhere; --tone:#198971; --hr-red:#c5534c; }
+#habit-report { max-width:1024px; margin:auto; overflow-wrap:anywhere; --tone:var(--green); --hr-red:#c5534c; }
 #habit-report [hidden] { display:none!important; }
 .hr-content[aria-busy] { cursor:progress; }
 .hr-status { background:var(--light); border-radius:14px; color:var(--green); padding:10px 14px; margin-bottom:12px; display:flex; align-items:center; gap:10px; justify-content:space-between; }
@@ -29,7 +29,11 @@
 .hr-row label input { accent-color:var(--green); width:17px; height:17px; }
 .hr-row+.hr-row { margin-bottom:-9px; }
 .hr-summary { padding:0; overflow:hidden; }
-.hr-hero { justify-content:space-between; gap:8px; color:#184d42; background:linear-gradient(100deg,#dff4eb 8%,#dff4ebd9 34%,transparent 73%),#dff4eb url('../tasks/habit-hills.svg') bottom right/auto 100% no-repeat; padding:13px 5% 24px; font-size:12px; }
+.hr-hero {
+  justify-content:space-between; gap:8px; color:var(--ink); padding:13px 5% 24px; font-size:12px;
+  background:linear-gradient(100deg,var(--ha-sky) 12%,transparent),var(--ha-sky) url('../tasks/habit-hills.svg') bottom right/auto 100% no-repeat;
+  background-blend-mode:normal,soft-light;
+}
 .hr-hero h2 { font-size:clamp(18px,4.8vw,24px); line-height:1.35; margin:3px 0 6px; }
 .hr-picker { display:inline-flex; align-items:center; position:relative; margin:0; font-size:15px; font-weight:600; gap:7px; min-height:44px; }
 .hr-picker select { position:absolute; inset:0; cursor:pointer; opacity:0; }
@@ -179,9 +183,8 @@
   .hr-row select { max-width:240px; }
   .hr-panel:not(.hr-summary) { padding:20px 23px; }
 }
-@media(prefers-color-scheme:dark) {
-  #habit-report { --tone:#60caae; --hr-red:#ff9a8e; }
-  .hr-hero { background:linear-gradient(100deg,#24453e 8%,#24453ed9 34%,transparent 73%),#24453e url('../tasks/habit-hills.svg') bottom right/auto 100% no-repeat; background-blend-mode:normal,soft-light; color:var(--ink); }
+body[data-habit-mode=dark] {
+  #habit-report { --hr-red:#ff9a8e; }
   .hr-ring circle+circle { stroke:color-mix(in srgb,var(--tone) 78%,var(--ink)); }
   .hr-calendar [data-state=done] { background:color-mix(in srgb,var(--tone) 60%,#92ebca); color:#11281d; }
   .hr-calendar .hr-detail [data-state=done] { background:color-mix(in srgb,var(--tone) 40%,#d0ffea); }

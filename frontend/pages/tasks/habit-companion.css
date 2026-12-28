@@ -1,0 +1,17 @@
+.hh-companion {
+  display:block; width:76px; height:auto; color:#483a30;
+  stroke:none; stroke-linecap:round; stroke-linejoin:round; pointer-events:none;
+}
+.hh-hero > .hh-companion {
+  flex:0 1 auto; width:clamp(44px,33cqi - 52px,96px); min-width:36px;
+  align-self:flex-end; margin-bottom:-10px;
+}
+.hr-awards-top > .hh-companion { float:right; margin-left:8px; }
+@container habit-list (max-width:316px) {
+  body:not([data-hide-companion]) .hh-hero .hh-ring { width:72px; height:72px; }
+  body:not([data-hide-companion]) .hh-hero .hh-ring strong { font-size:19px; }
+}
+@media (prefers-reduced-motion:no-preference) {
+  .hh-companion:is([data-pose=complete],[data-pose=award]) .hh-bird { animation:hh-lift .48s ease-out; }
+}
+@keyframes hh-lift { 42% { transform:translateY(-5px); } }

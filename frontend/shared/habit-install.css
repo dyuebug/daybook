@@ -1,0 +1,30 @@
+#habit-install {
+  width:min(420px,94vw);
+  max-height:90vh;
+  max-height:90dvh;
+  overflow:auto;
+  overscroll-behavior:contain;
+  padding:20px;
+}
+#habit-install header { gap:12px; }
+#habit-install header button { margin-left:auto; min-width:44px; }
+#habit-install button { min-height:44px; touch-action:manipulation; }
+#habit-install p { font-size:15px; line-height:1.65; }
+#habit-install .primary { width:100%; margin-bottom:14px; background:var(--green); color:var(--paper); }
+#habit-install .primary[hidden] { display:none; }
+#habit-install > small {
+  padding:12px;
+  background:var(--light);
+  border-radius:12px;
+  color:var(--ink);
+  font-size:14px;
+}
+@media (max-width:520px) {
+  #habit-install {
+    margin:auto auto 0;
+    border-radius:22px 22px 0 0;
+    width:100%;
+    max-width:none;
+    padding:16px max(16px,env(safe-area-inset-right)) max(20px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));
+  }
+}

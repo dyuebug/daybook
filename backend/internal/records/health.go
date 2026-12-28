@@ -94,6 +94,19 @@ func localMeasurementTime(day, clock string, loc *time.Location, offsetField str
 	return &t, nil
 }
 
+func checkSleepOverlap(tx *sql.Tx, id, start, end int64) error {
+	var overlap bool
+	if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM health_details
+		WHERE metric='sleep' AND deleted_at IS NULL AND record_id!=? AND measured_at<? AND end_at>?)`,
+		id, end, start).Scan(&overlap); err != nil {
+		return err
+	}
+	if overlap {
+		return errors.New("睡眠时段与已有记录重叠")
+	}
+	return nil
+}
+
 func (x *measurement) resolveTime(tx *sql.Tx, now time.Time, legacy bool) error {
 	loc := now.Location()
 	localStart := x.MeasuredAt == nil
@@ -120,14 +133,8 @@ func (x *measurement) resolveTime(tx *sql.Tx, now time.Time, legacy bool) error 
 			x.EndAt.Unix()-at.Unix() > 1e6*60 || (x.EndAt.Unix()-at.Unix())%60 != 0 {
 			return errors.New("睡眠结束必须晚于开始，时长按整分钟记录")
 		}
-		var overlap bool
-		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM health_details
-            WHERE metric='sleep' AND deleted_at IS NULL AND record_id!=? AND measured_at<? AND end_at>?)`,
-			x.ID, x.EndAt.Unix(), at.Unix()).Scan(&overlap); err != nil {
+		if err := checkSleepOverlap(tx, x.ID, at.Unix(), x.EndAt.Unix()); err != nil {
 			return err
-		}
-		if overlap {
-			return errors.New("睡眠时段与已有记录重叠")
 		}
 		x.Amount = x.EndAt.Sub(at).Minutes()
 		at = x.EndAt.In(loc)
@@ -266,4 +273,31 @@ func removeMeasurement(tx *sql.Tx, old measurement, now time.Time) ([]int64, err
 		return nil, err
 	}
 	return refreshMeasurements(tx, old.Metric, "", old.Date, now)
+}
+
+// 撤销软删除仅恢复原件。沿用原归属日和时区，避免按当前时区重新解析历史。
+func restoreMeasurement(tx *sql.Tx, id, version int64, now time.Time, out *healthResult) error {
+	var metric string
+	var start, end sql.NullInt64
+	err := tx.QueryRow(`UPDATE health_details SET deleted_at=NULL,version=version+1
+		WHERE record_id=? AND version=? AND deleted_at IS NOT NULL
+		RETURNING metric,version,measured_at,end_at`, id, version).Scan(&metric, &out.Version, &start, &end)
+	if err == sql.ErrNoRows {
+		return tasks.ErrConflict
+	}
+	if err != nil {
+		return err
+	}
+	if metric == "sleep" {
+		if err := checkSleepOverlap(tx, id, start.Int64, end.Int64); err != nil {
+			return err
+		}
+	}
+	var day string
+	if err := tx.QueryRow("SELECT date FROM records WHERE id=?", id).Scan(&day); err != nil {
+		return err
+	}
+	out.ID, out.AffectedDates = id, []string{day}
+	out.AffectedHabits, err = tasks.RefreshHealthHabits(tx, metric, day, now)
+	return err
 }

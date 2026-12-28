@@ -8,6 +8,7 @@ export const meta = {
   task: ['待办管理', 'circle-check-big'],
   focus: ['番茄专注', 'timer'],
   habit: ['习惯与健康', 'target'],
+  health: ['健康管理', 'heart-pulse'],
   med: ['用药记录', 'pill'],
   water: ['喝水记录', 'glass-water'],
   weight: ['体重记录', 'scale'],

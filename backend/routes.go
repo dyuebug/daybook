@@ -124,6 +124,6 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 		}
 		a.reminders.ServeHTTP(w, r)
 	default:
-		records.ServeHTTP(a.db, w, r)
+		records.ServeWithAccess(a.db, a.local, w, r)
 	}
 }

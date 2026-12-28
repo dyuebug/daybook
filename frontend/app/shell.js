@@ -1,15 +1,15 @@
 import { kinds, meta, s } from '../shared/state.js'
 import { $, btn, icon } from '../shared/ui.js'
 
-const nav = (k) => btn('go:' + k, icon(meta[k][1]) + meta[k][0], s.page === k || k === 'stats' && s.page === 'insights' ? 'selected' : '')
+const nav = (k) => btn('go:' + k, icon(meta[k][1]) + (k === 'health' ? '健康概览' : meta[k][0]), s.page === k || k === 'stats' && s.page === 'insights' ? 'selected' : '')
 export function shell() {
   const group = (title, keys) =>
     `<div class="group">${title ? `<small>${title}</small>` : ''}${keys.map(nav).join('')}</div>`
   $('#side').innerHTML =
     `<a class="brand" href="#home"><img src="/brand.svg" alt="">日序<span>Daybook</span></a>
- ${group('', ['home', 'calendar', 'stats'])}${group('计划与记录', ['task', 'focus', 'habit', 'count', 'note', 'knowledge', 'ledger'])}${group('健康管理', ['water', 'med', 'weight', 'sport'])}
+ ${group('', ['home', 'calendar', 'stats'])}${group('计划与记录', ['task', 'focus', 'habit', 'count', 'note', 'knowledge', 'ledger'])}${group('健康管理', ['health', 'water', 'med', 'weight', 'sport'])}
  <div class="foot">${s.local ? nav('assistant') : ''}${nav('settings')}<small><i></i> ${s.local ? '本地存储' : '已配对设备'}</small></div>`
-  const create = s.page === 'ledger'
+  const create = s.page === 'health' ? btn('go:habit',icon('target',17)+'习惯','soft') : s.page === 'ledger'
     ? btn('new:income', icon('plus', 16) + '记收入', 'line') + btn('new:expense', icon('minus', 16) + '记支出', 'line') + btn('quick-money',icon('plus', 17)+'记一笔','primary','记一笔 (N)')
     : btn('new:' + (kinds.includes(s.page) ? s.page : 'choose'), icon('plus') + '新建', 'primary')
   $('#top').innerHTML = `${btn('menu', icon('menu'), 'mobile', '打开导航')}<h1>${meta[s.page][0]}</h1>
@@ -21,7 +21,7 @@ export function shell() {
       btn(
         s.page === 'ledger' && i === 2 ? 'quick-money' : k === 'menu' ? 'menu' : 'go:' + k,
         s.page === 'ledger' && i === 2 ? icon('circle-plus',21)+'记一笔' : icon(meta[k]?.[1] || 'menu', 21) + ['今日', '待办', '习惯', '日历', '更多'][i],
-        s.page === k ? 'active' : '',
+        s.page === k || k === 'habit' && s.page === 'health' ? 'active' : '',
       ),
     )
     .join('')

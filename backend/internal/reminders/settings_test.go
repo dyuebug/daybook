@@ -71,4 +71,16 @@ func TestChannelConfig(t *testing.T) {
 	if storage.Pref(a.DB, "goal") != "2300" {
 		t.Fatal("goal not persisted")
 	}
+	var version int
+	if err := a.DB.QueryRow("SELECT version FROM health_metrics WHERE code='water'").Scan(&version); err != nil || version != 2 {
+		t.Fatal("饮水目标未同步版本", version, err)
+	}
+	if _, err := a.DB.Exec(`CREATE TRIGGER reject_goal BEFORE UPDATE ON health_metrics
+		WHEN NEW.code='water' BEGIN SELECT RAISE(ABORT,'test'); END`); err != nil {
+		t.Fatal(err)
+	}
+	request(t, a, uri, `{"action":"goal","goal":2100}`, 400)
+	if storage.Pref(a.DB, "goal") != "2300" {
+		t.Fatal("版本写入失败时饮水目标必须回滚")
+	}
 }

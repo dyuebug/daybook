@@ -1,0 +1,271 @@
+import { s } from '../../shared/state.js'
+import { esc, icon } from '../../shared/ui.js'
+import { add, date, diff, monthStart } from '../../shared/dates.js'
+import { announceHealth } from '../../shared/health-sync.js'
+import { requestId } from '../tasks/drafts.js'
+import { refreshNotices } from '../tasks/notices.js'
+import { healthRequest } from '../tasks/habit-measurements.js'
+import { dashboard } from './view.js'
+import { goalForm, goalBody, recordForm, recordBody, syncGoal } from './forms.js'
+import { selectPoint } from './trend.js'
+
+const explain = e => e.message==='PAIR'?'配对已失效，请重新连接':e.status===409?'记录或目标已变化，请重新读取后核对':
+  e.status===404?'这条记录已不存在，请重新读取':e.status?e.message:'连接失败，请检查个人服务或网络'
+const button = (action,label)=>`<button type="button" class="soft" data-hp="${action}">${label}</button>`
+
+export function mountHealth(view,metric='water') {
+  const owner=new AbortController()
+  const {signal}=owner, instance=s.instance
+  view.innerHTML=`<div id="health-page">
+    <div class="hp-status" role="status" hidden></div>
+    <div class="hp-content" aria-busy="true"></div>
+    <dialog id="hp-dialog" aria-labelledby="hp-heading"></dialog>
+  </div>`
+  const root=view.querySelector('#health-page')
+  const content=root.querySelector('.hp-content'), dialog=root.querySelector('dialog')
+  const status=root.querySelector('.hp-status')
+  let data, current={metric,span:'7',offset:0}, loading, writing=false, pending, undo
+  let lastHTML, retry, stale=false, edit, dirty=false, lastCup=0, changed=false, customRange=false
+  const notify = (text='',actions='')=>{
+    status.hidden=!text && !actions && !undo
+    status.innerHTML=esc(text)+actions+(!actions && !writing && undo?button('undo','撤销删除'):'')
+  }
+  const busy = flag=>flag?content.setAttribute('aria-busy','true'):content.removeAttribute('aria-busy')
+  const warn = text=>{
+    const output=dialog.querySelector('output')
+    output.textContent=text
+    if (text) output.scrollIntoView({block:'nearest'})
+  }
+  const canLeave = ()=>!writing && (!(pending||dirty) || confirm(pending?'保存结果待核对，确认离开？':'放弃未保存的修改？'))
+  function clearEdit() {
+    dirty=false
+    edit=null
+    if (dialog.open) dialog.close()
+  }
+  function closeEdit() {
+    if (!canLeave()) return
+    const reload=!!pending || stale || changed
+    pending=null
+    clearEdit()
+    if (reload) load()
+  }
+  function openEdit(type,record) {
+    const m=data.metrics.find(m=>m.code===data.metric)
+    const goal=type==='goal'||type==='custom'
+    const target=type==='custom'?null:m
+    edit={goal,target,record}
+    const title=goal?target?m.name+' · 目标设置':'自定义指标':(record?'编辑':'新增')+m.name
+    dialog.innerHTML=`<form>
+      <div class="hp-bar"><h2 id="hp-heading">${esc(title)}</h2>
+      <button type="button" data-hp="close" aria-label="关闭">${icon('x')}</button></div>
+      <fieldset>${goal?goalForm(target):recordForm(data,record)}</fieldset>
+      <output role="alert"></output>
+      <div class="hp-footer">${button('close','取消')}<button type="submit" class="primary">保存</button></div>
+    </form>`
+    const form=dialog.querySelector('form')
+    if (goal) {
+      syncGoal(form)
+      if (target?.code==='water' && !s.local) {
+        form.elements.minimum.readOnly=true
+        form.elements.minimum.closest('label').append('仅本机可修改')
+      }
+    }
+    dialog.showModal()
+    form.querySelector('fieldset input:not([disabled]),fieldset select')?.focus({preventScroll:true})
+    dialog.scrollTop=0
+  }
+
+  // 健康和关联习惯来自同一个服务端快照。表单打开时只标记外部变更，不覆盖输入。
+  async function load(next=current,notice='',scrollTo='',rollover=false) {
+    if (signal.aborted || pending || dialog.open || writing) return
+    loading?.abort()
+    const ctl=loading=new AbortController()
+    busy(true)
+    if (!data) notify('正在读取健康记录…')
+    const day=data?.today||s.habitToday||s.today
+    const {metric,span,offset}=next
+    const from=span==='custom'?next.from:add(day,1-Number(span))
+    const to=span==='custom'?next.to:day
+    const params=new URLSearchParams({view:'summary',metric,instance,from,to,offset})
+    try {
+      const result=await healthRequest('health?'+params,undefined,ctl.signal)
+      if (ctl!==loading || signal.aborted) return
+      if (result.instance!==instance)
+        throw Object.assign(Error('数据目录已切换，请重新加载'),{status:409})
+      if (span!=='custom' && day!==result.today) {
+        if (rollover) throw Object.assign(Error('服务日期未同步，请重新读取'),{status:400})
+        if (data) data.today=result.today
+        else s.habitToday=result.today
+        return load(next,notice,scrollTo,true)
+      }
+      if (offset && !result.items.length) return load({...next,offset:Math.max(0,offset-50)},notice,scrollTo)
+      const html=dashboard(result,span,offset,content.querySelector('.hp-more')?.open)
+      if (current.metric!==metric) undo=null
+      if (customRange || html!==lastHTML) content.innerHTML=lastHTML=html
+      data=result
+      current={metric,span,offset,from,to}
+      s.habitToday=result.today
+      s.goal=result.metrics.find(m=>m.code==='water')?.minimum??s.goal
+      stale=customRange=false
+      notify(notice)
+      if (scrollTo) content.querySelector(scrollTo)?.scrollIntoView({block:'start'})
+    } catch(e) {
+      if (ctl!==loading || signal.aborted) return
+      if (!rollover && e.status===400 && !data && metric!=='water') return load({...next,metric:'water'},'找不到该指标，已打开饮水记录')
+      retry=()=>load(next,notice,scrollTo)
+      stale=true
+      notify((notice?'已保存，重新读取失败。':'')+explain(e),button('retry','重新读取'))
+    } finally {
+      if (ctl===loading) {
+        loading=null
+        busy(false)
+        if (changed && !stale) refresh()
+      }
+    }
+  }
+
+  async function write(values) {
+    if (writing||loading||signal.aborted) return
+    if (!navigator.onLine) {
+      if (dialog.open) warn('网络已断开，请连接后保存')
+      else if (!pending) notify('网络已断开，恢复连接后将同步')
+      return
+    }
+    const body=pending||{...values,requestId:requestId(),instance}
+    const form=dialog.open?dialog.querySelector('form'):null
+    writing=true
+    busy(true)
+    if (form) { form.inert=true; warn('正在保存…') }
+    else notify('正在保存…')
+    let out
+    try {
+      out=await healthRequest('health',body,signal)
+      if (signal.aborted) return
+    } catch(e) {
+      if (signal.aborted) return
+      const unknown=e.message!=='PAIR' && (!e.status || e.status>=500 || e.status===408)
+      const conflict=[404,409].includes(e.status)
+      pending=unknown?body:null
+      stale=conflict
+      const text=unknown?'保存结果尚未确认，请用原请求重试。':explain(e)
+      if (form) {
+        form.querySelector('fieldset').disabled=unknown||conflict
+        form.querySelector('.primary').textContent=unknown?'重试保存':'保存'
+        form.querySelector('.primary').disabled=conflict
+        warn(text)
+      } else {
+        retry=unknown?()=>write():()=>load()
+        notify(text,button('retry',unknown?'重试保存':'重新读取')+(unknown?button('verify','核对记录'):''))
+      }
+      return
+    } finally {
+      writing=false
+      if (form) form.inert=false
+      busy(false)
+    }
+    pending=null
+    clearEdit()
+    undo=body.action==='delete'?{action:'restore',id:out.id,version:out.version}:null
+    announceHealth(instance)
+    if (body.metric==='med' || data.metric==='med') refreshNotices()
+    const text=({delete:'记录已删除',restore:'记录已恢复',metric:'指标已保存',update:'记录已更新'})[body.action]||'记录已保存'
+    let next={...current}
+    if (body.action==='metric') next={...next,metric:body.definition.code,offset:0}
+    if (out.item && (out.item.date<current.from || out.item.date>current.to)) {
+      next={...next,span:'custom',from:out.item.date,to:out.item.date,offset:0}
+    } else if (['drink','create'].includes(body.action)) next.offset=0
+    return load(next,text)
+  }
+
+  function refresh() {
+    if (loading || writing || pending || dialog.open || (customRange && !stale)) {
+      changed=true
+      return
+    }
+    changed=false
+    return load()
+  }
+  root.addEventListener('click',e=>{
+    const el=e.target.closest('button')
+    if (!el || writing || loading) return
+    const {hp,span,hpMetric,point}=el.dataset
+    if (hp==='close') return closeEdit()
+    if (hp==='retry') return retry?.()
+    if (hp==='verify') { pending=null; return load() }
+    if (!data || pending || stale) return
+    if (point!=null) return selectPoint(el)
+    if (hpMetric) return load({...current,metric:hpMetric,offset:0},'','.hp-analysis')
+    if (span==='custom') {
+      customRange=true
+      const f=content.querySelector('#hp-range')
+      f.hidden=false
+      content.querySelectorAll('[data-span]').forEach(b=>b.setAttribute('aria-pressed',String(b===el)))
+      return f.elements.from.focus({preventScroll:true})
+    }
+    if (hp==='week' || hp==='month') {
+      const to=data.today
+      const from=hp==='week'?add(to,-((date(to).getUTCDay()+6)%7)):monthStart(to)
+      return load({...current,span:'custom',from,to,offset:0})
+    }
+    if (span) return load({...current,span,offset:0})
+    if (hp==='next'||hp==='prev') return load({...current,offset:current.offset+(hp==='next'?50:-50)},'','.hp-history')
+    if (hp==='undo' && undo) return write(undo)
+    if (hp==='drink') {
+      if (performance.now()-lastCup<550 && lastCup) return
+      lastCup=performance.now()
+      return write({action:'drink',date:data.today,amount:250})
+    }
+    if (['custom','goal','add'].includes(hp)) return openEdit(hp)
+    const id=Number(el.closest('[data-hp-id]')?.dataset.hpId)
+    const r=data.items.find(v=>v.id===id)
+    if (!r) return
+    if (hp==='edit') return openEdit(hp,r)
+    if (hp==='delete' && confirm('删除 '+r.date+' 的这笔'+(r.metric==='sport'?'完整运动':'')+'记录？关联习惯会同步更新。'))
+      return write({action:'delete',id,version:r.version})
+  })
+  root.addEventListener('submit',e=>{
+    e.preventDefault()
+    e.stopPropagation()
+    if (writing || loading) return
+    const form=e.target
+    if (form.id==='hp-range') {
+      if (pending || stale) return
+      const from=form.elements.from.value, to=form.elements.to.value
+      if (from>to || diff(to,from)>366) return notify('请选择先后有序且不超过 367 天的区间')
+      return load({...current,span:'custom',from,to,offset:0})
+    }
+    if (!edit || !dialog.open || form.querySelector('.primary').disabled) return
+    if (pending) return write()
+    try {
+      return write(edit.goal?goalBody(form,edit.target,requestId()):recordBody(form,data,edit.record))
+    } catch(err) { warn(err.message) }
+  })
+  root.addEventListener('input',e=>{
+    if (e.target.form?.id==='hp-range') customRange=true
+  })
+  root.addEventListener('keydown',e=>{
+    if (e.target.dataset.point==null || !['ArrowLeft','ArrowRight'].includes(e.key)) return
+    e.preventDefault()
+    const next=e.target.parentNode.querySelector('[data-point="'+(+e.target.dataset.point+(e.key==='ArrowLeft'?-1:1))+'"]')
+    if (next) selectPoint(next)
+  })
+  dialog.addEventListener('cancel',e=>{ e.preventDefault(); closeEdit() })
+  dialog.addEventListener('input',()=>{ dirty=true; warn('') })
+  dialog.addEventListener('change',e=>{
+    const {form,name,checked}=e.target
+    if (name==='trend') syncGoal(form)
+    if (name==='remind' && checked) form.elements.done.checked=false
+    if (name==='done' && checked) form.elements.remind.checked=false
+  })
+  window.addEventListener('daybook:health-change',e=>{
+    if (e.detail?.instance===instance) refresh()
+  },{signal})
+  window.addEventListener('online',refresh,{signal})
+  window.addEventListener('offline',()=>{
+    if (!pending && !writing && !stale) notify('网络已断开，恢复连接后将同步')
+  },{signal})
+  window.addEventListener('beforeunload',e=>{
+    if (writing||pending||dirty) { e.preventDefault(); e.returnValue=true }
+  },{signal})
+  return {refresh,leave:canLeave,destroy() { owner.abort(); loading?.abort(); root.remove() }}
+}

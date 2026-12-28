@@ -233,7 +233,7 @@ README 和 `docs/implementation.md:26–37` 介绍旧入口。`TODO_ARCHITECTURE
 | 2 数据与 Go 核心 | 临时库 v7→v8、失败回滚、重启、目标版本与日周规则测试 | 已实现并通过合成库测试 |
 | 3 写入与 API | 幂等、版本、旧入口、软删、健康单一来源、鉴权与隐私负向测试 | 本轮指定的 Go 接口已实现，后续页面接口另行实施 |
 | 4 今日与热图 | 每卡批量加载、真实日期状态、键盘触摸和局部更新 | 已完成首页，见 9.3 |
-| 5 健康联动 | 四类旧记录、扩展测量、用药提醒、趋势、关联生效与解除 | 原件、指标、关联与站内用药提醒已实现，首页支持现有关联，关联配置与趋势页面待实施 |
+| 5 健康联动 | 四类旧记录、扩展测量、用药提醒、趋势、关联生效与解除 | 已完成健康概览、趋势、历史管理、关联配置及双向同步，见 9.4 |
 | 6 统计与成就 | 周期对账、勋章幂等重算、已读状态和主动导出 | 已实现日周完成度、连续和已结算统计，成就与导出未实施 |
 | 7 主题与移动 | 多宽度与 Android 真机、键盘、返回、主题、减动，PWA 可选 | 首页已验证桌面浏览器手机视口与系统浅深色，真机待验 |
 | 8 回归与文档 | 两种部署、恢复演练、跨模块回归、使用说明、限制和证据归档 | 本轮测试与变更清单见[开发记录](habit-health-api.md)，真实环境未验证 |
@@ -299,4 +299,41 @@ go test -v -count=1 -timeout 60s -run '^(TestHabit.*|TestInsightHabits.*|TestTas
 - 实测 5 项计划。饮水从 1750 到 2000 mL，达标 2 到 3 项、剩余 3 到 2 项、完成率 40% 到 60%，热力格与原件一致。只撤销新增 250 mL 后原记录保留。验证响应丢失原号重放、409 后无覆盖写、已保存但读失败只重读、离线与重连、零值确认、布尔重复、历史修改与撤销、周首切换、键盘焦点和暂停恢复。
 - 390px 本机样例 5 卡共 840 个自然日，首次习惯读取 1 次，响应解码后 86,392 字节，浏览器记录约 3 ms，首屏连预加载挂载 532 个日格。此结果仅代表本次临时库，未进行长期大库、SQL 语句数与滚动帧率压测。
 
-**边界**　未操作真实个人数据库，未做 Android 真机、WebView 或真实弱网测试。待核对的请求仅在页面内存中保留。旧时区无法定位的睡眠以 UTC 只读时间显示。年度回顾、趋势、成就和独立关联配置页面留待后续确认。
+**边界**　未操作真实个人数据库，未做 Android 真机、WebView 或真实弱网测试。待核对的请求仅在页面内存中保留。旧时区无法定位的睡眠以 UTC 只读时间显示。首页阶段之后，趋势和关联配置已在健康阶段完成，详见 9.4。年度回顾与成就不在本阶段范围内。
+
+### 9.4 健康联动实施记录
+
+**入口与数据**
+
+从侧栏「健康概览」或习惯页顶部「健康管理」进入 `#health`。旧饮水、用药、体重与运动列表保留，可通过 `#health/weight` 等地址直达对应指标。当天概览与区间筛选分开。支持今日、近 7 天、近 30 天、自定义起止及本周一或本月初至今天。卡片支持隐藏和恢复，更多指标中可新建自定义指标。历史列表按 50 笔分页，支持新增、补录、编辑、软删和撤销最近一次删除。
+
+在习惯详情选择「关联健康指标」，选择同单位总量累计或有测量即打卡。默认从次日生效，周目标默认从下周一开始。可指定历史生效日，服务端核验目标版本、单位及与已有手动事件的冲突。解除日期不包含在原关联区间内，当日已有记录时应选更晚日期。解除保留此前关联区间与原始测量。用药沿用站内提醒、已服和未服状态，不参与自动关联。
+
+沿用 v8，无新增表、迁移脚本或批量数据改写。`records` 及同 ID 的 `health_details` 保存一笔测量及其元信息。`habit_entries`、`checks` 是可重算的日汇总，关联测量不插入 `habit_events`。旧入口和习惯卡片共用健康原件。运动距离与消耗随同一运动编辑或删除。血压按组保存，睡眠按起止时刻实际相差分钟数计算，归醒来日。接口和统计口径见[汇总与撤销](habit-health-api.md#健康页汇总与撤销)。
+
+页面仅访问个人服务。健康页一次读取返回所选指标的历史、趋势、今日全部卡片和关联习惯进度。成功写入后本页重读，同源其他标签页仅收到实例变更信号，按需重读，不传测量值。编辑过程中暂缓外部刷新。受限环境或不同设备依赖页面重新激活或定时读取，离线期间不在浏览器持久化健康数据。
+
+**本阶段实际改动**
+
+| 目录 | 文件 |
+|---|---|
+| `backend/` | `routes.go`、`habit_health_test.go` |
+| `backend/internal/records/` | `health.go`、`health_http.go`、`http.go`、`health_summary.go`、`health_test.go`、`health_summary_test.go` |
+| `backend/internal/tasks/` | `habit_health.go`、`habit_health_projection_test.go` |
+| `backend/internal/reminders/` | `settings.go`、`settings_test.go` |
+| `frontend/` | `index.html`、`app/main.js`、`app/navigation.js`、`app/shell.js`、`app/responsive.css`、`shared/state.js`、`shared/health-sync.js` |
+| `frontend/pages/health/` | `page.js`、`view.js`、`trend.js`、`forms.js`、`health.css` |
+| `frontend/pages/records/` | `list.js` |
+| `frontend/pages/tasks/` | `habit-links.js`、`habit-links.css`、`habit-measurements.js`、`habits-view.js`、`habits.js`、`tasks.css` |
+| `tools/`、`docs/` | `health-integration-smoke.cjs`、`habit-health-api.md`、`habit-health-refactor-plan.md` |
+
+**验收记录**
+
+- `go test ./...`、`go test -count=1 ./...`、`go vet ./...` 通过。`go test -race -buildvcs=false -count=1 -timeout=180s ./backend/internal/tasks ./backend/internal/records ./backend/internal/reminders ./backend` 通过。27 个已跟踪的 Node 测试文件共 135 项通过。
+- 本机独立构建 `go build -buildvcs=false -o <独立目录>/daybook.exe .`，用 Edge 和 Playwright 执行 `node tools/health-integration-smoke.cjs <exe>`、`node tools/habit-home-smoke.cjs <exe>` 和 `node tools/smoke.cjs <exe>`。均通过。健康脚本在随机端口用临时空库启动 Go 服务，经真实 API 写入样例。自动拦截并检查浏览器跨源请求，没有发现外部请求。
+- 饮水 1500 → 1750 → 2000 mL。第一笔 250 mL 响应丢失后按原号重试仅增加一次。第二笔从习惯页记录，改到昨天再改回、删除再恢复均同步。改健康目标为 2200 mL 后，习惯目标仍为 2000 mL。超额至 2250 mL 后文字保留实际数量，进度条封顶。
+- 运动 20 分钟、2.5 km、105 kcal 来自同一 ID。当天两次称重 62、63 kg，均值 62.5 kg，习惯只贡献一次。删除最后一条才回到未达标，恢复后再达标。血压缺项被拒，122/80 从习惯页写入后健康页同步显示。步数解除后新测量没有打卡，旧日 6500 步保留。跨午夜 22:30 至 06:30 归醒来日 480 分钟，改为 05:30 后变为 420 分钟。
+- 检查四类旧记录的 ID 和字段、用药提醒和服用切换、目标上下限、隐藏、同日多笔、区间趋势、51 条历史翻页、409 冲突无覆盖、保存成功但读取失败只重读、离线恢复、跨年补录、睡眠冲突、投影失败回滚。Go 测试核对未生成重复手动事件。
+- 首轮修正折线最右侧点击区溢出、360px 血压单位换行和深色变量未生效。复测 320、360、390、412、1366px 和 390px 深色，检查页面宽度及明暗背景实际变化。最终截图在本机 `artifacts/health-integration-pAk0m5/`，包括 `health-390.png`、`trend-30-390.png`、`link-390.png`、`sleep-390.png` 等。
+
+**验证范围**　未接触真实个人库，未连接真实通知渠道或远程模型。旧记录来自隔离库和迁移测试。移动端为桌面 Edge 模拟视口，未做 Android 真机、WebView、真实弱网或长期大库压测。待核对请求号与最近一次删除的撤销按钮仅在当前页面内存中保留。

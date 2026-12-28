@@ -12,8 +12,13 @@ import (
 	"daybook/backend/internal/webapi"
 )
 
-// ServeHTTP 处理本机和配对设备共用的记录接口。
+// ServeHTTP 保留直接调用入口，默认按配对端的权限处理。
 func ServeHTTP(db *sql.DB, w http.ResponseWriter, r *http.Request) {
+	ServeWithAccess(db, false, w, r)
+}
+
+// ServeWithAccess 使用监听入口提供的本机权限，不接受客户端指定。
+func ServeWithAccess(db *sql.DB, local bool, w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/api/countdowns" || strings.HasPrefix(r.URL.Path, "/api/countdowns/") {
 		serveCountdowns(db, w, r)
 		return
@@ -23,7 +28,7 @@ func ServeHTTP(db *sql.DB, w http.ResponseWriter, r *http.Request) {
 	var err error
 	switch r.Method + " " + r.URL.Path {
 	case "GET /api/health", "POST /api/health":
-		result, err = healthHTTP(db, w, r)
+		result, err = healthHTTP(db, local, w, r)
 	case "GET /api/list":
 		f := Filter{Day: q.Get("day"), Kind: q.Get("kind"), Search: q.Get("q")}
 		if q.Has("offset") {
@@ -151,6 +156,9 @@ func ServeHTTP(db *sql.DB, w http.ResponseWriter, r *http.Request) {
 	}
 	if r.URL.Path == "/api/health" {
 		switch {
+		case errors.Is(err, errLocalWaterGoal):
+			webapi.Fail(w, http.StatusForbidden, err.Error())
+			return
 		case errors.Is(err, tasks.ErrNotFound):
 			webapi.Fail(w, http.StatusNotFound, "健康记录不存在")
 			return

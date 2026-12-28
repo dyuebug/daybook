@@ -11,6 +11,7 @@ import { saveSettings, settingsAction, tests } from '../pages/settings/channels.
 import { closeBinding, error, modal, show, toast } from './dialog.js'
 import { activeCounts, activeNotebook, go, navigate, render } from './navigation.js'
 import { countEvents } from '../pages/countdown/api.js'
+import { announceHealth } from '../shared/health-sync.js'
 import { requestId } from '../pages/tasks/drafts.js'
 import { startNotices } from '../pages/tasks/notices.js'
 import { bookAction, canLeave, changeMonth, dirty, edited, financialForm, ledgerAction, ledgerSubmit, openMoney } from '../pages/ledger/ledger.js'
@@ -37,7 +38,12 @@ async function update(path, body, msg) {
   const owner = modal.open ? modal.firstElementChild : null
   const quick = $('#quick input')
   const initialTitle = owner ? editing?.title : body.title
+  const kind = body.kind || s.rows.find(r=>r.id===body.id)?.kind
   await api(path, body)
+  if (path==='health' || path==='settings' && body.goal!=null ||
+      ['save','delete','check'].includes(path) && ['water','weight','sport','med'].includes(kind)) {
+    announceHealth(s.instance)
+  }
   const current = owner && modal.open && owner === modal.firstElementChild
   if (path === 'save' && !body.id) {
     if (current && body.date && s.page === 'calendar') selectDay(body.date)
@@ -296,7 +302,7 @@ document.addEventListener('keydown', (e) => {
   }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
     e.preventDefault()
-    if (!modal.open && !document.querySelector('#th-dialog[open]')) show(search())
+    if (!modal.open && !document.querySelector('#th-dialog[open],#hp-dialog[open]')) show(search())
   }
   if (e.key === 'Escape' && !e.isComposing) {
     if (!modal.open && !document.body.classList.contains('open') && e.target.type !== 'search') activeNotebook()?.escape()

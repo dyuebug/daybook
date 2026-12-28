@@ -1,0 +1,24 @@
+#tasks.hh-page .hl-health {
+  display:inline-flex; align-items:center; gap:5px; color:var(--green);
+  padding-inline:7px; min-height:44px; text-decoration:none; font-weight:600; font-size:14px; white-space:nowrap;
+}
+#tasks.hh-page .hl-health:hover { text-decoration:underline; }
+#tasks #th-details [data-th=links] {
+  color:var(--green); background:var(--light); margin:8px 0 0; padding:8px 13px;
+  text-align:left; max-width:100%; overflow-wrap:anywhere;
+}
+#th-dialog .hl-config { display:grid; gap:14px; grid-template-columns:minmax(0,1fr); }
+#th-dialog .hl-config label { display:grid; grid-template-columns:minmax(0,1fr); }
+#th-dialog .hl-preview { background:var(--light); border-radius:12px; color:var(--green); line-height:1.65; padding:10px 12px; white-space:pre-line; }
+#th-dialog .hl-goal { margin-top:4px; }
+#th-dialog .hl-warning { color:var(--tk-red); background:var(--canvas); }
+#th-dialog .hl-history > div {
+  display:grid; grid-template-columns:minmax(0,1fr) auto; gap:4px 8px;
+  padding:10px 0; border-top:1px solid var(--line); margin-top:8px;
+}
+#th-dialog .hl-history > div span { color:var(--green); }
+#th-dialog .hl-history small { grid-column:1/-1; }
+@media (max-width:349px) {
+  #tasks.hh-page .hl-health { padding-inline:3px; font-size:13px; }
+  #tasks.hh-page .hl-health svg { display:none; }
+}

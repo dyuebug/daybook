@@ -1,14 +1,17 @@
-import { esc } from '../../shared/ui.js'
+import { esc, icon } from '../../shared/ui.js'
+import { announceHealth } from '../../shared/health-sync.js'
 import { requestId } from './drafts.js'
 import { message } from './store.js'
 import { refreshNotices } from './notices.js'
 import { advance } from './calendar-time.js'
 import { healthRequest, measurements, measurementAction, measurementBody } from './habit-measurements.js'
+import { prepareLinks, previewLinks, linkRequest } from './habit-links.js'
 import { createHome, isBinary } from './habit-home.js'
 import { habitDetail, button } from './habits-view.js'
 import { definition, entry, readDefinition, reminder, syncGoal } from './habits-form.js'
 
 const success = {
+  link:'已保存健康关联', unlink:'已保存解除日期',
   create:'已新建习惯', update:'已保存习惯', archive:'已归档', restore:'已恢复', delete:'已删除习惯',
   editEvent:'已修改记录', revokeEvent:'已撤销记录', confirm:'已确认零值', pause:'已暂停', resume:'已继续',
   up:'已调整顺序', down:'已调整顺序', check:'已打卡', set:'已保存记录', cancel:'已取消打卡',
@@ -19,7 +22,8 @@ export function createHabits(host,{store,signal,layer,toast,openTask}) {
   const root = host.closest('#tasks')
   root.classList.add('hh-page')
   const heading = root.querySelector('.te-heading')
-  heading.insertAdjacentHTML('beforeend',button('add','新建习惯','plus','id="th-add" hidden'))
+  heading.insertAdjacentHTML('beforeend','<a class="hl-health" href="#health">'+icon('heart-pulse',17)+'健康管理</a>'+
+    button('add','新建习惯','plus','id="th-add" hidden'))
   const addButton = heading.querySelector('#th-add')
   addButton.addEventListener('click',()=>{
     if (data && !loading && !writing && !retry) edit('add')
@@ -34,6 +38,7 @@ export function createHabits(host,{store,signal,layer,toast,openTask}) {
   const home = createHome(list,host,signal)
   let filter = 'all', category = '', scroll = 0, returnDate = '', returnCell = ''
   let active = false, archived = false, data, selected = 0, offset = 0
+  let healthChanged = false
   let loading, writing = false, lastCheck, retry, dirty = false, composing = false, editing
   const item = id => data?.items.find(h=>h.id===id)
   const busy = () => writing
@@ -114,6 +119,7 @@ export function createHabits(host,{store,signal,layer,toast,openTask}) {
       if (loading===ctl) {
         loading = null
         grid.removeAttribute('aria-busy')
+        flushHealth()
       }
     }
   }
@@ -123,6 +129,18 @@ export function createHabits(host,{store,signal,layer,toast,openTask}) {
     if (!data) return status.retry?.()
     return load(data.date===data.today ? '' : data.date,selected,offset)
   }
+
+  // 其他标签页的测量可能影响卡片和详情，当前表单与待重试的原请求不能被覆盖。
+  function flushHealth() {
+    if (!healthChanged || !active || signal.aborted || loading || writing || retry || dialog.open || !navigator.onLine) return
+    healthChanged = false
+    refresh()
+  }
+  window.addEventListener('daybook:health-change',({detail})=>{
+    if (detail?.instance!==m.instance) return
+    healthChanged = true
+    flushHealth()
+  },{signal})
 
   function report(text) {
     const el = dialog.querySelector('output')
@@ -169,10 +187,12 @@ export function createHabits(host,{store,signal,layer,toast,openTask}) {
       if (health && !saved) {
         await healthRequest('health',body,signal)
         saved = true
+        announceHealth(m.instance)
       }
       const result = health ? await store.request(homePath(data.date,selected,0),undefined,signal)
                             : await store.request('/habits',body)
       if (signal.aborted) return
+      if (!health && ['link','unlink','update','delete','archive','restore','pause','resume'].includes(body.action)) announceHealth(m.instance)
       if (!health && ['create','restore'].includes(body.action)) {
         archived = false
         filter = 'all'
@@ -191,9 +211,10 @@ export function createHabits(host,{store,signal,layer,toast,openTask}) {
       const conflict = !saved && [404,409].includes(err.status)
       const text = saved ? '测量已保存，请重新读取首页' : failed ? '保存结果尚未确认，请重试核对' : conflict ? (form?'记录已变化，请关闭并重新核对':'记录已变化，请刷新后核对') : message(err)
       if (form) {
-        form.querySelector('fieldset').disabled = failed
+        form.querySelector('fieldset').disabled = failed || conflict
         form.querySelector('.primary').textContent = saved ? '重新读取' : failed ? '重试保存' : '保存'
         form.querySelector('.primary').disabled = conflict
+        if (!failed && !conflict && editing?.links) previewLinks(form,data,editing.h,editing.links)
         report(text)
       } else {
         status.retry = failed ? ()=>write() : refresh
@@ -203,6 +224,7 @@ export function createHabits(host,{store,signal,layer,toast,openTask}) {
       writing = false
       grid.removeAttribute('aria-busy')
       if (form) form.inert = false
+      flushHealth()
     }
   }
 
@@ -221,39 +243,43 @@ export function createHabits(host,{store,signal,layer,toast,openTask}) {
     if (dialog.open) layer.filterOpen(layer.navMode.matches)
   },{signal})
 
-  async function measure(metric,h) {
+  async function measure(metric,h,links=false) {
     const ctl = loading = new AbortController()
     grid.setAttribute('aria-busy','true')
-    notify('正在读取测量记录…')
+    notify(links?'正在读取健康指标…':'正在读取测量记录…')
     try {
-      const fields = await measurements(data,metric,ctl.signal,h)
+      const fields = links ? await prepareLinks(data,h,ctl.signal) : await measurements(data,metric,ctl.signal,h)
       if (ctl!==loading || signal.aborted) return
       notify()
-      edit('health',h,null,fields)
+      edit(links?'links':'health',h,null,fields)
     } catch(err) {
       if (ctl!==loading || signal.aborted) return
       notify(message(err),button('retry','重新读取'))
-      status.retry = ()=>measure(metric,h)
+      status.retry = err.status===409 ? refresh : ()=>measure(metric,h,links)
     } finally {
       if (ctl===loading) {
         loading = null
         grid.removeAttribute('aria-busy')
+        flushHealth()
       }
     }
   }
 
-  function edit(action,h,event,health) {
+  function edit(action,h,event,fields) {
     if (dialog.open) return
     const record = action==='entry' || !!event
-    const title = health?'健康记录':event?'修改这笔记录':record ? '记录打卡' : h?'编辑习惯':'新建习惯'
-    editing = {record,h,event,health:!!health}
+    const links = action==='links' ? fields : null
+    const health = action==='health'
+    const title = links?'健康指标关联':health?'健康记录':event?'修改这笔记录':record ? '记录打卡' : h?'编辑习惯':'新建习惯'
+    editing = {record,h,event,health,links}
     dirty = composing = false
     dialog.innerHTML = '<div class="th-line"><h2 id="th-title">'+title+'</h2>'+button('close','关闭','x')+
-      '</div><form><fieldset>'+(health || (record?entry(h):definition(h,m.items,data.date,data.items)))+
+      '</div><form><fieldset>'+(links?.fields || fields || (record?entry(h):definition(h,m.items,data.date,data.items)))+
       '</fieldset><output role="alert"></output><div class="th-line">'+button('close','取消')+
       '<button type="submit" class="primary">保存</button></div></form>'
     const form = dialog.querySelector('form')
-    if (!record && !health) syncGoal(form)
+    if (links) previewLinks(form,data,h,links)
+    else if (!record && !health) syncGoal(form)
     if (event) {
       const f = form.elements
       f.action.disabled = true
@@ -272,6 +298,7 @@ export function createHabits(host,{store,signal,layer,toast,openTask}) {
   })
   dialog.addEventListener('change',event=>{
     const f = event.target.form
+    if (editing.links) return previewLinks(f,data,editing.h,editing.links,event.target.name)
     if (['kind','recordType','icon','color','startDate'].includes(event.target.name) && !editing.health) syncGoal(f,event.target.name)
     if (event.target.name==='action' && !editing.amountEdited) {
       const amount = f.elements.amount
@@ -314,6 +341,11 @@ export function createHabits(host,{store,signal,layer,toast,openTask}) {
     const {record,h} = editing
     const f = e.target.elements
     try {
+      if (editing.links) {
+        const request = linkRequest(e.target,editing.links)
+        if (request) return write(request.action,h,request.values)
+        return
+      }
       if (editing.health) return write('health',null,measurementBody(e.target))
       if (editing.event) {
         const values = {eventId:editing.event.id,amount:+f.amount.value}
@@ -332,11 +364,14 @@ export function createHabits(host,{store,signal,layer,toast,openTask}) {
       layer.filterOpen(true)
       return fit()
     }
-    const stale = retry || find('#th-dialog .primary').disabled
+    const stale = retry || find('#th-dialog fieldset').disabled || healthChanged
     dirty = false
     editing = retry = null
     layer.filterOpen(false)
-    if (stale) refresh()
+    if (stale) {
+      healthChanged = false
+      refresh()
+    }
   })
 
   host.addEventListener('change',e=>{
@@ -408,6 +443,7 @@ export function createHabits(host,{store,signal,layer,toast,openTask}) {
         return paint()
       case 'add': return edit(action)
       case 'edit': return edit(action,h)
+      case 'links': return measure(null,h,true)
       case 'health': return measure(el.dataset.metric)
       case 'entry':
       case 'review': return info.link ? measure(info.link.metric,h) : edit('entry',h)

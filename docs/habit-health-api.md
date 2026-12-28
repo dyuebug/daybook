@@ -86,6 +86,32 @@
 
 `GET /api/health?from=2024-02-29&to=2024-03-01&metric=water&offset=0` 返回 `metrics/items/more`、实例、个人时区及今日。默认查询今日，跨度最多 367 天，每页 50 笔。`GET /api/health?id=42` 定位单条。指标包括 water、weight、sport、distance、kcal、med、height、bodyFat、waist、bloodPressure、heartRate、glucose、steps、sleep。distance 和 kcal 是同笔 sport 的可选字段。BMI 由当时最近的有效身高推导，缺少依据时不返回。
 
+### 健康页汇总与撤销
+
+`GET /api/health?view=summary&metric=water&from=2024-02-01&to=2024-02-29&offset=0&instance=INSTANCE` 沿用上述查询约束，默认指标为 water，不能与 id 合用。未带 view 的旧查询保留原返回格式。汇总、历史和今日联动状态共用一个 SQLite 读取事务。
+
+| 字段 | 口径 |
+|---|---|
+| `today / clock / timezone` | 个人时区日期、当前时分与时区。`metric / from / to` 标明筛选条件。 |
+| `overview[code]` | 始终取今天。amount 是当天累计或最近测量，secondary 是配对值，count 为笔数，time 为最后记录的时分。未测为 null，明确零单独保留。用药 amount 为已服次数。 |
+| `linkedHabits[]` | 所选指标今天有效的未归档习惯，含 id、name、mode、day。day 与习惯页复用排期、历史目标和达标计算。周目标 progress 是本周累计，amount 是当天贡献。 |
+| `summary` | 区间内的 latest、change、average、minimum、maximum、笔数 count 和有记录天数 days。数据不足的变化量为 null。血压同时提供以 Secondary 结尾的各项值。 |
+| `summary.points[]` | 每个有记录日期一项，按日期升序排列，含 date、amount、secondary、count。历史 items 每页 50 条，翻页不改变区间统计。 |
+
+逐次测量按原始读数计算最近值、前后差和平均，图上为每日均值。累计类、睡眠和服药先按日汇总，再按有记录的日期统计。无记录日不补零，图表在缺测处断线。运动距离和消耗读取同笔运动的补充字段，旧版未填的零值不参与这两项统计。个人范围用于展示，血压的目标范围仅针对收缩压，不作诊断。
+
+删除用 `action=delete` 加原件 ID 和版本。撤销用删除响应中的 id 和更新后的 version，另取新的请求号。相同请求号和相同请求体可重放。
+
+```json
+{"instance":"INSTANCE","requestId":"restore-1","action":"restore","id":42,"version":2}
+```
+
+恢复在原 ID 上递增版本，保留原时区和归属日期，同事务重算相关习惯。旧版本或已恢复后换号重试返回 409。睡眠恢复时若与有效记录重叠，整笔回滚。健康页提供最近一次删除的撤销入口，切换指标或成功执行下一笔写入后清除。
+
+饮水卡片的每日目标与旧设置共用 `prefs.goal`。summary 的 water 定义返回 `trend=higher` 和 `minimum`。通过 `action=metric` 修改时要求本机入口、当前指标版本和 1 至 50000 的整数 mL。旧设置修改会同步更新指标版本。配对设备可在保留原目标的情况下隐藏卡片，越权修改目标返回 403。饮水习惯本身的目标及历史版本独立保留。
+
+### 关联与原件写入
+
 以下先向 `POST /api/tasks/habits` 建立关联。示例假设生效日及之后无手动事件。
 
 ```json
@@ -145,4 +171,4 @@
 
 专项测试覆盖 v7 回填、内容偏差、事务失败及重复打开、零目标与显式零、布尔重复、指定星期、跨月年、历史目标、暂停归档恢复、逐笔改撤、跨日联动、并发同号、查询计划、夏令时及跨夜睡眠。已验证投影写入失败时原件与请求凭证一并回滚。实际库可能包含测试夹具未涵盖的历史差异。
 
-**本轮边界**　未使用真实个人库、真实通知渠道、远程模型或 Android 真机。未演练整套真实备份恢复和断电，未对大型个人历史做压力测试。快捷饮水的待核对请求只保留在当前页面内存，刷新后须先核对记录。健康测量已软删但无通用恢复接口，习惯支持恢复。跨单位关联、完整热图和趋势页面、勋章、导出等没有在本轮交付。
+**本轮边界**　未使用真实个人库、真实通知渠道、远程模型或 Android 真机。未演练整套真实备份恢复和断电，未对大型个人历史做压力测试。快捷饮水的待核对请求只保留在当前页面内存，刷新后须先核对记录。后续健康阶段已加入测量恢复接口、趋势和关联配置，见[健康联动验收](habit-health-refactor-plan.md#94-健康联动实施记录)。跨单位关联、勋章与导出不在本阶段范围内。

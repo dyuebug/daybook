@@ -267,7 +267,7 @@
 }
 /* 待办、专注和习惯共用一套工作区配色。 */
 @media (prefers-color-scheme: dark) {
-  :root:has(body.tk-page), dialog:has(#editor[data-task]) {
+  :root:has(body.tk-page, #health-page), dialog:has(#editor[data-task]) {
     color-scheme: dark;
     --canvas: #141c1b;
     --paper: #1d2826;
@@ -278,9 +278,9 @@
     --light: #25463b;
     --line: #33443e;
   }
-  .tk-page #side button:not(.selected) { color: var(--sub); }
-  .tk-page #toast { color: var(--ink); }
-  :is(.tk-page, dialog:has(#editor[data-task])) :is(output, .danger) { color: #ff9c92; }
+  :is(.tk-page, body:has(#health-page)) #side button:not(.selected) { color: var(--sub); }
+  :is(.tk-page, body:has(#health-page)) #toast { color: var(--ink); }
+  :is(.tk-page, body:has(#health-page), dialog:has(#editor[data-task])) :is(output, .danger) { color: #ff9c92; }
   :is(.tk-page, dialog:has(#editor[data-task])) :is(.line, .plain, .soft, .search, #side button:not(.selected)):hover { background: var(--light); }
   #editor[data-task] :is(input:not([type="checkbox"]), textarea, select) { border-color: #667f75; }
 }

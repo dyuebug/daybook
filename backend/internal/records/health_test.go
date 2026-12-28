@@ -22,14 +22,42 @@ type healthItem struct {
 	Amount, Secondary, BMI                                float64
 }
 type healthResponse struct {
-	ID, Version int64
-	Instance    string
-	Item        healthItem
-	Items       []healthItem
-	Metrics     []struct {
-		Code    string
-		Hidden  bool
-		Version int64
+	ID, Version                    int64
+	Instance                       string
+	Today, Clock, Metric, From, To string
+	More                           bool
+	Overview                       map[string]struct {
+		Amount, Secondary *float64
+		Count             int
+		Time              string
+	}
+	LinkedHabits []struct {
+		ID         int64
+		Name, Mode string
+		Day        struct {
+			Amount        float64
+			Planned, Done bool
+		}
+	}
+	Summary struct {
+		Latest, Change, Average, Minimum, Maximum          *float64
+		LatestSecondary, ChangeSecondary, AverageSecondary *float64
+		Count, Days                                        int
+		Points                                             []struct {
+			Date      string
+			Amount    float64
+			Secondary *float64
+			Count     int
+		}
+	}
+	Item    healthItem
+	Items   []healthItem
+	Metrics []struct {
+		Code             string
+		Trend            string
+		Minimum, Maximum *float64
+		Hidden           bool
+		Version          int64
 	}
 	Replayed       bool
 	AffectedDates  []string

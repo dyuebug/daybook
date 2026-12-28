@@ -93,13 +93,28 @@ func (a *Service) updateSettings(w http.ResponseWriter, r *http.Request) {
 	case "feed", "pair":
 		_, err = a.DB.Exec("UPDATE prefs SET value=? WHERE key=?", rand.Text()+rand.Text(), p.Action)
 	case "goal":
-		if p.Goal < 1 || p.Goal > 50000 {
-			err = errors.New("饮水目标须为 1 至 50000 mL")
-		} else {
-			_, err = a.DB.Exec("UPDATE prefs SET value=? WHERE key='goal'", p.Goal)
-		}
+		err = a.setWaterGoal(p.Goal)
 	default:
 		err = errors.New("操作无效")
 	}
 	webapi.Result(w, nil, err)
+}
+
+// 旧设置与健康页共用一个饮水目标，已打开的编辑器须能识别其他入口的修改。
+func (a *Service) setWaterGoal(goal int) error {
+	if goal < 1 || goal > 50000 {
+		return errors.New("饮水目标须为 1 至 50000 mL")
+	}
+	tx, err := a.DB.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec("UPDATE prefs SET value=? WHERE key='goal'", goal); err != nil {
+		return err
+	}
+	if _, err := tx.Exec("UPDATE health_metrics SET version=version+1 WHERE code='water'"); err != nil {
+		return err
+	}
+	return tx.Commit()
 }

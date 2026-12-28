@@ -46,6 +46,39 @@ func linkedRequest(t *testing.T, app *App) func(string, string, string, int) lin
 	}
 }
 
+func TestHabitHealthWaterGoalAccess(t *testing.T) {
+	a := testApp(t)
+	local := linkedRequest(t, a)
+	remote := newApp(a.db, false).routes()
+	fields := func(version int, goal string) string {
+		return fmt.Sprintf(`"action":"metric","version":%d,"definition":{"code":"water","name":"饮水","unit":"mL","aggregation":"sum","trend":"higher","minimum":%s,"hidden":true}`, version, goal)
+	}
+	paired := func(key, payload string, status int) {
+		t.Helper()
+		body := fmt.Sprintf(`{"instance":%q,"requestId":%q,%s}`, storage.Pref(a.db, "tasks.instance"), key, payload)
+		testutil.Request(t, remote, health, body, status, "Authorization", "Bearer "+storage.Pref(a.db, "pair"))
+	}
+	paired("blocked", fields(1, "2400"), 403)
+	if storage.Pref(a.db, "goal") != "2000" {
+		t.Fatal("配对端改写了本机饮水目标")
+	}
+	paired("hide", fields(1, "2000"), 200)
+	paired("drink", `"action":"drink","amount":250,"date":"2024-01-02"`, 200)
+	testutil.Request(t, a.routes(), "/api/settings", `{"action":"goal","goal":2300}`, 200)
+	paired("stale", fields(2, "2000"), 409)
+	for _, goal := range []string{"0", "1.1", "50001"} {
+		local(health, "invalid", fields(3, goal), 400)
+	}
+	local(health, "goal", fields(3, "2200"), 200)
+	if replay := local(health, "goal", fields(3, "2200"), 200); !replay.Replayed || replay.Version != 4 {
+		t.Fatal(replay)
+	}
+	local(health, "goal", fields(3, "2100"), 409)
+	if storage.Pref(a.db, "goal") != "2200" {
+		t.Fatal("健康页与旧设置不同步")
+	}
+}
+
 func TestHabitHealthExplicitZeroAndExists(t *testing.T) {
 	request := linkedRequest(t, testApp(t))
 	write := func(key, metric string, amount int) int64 {

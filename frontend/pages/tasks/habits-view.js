@@ -119,6 +119,8 @@ export function habitDetail(data,h,tasks,offset) {
     (data.date===data.today?'':button('today','回到今天','calendar-days','','回到今天'))+
     (h.description?'<p>'+esc(h.description)+'</p>':'')+
     '<small>'+esc(goalLabel(g))+' · '+h.startDate+' 开始</small>'+
+    (h.archived?'':button('links','配置健康指标关联','link-2','',
+      data.link?'管理健康关联':data.links?.length?'健康关联与历史':'关联健康指标'))+
     (goalLabel(h.goal)!==goalLabel(g)?'<small>最新目标 · '+esc(goalLabel(h.goal))+(h.goalFrom?' · '+h.goalFrom+' 生效':'')+'</small>':'')+
     (h.taskId ? link ? button('task','打开关联任务','link-2','class="th-task"',task.title) : '<small>关联任务暂不可用</small>':'')+
     (h.reminders || []).map(r=>'<small>'+icon('bell',14)+' '+esc(weekdays(r.weekdays))+' '+esc(r.time)+'</small>').join('')+

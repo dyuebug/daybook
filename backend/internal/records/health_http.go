@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"math"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -77,7 +78,9 @@ type healthResult struct {
 var healthCode = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_]{0,47}$`)
 var healthRequestID = regexp.MustCompile(`^[a-zA-Z0-9_.:-]{1,128}$`)
 
-func healthHTTP(db *sql.DB, w http.ResponseWriter, r *http.Request) (any, error) {
+var errLocalWaterGoal = errors.New("请在电脑端修改饮水目标")
+
+func healthHTTP(db *sql.DB, local bool, w http.ResponseWriter, r *http.Request) (any, error) {
 	var q healthRequest
 	if r.Method == "POST" {
 		// 不在单连接事务内等客户端上传请求体。
@@ -108,7 +111,7 @@ func healthHTTP(db *sql.DB, w http.ResponseWriter, r *http.Request) (any, error)
 	if q.Instance != instance {
 		return nil, tasks.ErrConflict
 	}
-	out, err := q.save(tx, now)
+	out, err := q.save(tx, now, local)
 	if err != nil {
 		return nil, err
 	}
@@ -128,13 +131,17 @@ func healthGet(tx *sql.Tx, raw, instance string, now time.Time) (any, error) {
 			return nil, tasks.ErrInvalid
 		}
 		switch key {
-		case "instance", "from", "to", "offset", "id", "metric":
+		case "instance", "from", "to", "offset", "id", "metric", "view":
 		default:
 			return nil, tasks.ErrInvalid
 		}
 	}
 	if p.Has("instance") && p.Get("instance") != instance {
 		return nil, tasks.ErrConflict
+	}
+	summary := p.Get("view") == "summary"
+	if p.Has("view") && (!summary || p.Has("id")) {
+		return nil, tasks.ErrInvalid
 	}
 	today := now.Format(time.DateOnly)
 	from, to := p.Get("from"), p.Get("to")
@@ -156,11 +163,19 @@ func healthGet(tx *sql.Tx, raw, instance string, now time.Time) (any, error) {
 		}
 		where, args = "r.id=?", []any{id}
 	}
-	if metric := p.Get("metric"); metric != "" {
+	code := p.Get("metric")
+	if summary && code == "" {
+		code = "water"
+	}
+	if metric := code; metric != "" {
 		if !healthCode.MatchString(metric) {
 			return nil, tasks.ErrInvalid
 		}
 		if metric == "distance" || metric == "kcal" {
+			// 旧版运动表单省略的距离、消耗都存成 0，不能算作一次测量。
+			if summary {
+				where += " AND r." + metric + ">0"
+			}
 			metric = "sport"
 		}
 		where += " AND d.metric=?"
@@ -186,10 +201,17 @@ func healthGet(tx *sql.Tx, raw, instance string, now time.Time) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"instance": instance, "today": today, "timezone": now.Location().String(), "metrics": metrics, "items": items[:min(50, len(items))], "more": len(items) > 50}, nil
+	out := map[string]any{"instance": instance, "today": today, "timezone": now.Location().String(), "metrics": metrics, "items": items[:min(50, len(items))], "more": len(items) > 50}
+	if summary {
+		if err := healthSummary(tx, out, metrics, code, where, args, now); err != nil {
+			return nil, err
+		}
+		out["from"], out["to"] = from, to
+	}
+	return out, nil
 }
 
-func (q healthRequest) save(tx *sql.Tx, now time.Time) (healthResult, error) {
+func (q healthRequest) save(tx *sql.Tx, now time.Time, local bool) (healthResult, error) {
 	out := healthResult{Instance: q.Instance, healthEffects: healthEffects{AffectedHabits: []int64{}, AffectedDates: []string{}}}
 	raw, err := json.Marshal(q)
 	if err != nil {
@@ -210,7 +232,7 @@ func (q healthRequest) save(tx *sql.Tx, now time.Time) (healthResult, error) {
 		}
 		out.Replayed = true
 	} else if err == sql.ErrNoRows {
-		if err = q.apply(tx, now, &out); err != nil {
+		if err = q.apply(tx, now, local, &out); err != nil {
 			return out, err
 		}
 		// 重放时关联可能已解除，跨日编辑的原日期也无法从新记录还原。
@@ -241,7 +263,7 @@ func (q healthRequest) save(tx *sql.Tx, now time.Time) (healthResult, error) {
 	return out, nil
 }
 
-func (q healthRequest) apply(tx *sql.Tx, now time.Time, out *healthResult) error {
+func (q healthRequest) apply(tx *sql.Tx, now time.Time, local bool, out *healthResult) error {
 	if q.EndDate != nil || q.EndTime != nil {
 		if q.Action != "create" && q.Action != "update" || q.EndDate == nil || q.EndTime == nil || q.EndAt != nil ||
 			q.MeasuredAt == nil && (q.Date == "" || q.Time == "") {
@@ -257,7 +279,7 @@ func (q healthRequest) apply(tx *sql.Tx, now time.Time, out *healthResult) error
 		if q.Definition == nil || q.ID != 0 || q.HabitID != 0 || q.HabitVersion != 0 || q.Version < 0 {
 			return tasks.ErrInvalid
 		}
-		return q.Definition.save(tx, q.Version, &out.Version)
+		return q.Definition.save(tx, q.Version, local, &out.Version)
 	}
 	if q.Definition != nil || q.HabitID < 0 || q.HabitVersion < 0 || (q.HabitID == 0) != (q.HabitVersion == 0) {
 		return tasks.ErrInvalid
@@ -266,6 +288,11 @@ func (q healthRequest) apply(tx *sql.Tx, now time.Time, out *healthResult) error
 	var err error
 	today := now.Format(time.DateOnly)
 	switch q.Action {
+	case "restore":
+		if q.ID <= 0 || q.Version <= 0 || q != (healthRequest{Action: "restore", Instance: q.Instance, RequestID: q.RequestID, ID: q.ID, Version: q.Version}) {
+			return tasks.ErrInvalid
+		}
+		return restoreMeasurement(tx, q.ID, q.Version, now, out)
 	case "drink":
 		if q != (healthRequest{Action: "drink", Instance: q.Instance, RequestID: q.RequestID, Amount: q.Amount, Date: q.Date,
 			HabitID: q.HabitID, HabitVersion: q.HabitVersion}) || !ValidDate(q.Date) || q.Date > today {
@@ -346,7 +373,7 @@ func (q healthRequest) apply(tx *sql.Tx, now time.Time, out *healthResult) error
 		return err
 	}
 	if q.HabitID != 0 {
-		if err = tasks.ValidateHealthHabit(tx, q.HabitID, q.HabitVersion, x.Metric, x.Date); err != nil {
+		if err = tasks.ValidateHealthHabit(tx, q.HabitID, q.HabitVersion, x.Metric, x.Date, x.Distance, x.Kcal); err != nil {
 			return err
 		}
 	}
@@ -359,7 +386,7 @@ func (q healthRequest) apply(tx *sql.Tx, now time.Time, out *healthResult) error
 	return err
 }
 
-func (m healthMetric) save(tx *sql.Tx, version int64, result *int64) error {
+func (m healthMetric) save(tx *sql.Tx, version int64, local bool, result *int64) error {
 	switch m.Trend {
 	case "":
 		m.Trend = "observe"
@@ -378,6 +405,16 @@ func (m healthMetric) save(tx *sql.Tx, version int64, result *int64) error {
 		return tasks.ErrInvalid
 	}
 	var err error
+	// 饮水显示目标与旧设置共享 prefs.goal。习惯目标及历史配置独立。
+	var waterGoal int
+	if m.Code == "water" && m.Trend == "higher" && m.Minimum != nil {
+		goal := *m.Minimum
+		if goal < 1 || goal > 50000 || goal != math.Trunc(goal) || m.Maximum != nil {
+			return errors.New("饮水目标须为 1 至 50000 mL 的整数")
+		}
+		waterGoal = int(goal)
+		m.Minimum = nil
+	}
 	if version == 0 {
 		if m.Aggregation != "sum" && m.Aggregation != "measurement" {
 			return tasks.ErrInvalid
@@ -393,6 +430,18 @@ func (m healthMetric) save(tx *sql.Tx, version int64, result *int64) error {
 	}
 	if err == sql.ErrNoRows {
 		return tasks.ErrConflict
+	}
+	if err == nil && waterGoal != 0 {
+		var current int
+		if err := tx.QueryRow("SELECT value FROM prefs WHERE key='goal'").Scan(&current); err != nil {
+			return err
+		}
+		if waterGoal != current {
+			if !local {
+				return errLocalWaterGoal
+			}
+			_, err = tx.Exec("UPDATE prefs SET value=? WHERE key='goal'", waterGoal)
+		}
 	}
 	return err
 }

@@ -238,13 +238,17 @@ func (h *habit) projectHealthDay(tx *sql.Tx, date, mode string, v healthDay, now
 }
 
 // ValidateHealthHabit 从习惯入口写入时，必须命中该日链接和当前版本。
-func ValidateHealthHabit(tx *sql.Tx, id, version int64, metric, date string) error {
+func ValidateHealthHabit(tx *sql.Tx, id, version int64, metric, date string, distance, kcal float64) error {
 	l, err := activeHealthLink(tx, id, date)
 	if err != nil {
 		return err
 	}
 	if l == nil || healthSource(l.Metric) != metric {
 		return habitInvalid("所选日期或指标与习惯关联不符")
+	}
+	// 健康页的普通运动可省略补充数据，但从距离或消耗习惯提交时必须能贡献对应字段。
+	if l.Metric == "distance" && distance <= 0 || l.Metric == "kcal" && kcal <= 0 {
+		return habitInvalid("请填写关联习惯所需的运动距离或消耗")
 	}
 	hs, err := readHabitForWrite(tx, id, "check", date)
 	if err != nil {
@@ -308,4 +312,46 @@ func RefreshHealthHabits(tx *sql.Tx, metric, date string, now time.Time) ([]int6
 		}
 	}
 	return ids, nil
+}
+
+type healthProgress struct {
+	ID   int64    `json:"id"`
+	Name string   `json:"name"`
+	Mode string   `json:"mode"`
+	Day  habitDay `json:"day"`
+}
+
+// HealthProgress 在健康汇总的同一事务中读取当天联动状态。周目标只需本周至今天，
+// 不加载首页热图、备注或完整打卡历史。
+func HealthProgress(tx *sql.Tx, metric, today string) ([]healthProgress, error) {
+	out := []healthProgress{}
+	rows, err := tx.Query(`SELECT record_id,mode FROM habit_health_links
+        WHERE metric=? AND valid_from<=? AND (valid_until IS NULL OR valid_until>?)`, metric, today, today)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	modes := map[int64]string{}
+	for rows.Next() {
+		var id int64
+		var mode string
+		if err := rows.Scan(&id, &mode); err != nil {
+			return nil, err
+		}
+		modes[id] = mode
+	}
+	if err := rows.Err(); err != nil || len(modes) == 0 {
+		return out, err
+	}
+	first := habitISO(habitMonday(habitDate(today)))
+	habits, err := readHabitData(tx, 0, habitRead{today: today, periods: []habitEntryRange{{first: first, last: today}}})
+	if err != nil {
+		return nil, err
+	}
+	for _, h := range habits {
+		if mode, ok := modes[h.ID]; ok && !h.Archived {
+			out = append(out, healthProgress{ID: h.ID, Name: h.Name, Mode: mode, Day: h.day(today)})
+		}
+	}
+	return out, nil
 }

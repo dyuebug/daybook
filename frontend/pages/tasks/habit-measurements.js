@@ -78,7 +78,7 @@ function values({ definition: m, metric, water }, record) {
 }
 
 // Local 指服务端本地时区。先核对醒来时间，避免异地设备按自己的时区改写起点。
-function sleepTimes(record) {
+export function sleepTimes(record) {
   const { timezone, measuredAt, endAt } = record
   try {
     const format = new Intl.DateTimeFormat('sv-SE', {
@@ -96,7 +96,19 @@ function sleepTimes(record) {
   return { start: utc(measuredAt), end: utc(endAt), locked: true }
 }
 
-function editor(config, record) {
+// 健康历史已取得原件，复用同一表单和写入参数，保留原件版本。
+export function measurementFields(data,record) {
+  const source = ['distance','kcal'].includes(data.metric) ? 'sport' : data.metric
+  const definition = data.metrics.find(m=>m.code===source)
+  const config = {metric:data.metric,definition,date:record?.date||data.today,
+    today:data.today,clock:data.clock,timezone:data.timezone,water:250}
+  return `<div class="th-measure" data-config="${packed(config)}">
+    <div class="th-measure-editor">${editor(config,record,true)}</div>
+    ${record?'<span hidden data-editing data-record="'+packed(record)+'"></span>':''}
+  </div>`
+}
+
+function editor(config, record, single=false) {
   const { date, today, clock, definition, habit, timezone } = config
   const sleep = definition.code === 'sleep'
   const times = sleep && record && sleepTimes(record)
@@ -115,9 +127,10 @@ function editor(config, record) {
   const zoneName = zone => zone === 'Local' ? '服务器本地时区' : zone
   const zone = times?.locked ? '原时区不可用，时间以 UTC 只读显示' : record?.timezone && record.timezone !== timezone
     ? `原时区 ${zoneName(record.timezone)}，修改时间后使用 ${zoneName(timezone)}` : zoneName(timezone)
-  return `<div class="th-line"><strong>${record ? '编辑记录' : '新增记录'}</strong>
-    ${record ? '<button type="button" data-measure="cancel">取消编辑</button>' : ''}
+  return `<div class="th-line"><strong>${single?'测量时区':record ? '编辑记录' : '新增记录'}</strong>
+    ${record && !single ? '<button type="button" data-measure="cancel">取消编辑</button>' : ''}
     <small>${esc(zone)}</small></div>
+    ${definition.code==='sport' ? '<label>运动项目<input name="title" maxlength="120" placeholder="例如，跑步" value="'+esc(record?.title)+'"></label>':''}
     ${values(config, record)}${timestamps}
     <label>备注（选填）<textarea name="body" rows="2">\n${esc(record?.body)}</textarea></label>`
 }
@@ -153,6 +166,7 @@ export function measurementBody(f) {
   } else if (habit) {
     Object.assign(body, { habitId: habit.id, habitVersion: habit.version })
   }
+  if (fields.title) body.title = fields.title.value.trim()
   // 仅改数值或备注时，让服务端保留原时区、秒值和旧记录的未知时分。
   const times = m.code === 'sleep' ? ['date', 'time', 'endDate', 'endTime'] : ['date', 'time']
   if (!old || times.some(key => fields[key].value !== fields[key].defaultValue)) {

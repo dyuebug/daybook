@@ -1,4 +1,5 @@
 import { esc, icon } from '../../shared/ui.js'
+import { mobileLayer, sheetViewport } from '../../shared/habit-layers.js'
 import { badgeReader, reportNav } from '../habit-report/nav.js'
 import { announceHealth } from '../../shared/health-sync.js'
 import { requestId } from './drafts.js'
@@ -46,6 +47,14 @@ export function createHabits(host,{store,signal,layer,toast,openTask}) {
   const item = id => data?.items.find(h=>h.id===id)
   const busy = () => writing
   const pending = () => !!retry || dialog.open && dirty
+  const detailLayer = mobileLayer('habitDetail',async ()=>{
+    if (!selected) return
+    if (!writing && !retry && !dialog.open) {
+      loading?.abort()
+      await back(item(selected))
+    }
+    if (selected) detailLayer(true)
+  },signal)
 
   function notify(text='',actions='') {
     status.hidden = !text
@@ -61,23 +70,29 @@ export function createHabits(host,{store,signal,layer,toast,openTask}) {
     panel.hidden = !h
     const detail = h ? habitDetail(data,h,m.items,offset) : ''
     if (panel._html!==detail) panel.innerHTML = panel._html = detail
-    if (focus && !focus.isConnected && target) {
+    if (focus && !focus.isConnected) {
       const container = row ? list.querySelector('[data-th-id="'+row+'"]') : panel
-      const next = container?.querySelector('[data-th="'+target+'"]') || container?.querySelector('[data-th=open]')
+      const next = focus.dataset.filter ? list.querySelector('[data-filter="'+filter+'"]')
+        : ['hh-category','th-date','th-archive'].includes(focus.id) ? find('#'+focus.id)
+        : focus.dataset.metric ? list.querySelector('[data-metric="'+focus.dataset.metric+'"]')
+        : container?.querySelector('[data-th="'+target+'"]') || container?.querySelector('[data-th=open]')
+          || list.querySelector('[data-filter][aria-pressed=true]')
       next?.focus({preventScroll:true})
     }
   }
 
-  function apply(out,id,page=0) {
+  function apply(out,id,page=0,refreshBadge=true) {
     if (out.instance!==m.instance) throw Object.assign(new Error('数据目录已切换，请重新加载'),{status:409})
     if (!out.home) throw Object.assign(new Error('请更新配套的习惯服务后重试'),{status:400})
+    // 切换历史日期、打开详情和翻页不会改变未读数。
+    if (refreshBadge || out.today!==data?.today) readBadge(m.instance)
     data = out
-    readBadge(m.instance)
     if (category && !data.categories?.includes(category.slice(1))) category = ''
     addButton.hidden = false
     data.items ||= []
     const h = item(id)
     selected = h?.id || 0
+    if (!selected) detailLayer(false)
     if (h) archived = !!h.archived
     offset = page
     notify()
@@ -92,7 +107,7 @@ export function createHabits(host,{store,signal,layer,toast,openTask}) {
     return '/habits?'+params
   }
 
-  async function load(date='',id=selected,page=0,focus=false) {
+  async function load(date='',id=selected,page=0,focus=false,refreshBadge=false) {
     if (!active || writing || retry || dialog.open || !m.instance) return
     const path = homePath(date,id,page)
     if (loading?.key===path) return
@@ -104,7 +119,7 @@ export function createHabits(host,{store,signal,layer,toast,openTask}) {
     try {
       const result = await store.request(path,undefined,ctl.signal)
       if (loading!==ctl || !active || signal.aborted) return
-      apply(result,id,page)
+      apply(result,id,page,refreshBadge)
       if (focus && selected) {
         host.scrollTop = 0
         panel.focus({preventScroll:true})
@@ -117,7 +132,7 @@ export function createHabits(host,{store,signal,layer,toast,openTask}) {
         }
         notify(navigator.onLine ? message(err) : '网络已断开，连接后重试',button('retry','重试'))
         if (find('#th-date')) find('#th-date').value = data.date
-        status.retry = ()=>load(date,id,page,focus)
+        status.retry = ()=>load(date,id,page,focus,refreshBadge)
       }
     } finally {
       if (loading===ctl) {
@@ -131,7 +146,7 @@ export function createHabits(host,{store,signal,layer,toast,openTask}) {
   const refresh = () => {
     if (loading || !navigator.onLine) return
     if (!data) return status.retry?.()
-    return load(data.date===data.today ? '' : data.date,selected,offset)
+    return load(data.date===data.today ? '' : data.date,selected,offset,false,true)
   }
 
   // 其他标签页的测量可能影响卡片和详情，当前表单与待重试的原请求不能被覆盖。
@@ -183,10 +198,19 @@ export function createHabits(host,{store,signal,layer,toast,openTask}) {
     })
     let saved = retry?.saved || false
     const form = dialog.open ? dialog.querySelector('form') : null
+    const habitId = health ? body.habitId : body.id
+    const card = habitId && list.querySelector('[data-th-id="'+habitId+'"]')
+    const wasDone = item(habitId)?.day.done
     writing = true
     grid.setAttribute('aria-busy','true')
     if (form) { form.inert = true; report('正在保存…') }
-    else notify('正在保存…')
+    else {
+      if (card && !selected) {
+        card.setAttribute('aria-busy','true')
+        status.classList.add('hh-saving')
+      }
+      notify('正在保存…')
+    }
     try {
       if (health && !saved) {
         await healthRequest('health',body,signal)
@@ -203,11 +227,15 @@ export function createHabits(host,{store,signal,layer,toast,openTask}) {
         category = ''
       }
       apply(result,health?selected:body.detailId,health?0:body.offset)
+      const completed = wasDone===false && item(habitId)?.day.done &&
+        (health || ['check','confirm','set','editEvent'].includes(body.action))
+      if (completed && card?.isConnected) card.classList.add('hh-completed')
       retry = null
       dirty = false
       if (form) dialog.close()
       refreshNotices()
-      toast(health ? body.action==='delete'?'已撤销测量':'已保存测量' : success[body.action])
+      const text = health ? body.action==='delete'?'已撤销测量':'已保存测量' : success[body.action]
+      toast(completed ? text+'，目标已达成' : text)
     } catch(err) {
       if (signal.aborted) return
       const failed = saved || !err.status || err.status>=500 || err.status===408
@@ -226,23 +254,15 @@ export function createHabits(host,{store,signal,layer,toast,openTask}) {
       }
     } finally {
       writing = false
+      if (card) card.removeAttribute('aria-busy')
+      status.classList.remove('hh-saving')
       grid.removeAttribute('aria-busy')
       if (form) form.inert = false
       flushHealth()
     }
   }
 
-  const viewport = window.visualViewport
-  function fit() {
-    if (!dialog.open) return
-    const height = viewport?.height || innerHeight, top = viewport?.offsetTop || 0
-    dialog.style.maxHeight = Math.max(96,height-12)+'px'
-    dialog.style.top = top+'px'
-    dialog.style.bottom = Math.max(0,innerHeight-height-top)+'px'
-    if (dialog.contains(document.activeElement)) document.activeElement.scrollIntoView({block:'nearest'})
-  }
-  viewport?.addEventListener('resize',fit,{signal})
-  viewport?.addEventListener('scroll',fit,{signal})
+  const fit = sheetViewport(dialog,signal)
   layer.navMode.addEventListener('change',()=>{
     if (dialog.open) layer.filterOpen(layer.navMode.matches)
   },{signal})
@@ -278,8 +298,8 @@ export function createHabits(host,{store,signal,layer,toast,openTask}) {
     editing = {record,h,event,health,links}
     dirty = composing = false
     dialog.innerHTML = '<div class="th-line"><h2 id="th-title">'+title+'</h2>'+button('close','关闭','x')+
-      '</div><form><fieldset>'+(links?.fields || fields || (record?entry(h):definition(h,m.items,data.date,data.items)))+
-      '</fieldset><output role="alert"></output><div class="th-line">'+button('close','取消')+
+      '</div><form autocomplete="off"><div class="th-fields"><fieldset>'+(links?.fields || fields || (record?entry(h):definition(h,m.items,data.date,data.items)))+
+      '</fieldset></div><output role="alert"></output><div class="th-line">'+button('close','取消')+
       '<button type="submit" class="primary">保存</button></div></form>'
     const form = dialog.querySelector('form')
     if (links) previewLinks(form,data,h,links)
@@ -391,13 +411,14 @@ export function createHabits(host,{store,signal,layer,toast,openTask}) {
     }
     else e.target.value = data.date
   })
-  function openDetail(h,date,cell='') {
+  async function openDetail(h,date,cell='') {
     if (!selected) {
       scroll = host.scrollTop
       returnCell = cell
       returnDate = data.date===data.today?'':data.date
     }
-    return load(date,h.id,0,true)
+    await load(date,h.id,0,true)
+    if (selected===h.id) detailLayer(true)
   }
 
   async function back(h) {
@@ -407,6 +428,7 @@ export function createHabits(host,{store,signal,layer,toast,openTask}) {
       paint()
     }
     if (selected || signal.aborted) return
+    detailLayer(false)
     host.scrollTop = scroll
     home.restoreFocus(h.id,returnCell)
   }
@@ -494,7 +516,7 @@ export function createHabits(host,{store,signal,layer,toast,openTask}) {
   function show(id=0,date='') {
     active = true
     archived = false
-    return load(date,id,0,!!id)
+    return load(date,id,0,!!id,true)
   }
   function hide() {
     active = false

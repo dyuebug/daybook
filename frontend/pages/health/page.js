@@ -1,4 +1,6 @@
 import { s } from '../../shared/state.js'
+import { toast } from '../../app/dialog.js'
+import { mobileLayer, sheetViewport } from '../../shared/habit-layers.js'
 import { esc, icon } from '../../shared/ui.js'
 import { add, date, diff, monthStart } from '../../shared/dates.js'
 import { announceHealth } from '../../shared/health-sync.js'
@@ -24,11 +26,14 @@ export function mountHealth(view,metric='water') {
   const root=view.querySelector('#health-page')
   const content=root.querySelector('.hp-content'), dialog=root.querySelector('dialog')
   const status=root.querySelector('.hp-status')
+  const fit=sheetViewport(dialog,signal)
+  const editLayer=mobileLayer('healthEdit',closeEdit,signal)
   let data, current={metric,span:'7',offset:0}, loading, writing=false, pending, undo
   let lastHTML, retry, stale=false, edit, dirty=false, lastCup=0, changed=false, customRange=false
-  const notify = (text='',actions='')=>{
+  const notify = (text='',actions='',error=false)=>{
     status.hidden=!text && !actions && !undo
-    status.innerHTML=esc(text)+actions+(!actions && !writing && undo?button('undo','撤销删除'):'')
+    status.classList.toggle('hp-error',error)
+    status.innerHTML=(text?'<span>'+esc(text)+'</span>':'')+actions+(!actions && !writing && undo?button('undo','撤销删除'):'')
   }
   const busy = flag=>flag?content.setAttribute('aria-busy','true'):content.removeAttribute('aria-busy')
   const warn = text=>{
@@ -41,9 +46,10 @@ export function mountHealth(view,metric='water') {
     dirty=false
     edit=null
     if (dialog.open) dialog.close()
+    editLayer(false)
   }
   function closeEdit() {
-    if (!canLeave()) return
+    if (!canLeave()) return editLayer(true)
     const reload=!!pending || stale || changed
     pending=null
     clearEdit()
@@ -54,11 +60,11 @@ export function mountHealth(view,metric='water') {
     const goal=type==='goal'||type==='custom'
     const target=type==='custom'?null:m
     edit={goal,target,record}
-    const title=goal?target?m.name+' · 目标设置':'自定义指标':(record?'编辑':'新增')+m.name
-    dialog.innerHTML=`<form>
+    const title=goal?target?'目标设置 · '+m.name:'自定义指标':(record?'编辑':'新增')+m.name
+    dialog.innerHTML=`<form autocomplete="off">
       <div class="hp-bar"><h2 id="hp-heading">${esc(title)}</h2>
       <button type="button" data-hp="close" aria-label="关闭">${icon('x')}</button></div>
-      <fieldset>${goal?goalForm(target):recordForm(data,record)}</fieldset>
+      <div class="hp-fields"><fieldset>${goal?goalForm(target):recordForm(data,record)}</fieldset></div>
       <output role="alert"></output>
       <div class="hp-footer">${button('close','取消')}<button type="submit" class="primary">保存</button></div>
     </form>`
@@ -71,14 +77,18 @@ export function mountHealth(view,metric='water') {
       }
     }
     dialog.showModal()
+    editLayer(true)
+    fit()
     form.querySelector('fieldset input:not([disabled]),fieldset select')?.focus({preventScroll:true})
-    dialog.scrollTop=0
+    form.querySelector('.hp-fields').scrollTop=0
   }
 
   // 健康和关联习惯来自同一个服务端快照。表单打开时只标记外部变更，不覆盖输入。
   async function load(next=current,notice='',scrollTo='',rollover=false) {
     if (signal.aborted || pending || dialog.open || writing) return
     loading?.abort()
+    // 这次快照已覆盖此前收到的更新，只为读取期间的新变更补读。
+    changed=false
     const ctl=loading=new AbortController()
     busy(true)
     if (!data) notify('正在读取健康记录…')
@@ -107,14 +117,15 @@ export function mountHealth(view,metric='water') {
       s.habitToday=result.today
       s.goal=result.metrics.find(m=>m.code==='water')?.minimum??s.goal
       stale=customRange=false
-      notify(notice)
+      notify(undo?notice:'')
+      if (notice && !undo) toast(notice)
       if (scrollTo) content.querySelector(scrollTo)?.scrollIntoView({block:'start'})
     } catch(e) {
       if (ctl!==loading || signal.aborted) return
       if (!rollover && e.status===400 && !data && metric!=='water') return load({...next,metric:'water'},'找不到该指标，已打开饮水记录')
       retry=()=>load(next,notice,scrollTo)
       stale=true
-      notify((notice?'已保存，重新读取失败。':'')+explain(e),button('retry','重新读取'))
+      notify((notice?'已保存，重新读取失败。':'')+explain(e),button('retry','重新读取'),true)
     } finally {
       if (ctl===loading) {
         loading=null
@@ -128,7 +139,7 @@ export function mountHealth(view,metric='water') {
     if (writing||loading||signal.aborted) return
     if (!navigator.onLine) {
       if (dialog.open) warn('网络已断开，请连接后保存')
-      else if (!pending) notify('网络已断开，恢复连接后将同步')
+      else if (!pending) notify('网络已断开，恢复连接后将同步','',true)
       return
     }
     const body=pending||{...values,requestId:requestId(),instance}
@@ -155,7 +166,7 @@ export function mountHealth(view,metric='water') {
         warn(text)
       } else {
         retry=unknown?()=>write():()=>load()
-        notify(text,button('retry',unknown?'重试保存':'重新读取')+(unknown?button('verify','核对记录'):''))
+        notify(text,button('retry',unknown?'重试保存':'重新读取')+(unknown?button('verify','核对记录'):''),true)
       }
       return
     } finally {
@@ -182,18 +193,19 @@ export function mountHealth(view,metric='water') {
       changed=true
       return
     }
-    changed=false
     return load()
   }
   root.addEventListener('click',e=>{
     const el=e.target.closest('button')
     if (!el || writing || loading) return
-    const {hp,span,hpMetric,point}=el.dataset
+    const {hp,span,hpMetric,point,step}=el.dataset
     if (hp==='close') return closeEdit()
     if (hp==='retry') return retry?.()
     if (hp==='verify') { pending=null; return load() }
     if (!data || pending || stale) return
-    if (point!=null) return selectPoint(el)
+    if (point!=null || step) return selectPoint(el,Number(step||0))
+    if (hpMetric===current.metric && !current.offset && !customRange && !changed)
+      return content.querySelector('.hp-analysis').scrollIntoView({block:'start'})
     if (hpMetric) return load({...current,metric:hpMetric,offset:0},'','.hp-analysis')
     if (span==='custom') {
       customRange=true
@@ -207,6 +219,7 @@ export function mountHealth(view,metric='water') {
       const from=hp==='week'?add(to,-((date(to).getUTCDay()+6)%7)):monthStart(to)
       return load({...current,span:'custom',from,to,offset:0})
     }
+    if (span===current.span && !current.offset && !customRange && !changed) return
     if (span) return load({...current,span,offset:0})
     if (hp==='next'||hp==='prev') return load({...current,offset:current.offset+(hp==='next'?50:-50)},'','.hp-history')
     if (hp==='undo' && undo) return write(undo)
@@ -231,7 +244,7 @@ export function mountHealth(view,metric='water') {
     if (form.id==='hp-range') {
       if (pending || stale) return
       const from=form.elements.from.value, to=form.elements.to.value
-      if (from>to || diff(to,from)>366) return notify('请选择先后有序且不超过 367 天的区间')
+      if (from>to || diff(to,from)>366) return notify('请选择先后有序且不超过 367 天的区间','',true)
       return load({...current,span:'custom',from,to,offset:0})
     }
     if (!edit || !dialog.open || form.querySelector('.primary').disabled) return
@@ -246,8 +259,7 @@ export function mountHealth(view,metric='water') {
   root.addEventListener('keydown',e=>{
     if (e.target.dataset.point==null || !['ArrowLeft','ArrowRight'].includes(e.key)) return
     e.preventDefault()
-    const next=e.target.parentNode.querySelector('[data-point="'+(+e.target.dataset.point+(e.key==='ArrowLeft'?-1:1))+'"]')
-    if (next) selectPoint(next)
+    selectPoint(e.target,e.key==='ArrowLeft'?-1:1)
   })
   dialog.addEventListener('cancel',e=>{ e.preventDefault(); closeEdit() })
   dialog.addEventListener('input',()=>{ dirty=true; warn('') })
@@ -262,7 +274,7 @@ export function mountHealth(view,metric='water') {
   },{signal})
   window.addEventListener('online',refresh,{signal})
   window.addEventListener('offline',()=>{
-    if (!pending && !writing && !stale) notify('网络已断开，恢复连接后将同步')
+    if (!pending && !writing && !stale) notify('网络已断开，恢复连接后将同步','',true)
   },{signal})
   window.addEventListener('beforeunload',e=>{
     if (writing||pending||dirty) { e.preventDefault(); e.returnValue=true }

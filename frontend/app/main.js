@@ -18,6 +18,40 @@ import { bookAction, canLeave, changeMonth, dirty, edited, financialForm, ledger
 
 let editing, writing
 
+// 复用主导航。选择目的地时替换临时项，避免返回时多退一次。
+let closeHabitMenu
+function openHabitMenu(trigger) {
+  const side = $('#side'), url = location.href
+  const mobile = matchMedia('(max-width: 980px)')
+  const owner = new AbortController()
+  const {signal} = owner
+  history.pushState({...history.state,habitMenu:true},'',url)
+  document.body.classList.add('open')
+  const behind = [...document.querySelectorAll('main:not([inert]),#bottom:not([inert])')]
+  behind.forEach(el=>{ el.inert=true })
+  side.setAttribute('role','dialog')
+  side.setAttribute('aria-modal','true')
+  side.setAttribute('aria-label','导航')
+  side.querySelector('.selected')?.focus()
+  closeHabitMenu = destination => {
+    owner.abort()
+    closeHabitMenu = null
+    document.body.classList.remove('open')
+    behind.forEach(el=>{ el.inert=false })
+    for (const key of ['role','aria-modal','aria-label']) side.removeAttribute(key)
+    if (location.href!==url) return
+    trigger?.focus({preventScroll:true})
+    if (destination && location.hash!=='#'+destination) location.replace('#'+destination)
+    else if (history.state?.habitMenu) history.back()
+  }
+  side.querySelector('.brand').addEventListener('click',e=>{
+    e.preventDefault()
+    closeHabitMenu('home')
+  },{signal})
+  window.addEventListener('popstate',()=>closeHabitMenu(),{signal})
+  mobile.addEventListener('change',()=>closeHabitMenu(),{signal})
+}
+
 async function init(code) {
   Object.assign(s, await startSession(code))
   modal.close()
@@ -114,7 +148,7 @@ async function quickWater() {
     throw e
   } finally { waterBusy = false }
 }
-async function action(act) {
+async function action(act,trigger) {
   if (bookAction(act)) return ledgerAction(act)
   const [cmd, arg] = act.split(':')
   const r = s.rows.find((x) => x.id === +arg)
@@ -124,9 +158,13 @@ async function action(act) {
     case 'quick-money':
       return openMoney('', null, render)
     case 'go':
+      if (closeHabitMenu) return closeHabitMenu(arg)
       document.body.classList.remove('open')
       return go(arg)
     case 'menu':
+      if (closeHabitMenu) return closeHabitMenu()
+      if (document.body.classList.contains('habit-shell') && matchMedia('(max-width: 980px)').matches)
+        return openHabitMenu(trigger)
       document.body.classList.toggle('open')
       break
     case 'new':
@@ -283,7 +321,7 @@ document.addEventListener('submit', (e) => {
 document.addEventListener('click', (e) => {
   if (!e.target.closest('.book-more')) $('.book-more[open]')?.removeAttribute('open')
   const button = e.target.closest('[data-act]')
-  if (button) run(button, () => action(button.dataset.act))
+  if (button) run(button, () => action(button.dataset.act,button))
 })
 document.addEventListener('keydown', (e) => {
   if (s.page === 'ledger' && !modal.open && !e.isComposing && e.key === 'n' && !e.ctrlKey && !e.altKey && !e.metaKey && !e.target.matches('input,select,textarea')) {
@@ -305,6 +343,7 @@ document.addEventListener('keydown', (e) => {
     if (!modal.open && !document.querySelector('#th-dialog[open],#hp-dialog[open]')) show(search())
   }
   if (e.key === 'Escape' && !e.isComposing) {
+    if (closeHabitMenu && !modal.open) return closeHabitMenu()
     if (!modal.open && !document.body.classList.contains('open') && e.target.type !== 'search') activeNotebook()?.escape()
     document.body.classList.remove('open')
     $('.book-more[open]')?.removeAttribute('open')

@@ -16,7 +16,7 @@ function healthStrip(data) {
   const health = data.home.health
   const values = metrics.filter(([key])=>!health.hidden?.includes(key))
   if (!values.length) return ''
-  return '<div class="hh-health" aria-label="健康概览">'+values.map(([key,label,glyph,unit,color])=>{
+  return '<div class="hh-health" role="group" aria-label="健康概览">'+values.map(([key,label,glyph,unit,color])=>{
     const n = health[key]
     const value = n==null ? '—' : key==='sleep' ? Math.floor(n/60)+'时'+String(n%60).padStart(2,'0') : String(n)
     const suffix = key==='sleep' && n!=null ? '分' : unit
@@ -42,7 +42,7 @@ function greeting(data) {
         <h2>${greeting} <span>${current?caption:button('today',caption,'arrow-right','',caption)}</span></h2>
         <div aria-live="polite">已完成 <b>${done}</b> 项<i></i>还剩 <b>${remaining}</b> 项</div>
       </div>
-      <div class="hh-ring" aria-label="${current?'今日':'当日'}完成率 ${rate==null?'暂无计划':rate+'%'}">
+      <div class="hh-ring" role="img" aria-label="${current?'今日':'当日'}完成率 ${rate==null?'暂无计划':rate+'%'}">
         <svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="45"/><circle cx="50" cy="50" r="45" pathLength="100" opacity="${rate?1:0}" stroke-dasharray="${rate||0} 100"/></svg>
         <strong>${rate==null?'—':rate+'<em>%</em>'}</strong><small>${current?'今日':'当日'}完成率</small>
       </div>
@@ -79,6 +79,16 @@ function quickAction(h,c) {
   return button('check',label+' '+h.name,measured?'pencil-line':isBinary(g)?'check':'plus','class="hh-quick"',label)
 }
 
+// 极浅或极深的自选颜色会让图标、进度和格子融入背景，仅修正卡片显示。
+function cardColor(value) {
+  const color=shade(value)
+  const [r,g,b]=color.slice(1).match(/../g).map(channel=>parseInt(channel,16))
+  const lightness=.299*r+.587*g+.114*b
+  if(lightness>175) return `color-mix(in srgb,${color} ${17500/lightness}%,#000)`
+  if(lightness<90) return `color-mix(in srgb,${color} ${16500/(255-lightness)}%,#fff)`
+  return color
+}
+
 function card(h,info) {
   const {day:d} = h, g=d.goal
   const unit = g.unit || '次', pct = Math.round(d.periodCompletion*100)
@@ -90,7 +100,7 @@ function card(h,info) {
   const extra = !h.archived && (info.lastEventId || info.link && d.recorded) ? button('undo',(info.link?'管理健康记录 ':'撤销上一笔 ')+h.name,'undo-2'):''
   const progress = limit ? [d.periodCompletion,1] : [Math.min(d.progress,g.target),g.target]
   return `<div class="hh-top">
-    <button type="button" data-th="open" class="hh-title" aria-label="查看${esc(h.name)}详情">
+    <button type="button" data-th="open" class="hh-title" title="${esc(h.name)}" aria-label="查看${esc(h.name)}详情与月历，${esc(streak)}${info.link?'，已关联健康记录':''}">
       ${symbol(h)}<span><strong>${esc(h.name)}${h.pinned?icon('pin',13):''}</strong><small>${icon('flame',13)}${esc(streak)}${info.link?icon('link-2',12):''}</small></span>
     </button>
     ${quickAction(h,info)}
@@ -99,7 +109,7 @@ function card(h,info) {
   <div class="hh-chart"></div>
   <div class="hh-bottom">
     <div class="hh-amount">${d.done?icon('circle-check',15):''}<b>${esc(actual)}</b></div>
-    ${d.planned?`<progress value="${progress[0]}" max="${progress[1]}" aria-label="目标进度"></progress><span>${pct}%</span>`:''}
+    ${d.planned?`<progress value="${progress[0]}" max="${progress[1]}" aria-label="${esc(h.name)}目标进度" aria-valuetext="${pct}%${d.done?'，已达标':''}"></progress><span>${pct}%</span>`:''}
     ${canWrite?button('entry','记录数量和备注 '+h.name,'pencil-line','class="hh-edit"'):''}${extra}
   </div>`
 }
@@ -107,7 +117,8 @@ function card(h,info) {
 function empty(data,archived,filter) {
   const blank = !data.items.some(h=>!h.archived)
   const title = archived?'还没有归档习惯':blank?'从一个小习惯开始':filter==='pending'?'这里没有待完成的习惯':'没有符合条件的习惯'
-  return `<div class="hh-empty">${icon(blank?'sprout':'circle-check-big',35)}<strong>${title}</strong>
+  const hint = archived?'归档后，仍可在这里查看打卡历史。':blank?'选一个容易坚持的目标，记录今天的第一步。':'可切换分类，或查看全部习惯。'
+  return `<div class="hh-empty">${icon(blank?'sprout':'circle-check-big',35)}<strong>${title}</strong><p>${hint}</p>
     ${archived?'':blank?button('add','新建习惯','plus','class="primary"','新建习惯'):button('reset','查看全部习惯')}</div>`
 }
 
@@ -137,7 +148,8 @@ export function createHome(list,host,signal) {
       maps.remove(row); row.remove(); rows.delete(id)
     }
     if (!items.length) {
-      feed.innerHTML=empty(data,archived,filter)
+      const html=empty(data,archived,filter)
+      if(!feed.firstElementChild || feed._empty!==html) feed.innerHTML=feed._empty=html
       return
     }
     feed.querySelector('.hh-empty')?.remove()
@@ -151,13 +163,16 @@ export function createHome(list,host,signal) {
         rows.set(h.id,row)
       }
       const info=data.home.cards[h.id]
-      const key=JSON.stringify([h,info,data.date])
+      const key=JSON.stringify([h,info.streak,info.streakUnit,info.link,info.lastEventId])
       if (row._key!==key) {
+        const chart=row.querySelector('.hh-chart')
         row._key=key
-        row.style.setProperty('--hue',shade(h.color))
+        row.style.setProperty('--hue',cardColor(h.color))
+        row.classList.remove('hh-completed')
         row.innerHTML=card(h,info)
-        maps.set(row,info.days,data.date)
+        if(chart) row.querySelector('.hh-chart').replaceWith(chart)
       }
+      maps.set(row,info.days,data.date)
       row.toggleAttribute('data-current',selected===h.id)
       if (before!==row) feed.insertBefore(row,before)
       before=row.nextElementSibling

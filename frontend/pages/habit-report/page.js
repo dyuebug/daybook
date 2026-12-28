@@ -66,8 +66,7 @@ export function mountReport(view,page) {
   }
 
   function render() {
-    if (report) readBadge(instance)
-    else setBadge(root,data.unread)
+    if (!report) setBadge(root,data.unread)
     const markup=stats?summary(data):streak?calendar(data,filter,selected):inbox?notices(data,onlyUnread):awards(data)
     if (markup!==lastHTML || editingRange || (stats && content.querySelector('[data-hr-range]')?.value!==data.range)
         || (streak && content.querySelector('[data-hr-filter]')?.value!==filter)) {
@@ -79,7 +78,7 @@ export function mountReport(view,page) {
     if (stats) return health()
   }
 
-  async function load(body) {
+  async function load(body,refreshBadge=false) {
     if (writing || signal.aborted) return
     loading?.abort()
     chart?.abort()
@@ -97,6 +96,7 @@ export function mountReport(view,page) {
       const path=report?'tasks/habit-report?'+params:'tasks/awards'+(body?'':'?'+new URLSearchParams({instance}))
       const result=check(await healthRequest(path,body,ctl.signal))
       if (signal.aborted || ctl!==loading || ctl.signal.aborted) return
+      if (report && (refreshBadge || !data || data.today!==result.today)) readBadge(instance)
       data=result
       applied={filter,query}
       pending=null
@@ -133,7 +133,7 @@ export function mountReport(view,page) {
       return
     }
     changed=false
-    return load()
+    return load(undefined,true)
   }
 
   root.addEventListener('change',e=>{
@@ -177,7 +177,7 @@ export function mountReport(view,page) {
   root.addEventListener('click',e=>{
     const el=e.target.closest('button')
     if (!el || writing) return
-    const {hr,month,period,hrDay,bar,readAward,readHabit,point}=el.dataset
+    const {hr,month,period,hrDay,bar,readAward,readHabit,point,step}=el.dataset
     if (hr==='retry') {
       if (retrySelection) {
         filter=retrySelection.filter
@@ -187,7 +187,7 @@ export function mountReport(view,page) {
     }
     if (hr==='health') return health()
     if (!data || pending) return
-    if (point!=null) return selectPoint(el)
+    if (point!=null || step) return selectPoint(el,Number(step||0))
     if (bar) {
       content.querySelector('.hr-day-text').textContent=el.title
       content.querySelector('[data-bar][aria-pressed]')?.removeAttribute('aria-pressed')
@@ -203,6 +203,7 @@ export function mountReport(view,page) {
       return
     }
     if (streak) {
+      if (period===data.range || (hr==='today' && data.from<=data.today && data.to>=data.today && !selected)) return
       const focus=selected && selected<=data.today?selected:data.to>=data.today?data.today:query.date
       const anchor=month || (period?focus:hr==='today'?'':data[hr])
       selected=''
@@ -217,8 +218,7 @@ export function mountReport(view,page) {
   root.addEventListener('keydown',e=>{
     if (e.target.dataset.point==null || !['ArrowLeft','ArrowRight'].includes(e.key)) return
     e.preventDefault()
-    const next=e.target.parentNode.querySelector('[data-point="'+(+e.target.dataset.point+(e.key==='ArrowLeft'?-1:1))+'"]')
-    if (next) selectPoint(next)
+    selectPoint(e.target,e.key==='ArrowLeft'?-1:1)
   })
   window.addEventListener('daybook:health-change',e=>{
     if (e.detail?.instance===instance) refresh()

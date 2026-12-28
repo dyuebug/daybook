@@ -10,7 +10,7 @@ const fractional = (kind,type) => kind!=='weekly' && type!=='boolean' && (kind==
 const choices = (map,value) => Object.entries(map).map(([k,v])=>
   '<option value="'+esc(k)+'"'+(k===value?' selected':'')+'>'+esc(v)+'</option>').join('')
 function weekdays(selected,name) {
-  return '<div class="th-week">'+days.map((day,i)=>
+  return '<div class="th-week" role="group" aria-label="'+(name==='alarmDays'?'提醒星期':'执行星期')+'">'+days.map((day,i)=>
     '<label><input type="checkbox" name="'+name+'" value="'+(i+1)+'"'+(selected.includes(i+1)?' checked':'')+
     ' aria-label="周'+day+'"><span>'+day+'</span></label>').join('')+'</div>'
 }
@@ -38,7 +38,7 @@ export function definition(h,tasks,date,items=[]) {
   // 旧习惯缺少 recordType，保留旧频次、计量单位和超额打卡规则。
   const availableTypes = g.recordType ? types : {'':g.kind==='quantity'?'数量（原有）':'计次（原有）',...types}
   return '<div class="th-name"><span class="th-symbol"></span>'+
-    '<label>习惯名称<input name="name" required maxlength="120" autofocus placeholder="例如，每天读书" value="'+esc(h?.name)+'"></label></div>'+
+    '<label>习惯名称<input name="name" required maxlength="120" autofocus enterkeyhint="next" placeholder="例如，每天读书" value="'+esc(h?.name)+'"></label></div>'+
     '<div class="th-appearance"><label>图标<select name="icon">'+choices(choicesForIcon,symbol)+'</select></label>'+
     '<label>颜色<input type="color" name="color" value="'+color+'"></label>'+
     '<label>分类<input name="category" list="th-categories" maxlength="40" placeholder="未分类" value="'+esc(h?.category)+'"></label></div>'+
@@ -46,8 +46,8 @@ export function definition(h,tasks,date,items=[]) {
     '<div class="th-pair"><label>记录方式<select name="recordType">'+choices(availableTypes,g.recordType || '')+'</select></label>'+
     '<label>执行频率<select name="kind">'+choices(kinds,g.kind)+'</select></label></div>'+
     '<div class="th-schedule">执行星期'+weekdays(g.weekdays?.length?g.weekdays:[1,2,3,4,5],'weekdays')+'</div>'+
-    '<div class="th-amounts"><label><span>目标值</span><input name="target" type="number" max="999999" required value="'+g.target+'"></label>'+
-    '<label>单次增加<input type="number" name="step" max="999999" required value="'+(h?.step || 1)+'"></label>'+
+    '<div class="th-amounts"><label><span>目标值</span><input name="target" type="number" enterkeyhint="next" max="999999" required value="'+g.target+'"></label>'+
+    '<label>单次增加<input type="number" name="step" enterkeyhint="next" max="999999" required value="'+(h?.step || 1)+'"></label>'+
     '<label>单位<input name="unit" maxlength="12" required placeholder="页、分钟" value="'+esc(g.unit || '次')+'"></label></div>'+
     '<small class="th-limit-help" hidden>不超过上限即达标。当天为 0 时也请确认。</small>'+
     '<input type="hidden" name="direction" value="'+esc(g.direction || 'build')+'">'+
@@ -70,7 +70,7 @@ export function entry(h) {
     (boolean ? '<input type="hidden" name="action" value="set"><input type="hidden" name="amount" value="1"><small>保存后记为已完成。</small>' :
       '<label>记录方式<select name="action"><option value="set">设置当日总量</option><option value="check">在原有数量上增加</option></select></label>'+
       '<label>数量（'+esc(g.unit || '次')+'）<input type="number" name="amount" min="'+(fraction?'0.001':'1')+
-      '" step="'+(fraction?'0.001':'1')+'" inputmode="'+(fraction?'decimal':'numeric')+'" max="999999" required autofocus value="'+(d.amount || step)+'"></label>')+
+      '" step="'+(fraction?'0.001':'1')+'" inputmode="'+(fraction?'decimal':'numeric')+'" enterkeyhint="next" max="999999" required autofocus value="'+(d.amount || step)+'"></label>')+
     '<label>打卡备注<textarea name="note" rows="3" maxlength="500">'+esc(d.note)+'</textarea></label>'
 }
 
@@ -114,9 +114,15 @@ export function syncGoal(form,changed='') {
   form.querySelector('[data-th=alarm]').disabled = form.querySelectorAll('.th-alarm').length>=8
 }
 
+function invalid(input,message) {
+  input.focus()
+  input.scrollIntoView({block:'nearest'})
+  throw new Error(message)
+}
+
 function checked(container,name) {
   const values = [...container.querySelectorAll('[name='+name+']:checked')].map(el=>+el.value)
-  if (!values.length) throw new Error('请至少选择一个星期')
+  if (!values.length) invalid(container.querySelector('[name='+name+']'),'请至少选择一个星期')
   return values
 }
 
@@ -125,8 +131,8 @@ export function readDefinition(form) {
   const kind = f.kind.value
   const goal = {kind,target:+f.target.value,unit:f.unit.value.trim(),direction:f.direction.value,recordType:f.recordType.value,
     weekdays:kind==='weekdays'?checked(form,'weekdays'):[]}
-  if (!f.name.value.trim()) throw new Error('请填写习惯名称')
-  if (!goal.unit) throw new Error('请填写数量单位')
+  if (!f.name.value.trim()) invalid(f.name,'请填写习惯名称')
+  if (!goal.unit) invalid(f.unit,'请填写数量单位')
   const reminders = [...form.querySelectorAll('.th-alarm')].map(el=>({
     time:el.querySelector('input[type=time]').value,weekdays:checked(el,'alarmDays'),
   }))

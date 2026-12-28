@@ -1,5 +1,5 @@
 import { add, diff } from '../../shared/dates.js'
-import { esc } from '../../shared/ui.js'
+import { esc, icon } from '../../shared/ui.js'
 
 const format = new Intl.NumberFormat('zh-CN',{maximumFractionDigits:3})
 export const number = n => n==null?'—':format.format(n)
@@ -62,24 +62,35 @@ function plot(points,from,to,m) {
     return parts.filter(part=>part.length>1).map(part=>
       `<polyline class="hp-line ${key}" points="${part.join(' ')}"/>`).join('')
   }
+  const description=p=>esc(p.date+' · '+reading(p.amount,p.secondary)+' '+m.unit+' · '+p.count+' 笔')
   const dots=points.map((p,i)=>{
     const second=pair?`<i class="secondary" style="top:${y(p.secondary)}%"></i>`:''
-    const description=p.date+' · '+reading(p.amount,p.secondary)+' '+m.unit+' · '+p.count+' 笔'
-    return `<button type="button" data-point="${i}" style="left:${x(p)}%" tabindex="${i===points.length-1?'0':'-1'}" aria-label="${esc(description)}" title="${esc(description)}">
+    const text=description(p)
+    return `<button type="button" data-point="${i}" style="left:${x(p)}%" tabindex="${i===points.length-1?'0':'-1'}" aria-label="${text}" title="${text}">
       <i style="top:${y(p.amount)}%"></i>${second}</button>`
   }).join('')
   const labels = range?[from,...(range>=6?[add(from,Math.floor(range/2))]:[]),to]:[from]
   return `<div class="hp-plot" style="--point-width:${Math.min(12,88/(range+1))}%;--dot:${range>80?3:range>31?5:8}px">
     ${ticks}<svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">${lines}${series('amount')}${pair?series('secondary'):''}</svg>${dots}
     <div class="hp-axis">${labels.map(d=>'<span>'+shortDay(d)+'</span>').join('')}</div>
-    </div><div class="hp-point-info" aria-live="polite"></div>`
+    </div><div class="hp-point-nav">
+      ${points.length>1?`<button type="button" data-step="-1" aria-label="上一记录日">${icon('chevron-left',17)}</button>`:''}
+      <div class="hp-point-info" aria-live="polite">${description(points.at(-1))}</div>
+      ${points.length>1?`<button type="button" data-step="1" aria-label="下一记录日" disabled>${icon('chevron-right',17)}</button>`:''}
+    </div>`
 }
 
-export function selectPoint(el) {
+export function selectPoint(el,step=0) {
   const chart=el.closest('.hp-chart')
   const previous=chart.querySelector('[data-point][tabindex="0"]')
-  if (previous) previous.tabIndex=-1
-  el.tabIndex=0
-  el.focus({preventScroll:true})
-  chart.querySelector('.hp-point-info').textContent=el.title
+  const points=chart.querySelectorAll('[data-point]')
+  const point=step?points[Number(previous.dataset.point)+step]:el
+  if (!point) return
+  previous.tabIndex=-1
+  point.tabIndex=0
+  chart.querySelector('.hp-point-info').textContent=point.title
+  for (const arrow of chart.querySelectorAll('[data-step]')) {
+    arrow.disabled=!points[Number(point.dataset.point)+Number(arrow.dataset.step)]
+  }
+  if (!el.dataset.step || el.disabled) point.focus({preventScroll:true})
 }

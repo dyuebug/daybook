@@ -10,8 +10,8 @@ const looks = new Map([
   ['distance',['bike','#198674']],['med',['pill','#7770c6']],['kcal',['flame','#d07338']],
 ])
 const look = key => looks.get(key) || ['chart-no-axes-combined','#28856c']
-const control = (action,label,glyph,style='') =>
-  `<button type="button" data-hp="${action}" class="${style}">${glyph?icon(glyph,16):''}${esc(label)}</button>`
+const control = (action,label,glyph,style='',detail='') =>
+  `<button type="button" data-hp="${action}" class="${style}"${detail?' aria-label="'+esc(label+' '+detail)+'"':''}>${glyph?icon(glyph,16):''}${esc(label)}</button>`
 const linkToOld = key=>['med','water','weight','sport'].includes(key) ? `<a href="#${key}">原记录列表${icon('arrow-up-right',15)}</a>`:''
 
 function todayCard(m,data) {
@@ -22,8 +22,8 @@ function todayCard(m,data) {
     reading(v.amount,v.secondary).replace(' / ','/')
   const unit=m.code==='sleep' && v.amount!=null?'分':m.unit
   return `<button type="button" class="hp-card" data-hp-metric="${esc(m.code)}" aria-pressed="${m.code===data.metric}" style="--tone:${color}">
-    <span>${icon(glyph,17)}${esc(m.name)}</span>
-    <strong>${esc(amount)}<small>${esc(unit)}</small></strong>
+    <span>${icon(glyph,17)}<span title="${esc(m.name)}">${esc(m.name)}</span></span>
+    <strong>${esc(amount)}${v.amount==null?'':`<small>${esc(unit)}</small>`}</strong>
     </button>`
 }
 
@@ -47,7 +47,7 @@ function overview(data,expanded) {
 
 function rangePicker(data,span) {
   const presets=[['1','今日'],['7','近 7 天'],['30','近 30 天'],['custom','自定义']]
-  return `<div class="hp-ranges">${presets.map(([value,label])=>
+  return `<div class="hp-ranges" role="group" aria-label="统计区间">${presets.map(([value,label])=>
     `<button type="button" data-span="${value}" aria-pressed="${span===value}">${label}</button>`).join('')}</div>
     <form id="hp-range" ${span==='custom'?'':'hidden'}>
       <div class="hp-shortcuts">${control('week','本周','')+control('month','本月','')}</div>
@@ -75,10 +75,11 @@ function historyRow(r,m) {
   }
   if (r.bmi!=null) desc.push('BMI '+number(r.bmi))
   desc.push(r.body)
+  const detail=[r.date,r.time,value].filter(Boolean).join(' ')
   return `<article class="hp-record" data-hp-id="${r.id}">
     <div><b>${esc(value)}</b><small>${esc(r.date)}　${esc(r.time||'时间未知')}</small>
       ${desc.some(Boolean)?'<p>'+esc(desc.filter(Boolean).join(' · '))+'</p>':''}</div>
-    ${control('edit','编辑','')+control('delete','删除','','hp-delete')}
+    ${control('edit','编辑','','',detail)+control('delete','删除','','hp-delete',detail)}
   </article>`
 }
 
@@ -87,7 +88,7 @@ function history(data,m,offset) {
   return `<section class="hp-history">
     <div class="hp-bar"><h2>历史记录</h2>${linkToOld(m.code)}</div>
     <small>${data.from} 至 ${data.to} · ${data.summary.count} 笔</small>
-    ${rows||'<p class="hp-quiet">区间内没有测量记录</p>'}
+    ${rows||'<p class="hp-quiet">这段时间还没有记录。<br>可调整日期或在上方添加记录。</p>'}
     ${offset||data.more?`<div class="hp-pages">${offset?control('prev','上一页','chevron-left'):''}
       ${data.more?control('next','下一页','chevron-right'):''}</div>`:''}
   </section>`
@@ -115,7 +116,7 @@ export function dashboard(data,span,offset,expanded) {
   return `${overview(data,expanded)}
     <div class="hp-split" style="--tone:${color}">
       <section class="hp-analysis">
-        <div class="hp-bar hp-title"><span>${icon(glyph,22)}</span><h2>${esc(m.name)}</h2>
+        <div class="hp-bar hp-title"><span>${icon(glyph,22)}</span><h2 title="${esc(m.name)}">${esc(m.name)}</h2>
           ${control('goal','目标设置','target')}</div>
         <div class="hp-actions">
           ${m.code==='water'?control('drink','今天 +250 mL','','soft'):''}

@@ -59,8 +59,8 @@ function recordRow(r) {
   </div>`
 }
 
-function number(name, label, value, required = true) {
-  return `<label>${esc(label)}<input type="number" inputmode="decimal" name="${name}" value="${esc(value)}"
+function number(name, label, value, required = true, mode = 'decimal') {
+  return `<label>${esc(label)}<input type="number" inputmode="${mode}" enterkeyhint="next" name="${name}" value="${esc(value)}"
     min="0" max="${name === 'distance' ? 100000 : 1000000}" step="any" ${required ? 'required' : ''}></label>`
 }
 
@@ -70,7 +70,7 @@ function values({ definition: m, metric, water }, record) {
     ${number('amount', '收缩压 · ' + m.unit, record?.amount)}
     ${number('secondary', '舒张压 · ' + m.unit, record?.secondary)}</div>`
   const amount = record?.amount ?? (m.code === 'water' ? water : '')
-  let fields = number('amount', m.name + ' · ' + m.unit, amount)
+  let fields = number('amount', m.name + ' · ' + m.unit, amount, true, m.code === 'steps' ? 'numeric' : 'decimal')
   if (m.code === 'sport') fields += `<div class="th-pair">
     ${number('distance', '距离 · km', record?.distance || '', !record && metric === 'distance')}
     ${number('kcal', '消耗 · kcal', record?.kcal || '', !record && metric === 'kcal')}</div>`

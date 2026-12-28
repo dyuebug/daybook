@@ -14,6 +14,7 @@
 }
 #th-dialog .th-appearance { grid-template-columns:minmax(0,1fr) 64px minmax(0,1.25fr); }
 #th-dialog .th-amounts { grid-template-columns:repeat(3,minmax(0,1fr)); }
+#th-dialog .th-amounts:has([hidden]) { grid-template-columns:minmax(0,1fr); }
 #th-dialog .th-options { grid-template-columns:minmax(0,1fr) auto; }
 #th-dialog .th-pin {
   display:flex;
@@ -29,12 +30,12 @@
 #th-dialog input[type=color]::-webkit-color-swatch { border:0; border-radius:7px; }
 #th-dialog :is(.th-alarms,output):empty { display:none; }
 #th-dialog .th-limit-help { line-height:1.6; }
-#th-dialog form > .th-line { z-index:1; }
 #tasks #th-dialog button[data-th=close] { color:var(--ink); }
-#tasks #th-dialog button[data-th=alarm] { color:var(--green); }
-#tasks #th-dialog form > .th-line .primary { min-width:100px; }
+#tasks #th-dialog button[data-th=alarm] { color:var(--green); background:var(--light); padding-inline:12px; }
+#tasks #th-dialog button[data-th=remove] { color:var(--tk-red); }
+#th-dialog :is(#th-categories + .th-pair,.th-options) { border-top:1px solid var(--line); padding-top:14px; }
 @media (max-width:390px) {
-  #tasks #th-dialog .th-dates input { padding-inline:6px; font-size:15px; }
+  #tasks #th-dialog .th-dates input { padding-inline:5px; font-size:15px; }
   #th-dialog :is(.th-appearance,.th-dates,.th-amounts) { gap:7px; }
 }
 @media (max-width:349px) {

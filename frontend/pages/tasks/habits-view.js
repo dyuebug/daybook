@@ -110,9 +110,9 @@ export function habitDetail(data,h,tasks,offset) {
   const task = tasks.get(h.taskId)
   const link = task && !task.deletedAt && !task.archivedAt
   const actions = h.archived ? button('restore','恢复') :
-    button('edit','编辑','square-pen','','编辑')+button('up','上移','chevron-up',index===0?'disabled':'')+
+    '<button type="button" data-th="edit" aria-label="编辑" title="编辑">'+icon('square-pen',18)+'<span>编辑</span></button>'+button('up','上移','chevron-up',index===0?'disabled':'')+
     button('down','下移','chevron-down',last?'disabled':'')+button('archive','归档')
-  return '<div class="th-line">'+button('back','返回习惯列表','arrow-left')+actions+
+  return '<div class="th-line th-toolbar" role="group" aria-label="习惯操作">'+button('back','返回习惯列表','arrow-left')+actions+
     button('delete','删除习惯','trash-2','class="th-delete"')+'</div>'+
     '<div class="th-title">'+symbol(h)+'<h2>'+esc(h.name)+'</h2>'+
     (h.archived?'':h.paused?button('resume','继续'):button('pause','暂停'))+'</div>'+

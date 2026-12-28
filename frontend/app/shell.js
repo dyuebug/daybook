@@ -2,7 +2,22 @@ import { isHabitReport, kinds, meta, s } from '../shared/state.js'
 import { $, btn, icon } from '../shared/ui.js'
 
 const nav = (k) => btn('go:' + k, icon(meta[k][1]) + (k === 'health' ? '健康概览' : meta[k][0]), s.page === k || k === 'habit' && isHabitReport(s.page) || k === 'stats' && s.page === 'insights' ? 'selected' : '')
+// 仅在习惯与健康页面提供安装入口。保持原有联网读取，不注册请求拦截器。
+function habitAppearance(enabled) {
+  const manifest = document.querySelector('link[rel="manifest"][data-habit-theme]')
+  document.body.classList.toggle('habit-shell',enabled)
+  if (enabled && !manifest) {
+    document.head.insertAdjacentHTML('beforeend','<link rel="manifest" data-habit-theme href="/habit.webmanifest">')
+    document.querySelector('meta[name="theme-color"]').insertAdjacentHTML('beforebegin',
+      '<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#141c1b" data-habit-theme>')
+  } else if (!enabled && manifest) {
+    manifest.remove()
+    document.querySelector('meta[data-habit-theme]')?.remove()
+  }
+}
+
 export function shell() {
+  habitAppearance(s.page === 'habit' || s.page === 'health' || isHabitReport(s.page))
   const group = (title, keys) =>
     `<div class="group">${title ? `<small>${title}</small>` : ''}${keys.map(nav).join('')}</div>`
   $('#side').innerHTML =
@@ -25,5 +40,6 @@ export function shell() {
       ),
     )
     .join('')
+  if (document.body.classList.contains('habit-shell')) $('#bottom .active')?.setAttribute('aria-current','page')
   document.title = meta[s.page][0] + ' · 日序'
 }

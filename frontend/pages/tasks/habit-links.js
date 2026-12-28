@@ -46,6 +46,7 @@ export async function prepareLinks(data,h,signal) {
       <option value="">选择健康指标</option>${choices}</select></label>
     <label>联动方式<select name="mode" required>
       <option value="sum">${modes.sum}</option><option value="exists">${modes.exists}</option>
+      <option value="" disabled hidden>暂无可用方式</option>
     </select></label>`
   const label = current?'解除日期':'生效日期'
   const fields = `<div class="hl-config"><div><strong>${esc(h.name)}</strong>
@@ -82,6 +83,7 @@ export function previewLinks(form,data,h,config,changed) {
     const exists = g.kind==='weekly' || g.target===1
     mode.options[0].disabled = !sum
     mode.options[1].disabled = !exists
+    mode.options[2].textContent = m?'暂无可用方式':'请先选择健康指标'
     if (changed==='metric' || mode.selectedOptions[0]?.disabled || !mode.value) mode.value = sum?'sum':exists?'exists':''
     mode.disabled = !m
     if (!error && limited(g)) error='限制和戒除目标需要本人确认，请使用手动打卡。'

@@ -14,8 +14,8 @@ export function goalForm(m) {
     <small>创建后单位与统计方式保持不变。</small>`:''}
     <label>个人目标${m?'（'+esc(m.unit)+'）':''}<select name="trend">${options(modes,m?.trend)}</select></label>
     <div class="hp-two">
-    <label>${water?'饮水量':'下限'}<input type="number" step="${water?'1':'any'}" name="minimum" value="${esc(m?.minimum)}" ${water?'min="1" max="50000"':''}></label>
-    <label>上限<input type="number" step="any" name="maximum" value="${esc(m?.maximum)}"></label></div>
+    <label>${water?'饮水量':'下限'}<input type="number" inputmode="${water?'numeric':'decimal'}" step="${water?'1':'any'}" name="minimum" value="${esc(m?.minimum)}" ${water?'min="1" max="50000"':''}></label>
+    <label>上限<input type="number" inputmode="decimal" step="any" name="maximum" value="${esc(m?.maximum)}"></label></div>
     <small>${hint}</small>
     ${create?'':`<label class="hp-check"><input type="checkbox" name="hide" ${m.hidden?'checked':''}>隐藏这张卡片，保留记录与关联</label>`}`
 }

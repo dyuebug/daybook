@@ -39,6 +39,22 @@ function render(chart,days,selected,weeks,sunday) {
   if(target) target.tabIndex=0
 }
 
+function moveFocus(chart,target) {
+  if(!target) return
+  chart.querySelector('[data-heat-date][tabindex="0"]')?.setAttribute('tabindex','-1')
+  target.tabIndex=0
+  target.focus({preventScroll:true})
+}
+
+// 后台刷新通常只有一张卡有变化。比较实际显示的字段，避免序列化整段历史。
+function sameHistory(days,previous) {
+  return days===previous || days.length===previous.length && days.every((d,i)=>{
+    const p=previous[i]
+    return d.date===p.date && d.state===p.state && d.amount===p.amount && d.unit===p.unit &&
+      d.completion===p.completion && d.recorded===p.recorded
+  })
+}
+
 // 离开视口后保留图表尺寸，避免长列表同时常驻数千个交互节点。
 export function heatmaps(host,signal) {
   const models=new Map()
@@ -52,24 +68,26 @@ export function heatmaps(host,signal) {
       resize(row)
     }
   },{signal})
-  function resize(row) {
+  function resize(row,width) {
     const model=models.get(row)
     if(!model) return
     const chart=row.querySelector('.hh-chart')
-    const width=chart.clientWidth
+    width ??= model.width || chart.clientWidth
     if(!width) return
-    const weeks=Math.min(24,Math.max(12,Math.floor((width-17)/16)))
-    const cell=(width-17-(weeks-1)*3)/weeks
-    chart.style.setProperty('--weeks',weeks)
-    chart.style.setProperty('--square',cell+'px')
+    const weeks=Math.min(24,Math.max(12,Math.floor((width-20)/21)))
+    if(model.width!==width) {
+      model.width=width
+      chart.style.setProperty('--weeks',weeks)
+      chart.style.setProperty('--square',(width-20-(weeks-1)*3)/weeks+'px')
+    }
     if(model.visible && model.weeks!==weeks) {
       const focus=chart.contains(document.activeElement) && document.activeElement.dataset.heatDate
       render(chart,model.days,model.selected,weeks,preference.checked)
       model.weeks=weeks
-      if(focus) (chart.querySelector('[data-heat-date="'+focus+'"]')||chart.querySelector('[tabindex="0"]'))?.focus({preventScroll:true})
+      if(focus) moveFocus(chart,chart.querySelector('[data-heat-date="'+focus+'"]:enabled')||chart.querySelector('[tabindex="0"]'))
     }
   }
-  const sizes=new ResizeObserver(entries=>entries.forEach(({target})=>resize(target)))
+  const sizes=new ResizeObserver(entries=>entries.forEach(({target,contentRect})=>resize(target,contentRect.width)))
   const visibility=new IntersectionObserver(entries=>{
     for(const entry of entries) {
       const row=entry.target, model=models.get(row)
@@ -81,7 +99,7 @@ export function heatmaps(host,signal) {
         model.weeks=0
       }
     }
-  },{root:host,rootMargin:'480px 0px'})
+  },{root:host,rootMargin:'760px 0px 480px'})
   host.addEventListener('keydown',event=>{
     const current=event.target.closest('[data-heat-date]')
     if(!current) return
@@ -99,9 +117,10 @@ export function heatmaps(host,signal) {
   return {
     set(row,days,selected) {
       const prev=models.get(row)
-      models.set(row,{days,selected,visible:prev?.visible,weeks:0})
-      if(prev) resize(row)
-      else {sizes.observe(row);visibility.observe(row)}
+      if(prev && selected===prev.selected && sameHistory(days,prev.days)) return
+      models.set(row,{days,selected,visible:prev?.visible,weeks:0,width:prev?.width})
+      if(!prev) {sizes.observe(row);visibility.observe(row)}
+      else if(prev.visible) resize(row)
     },
     focus(row,date) {
       const model=models.get(row)
@@ -110,9 +129,7 @@ export function heatmaps(host,signal) {
       resize(row)
       const target=row.querySelector('[data-heat-date="'+date+'"]:enabled')
       if(!target) return
-      row.querySelector('[data-heat-date][tabindex="0"]')?.setAttribute('tabindex','-1')
-      target.tabIndex=0
-      target.focus({preventScroll:true})
+      moveFocus(row,target)
       return true
     },
     remove(row) {sizes.unobserve(row);visibility.unobserve(row);models.delete(row)},

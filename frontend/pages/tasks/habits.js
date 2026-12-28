@@ -4,7 +4,7 @@ import { mountHabitTools } from '../../shared/habit-appearance.js'
 import { badgeReader, reportNav } from '../habit-report/nav.js'
 import { announceHealth } from '../../shared/health-sync.js'
 import { isRecord, syncRecords, writeRecord } from '../../shared/habit-data.js'
-import { bindOutbox, rememberHabits } from '../../shared/habit-offline.js'
+import { bindOutbox, quickBody, rememberHabits } from '../../shared/habit-offline.js'
 import { requestId } from './drafts.js'
 import { message } from './store.js'
 import { refreshNotices } from './notices.js'
@@ -15,7 +15,7 @@ import { bindTimer, timerTarget } from '../../shared/habit-timer.js'
 import { prepareLinks, previewLinks, linkRequest } from './habit-links.js'
 import { createHome, isBinary } from './habit-home.js'
 import { habitDetail, button, dayStep } from './habits-view.js'
-import { definition, entry, readDefinition, reminder, syncGoal } from './habits-form.js'
+import { definition, entry, fillPreset, readDefinition, reminder, syncGoal } from './habits-form.js'
 
 const success = {
   link:'已保存健康关联', unlink:'已保存解除日期',
@@ -375,6 +375,7 @@ export function createHabits(host,{store,signal,layer,toast,openTask}) {
   dialog.addEventListener('change',event=>{
     const f = event.target.form
     if (editing.links) return previewLinks(f,data,editing.h,editing.links,event.target.name)
+    if (event.target.name==='preset') return fillPreset(f)
     if (['kind','recordType','icon','color','startDate'].includes(event.target.name) && !editing.health) syncGoal(f,event.target.name)
     if (event.target.name==='action') {
       const amount = f.elements.amount
@@ -553,7 +554,9 @@ export function createHabits(host,{store,signal,layer,toast,openTask}) {
         lastCheck = {id:h.id,date:data.date,at:performance.now()}
         const quick=quickCheck(h,info.link,data.date)
         if (!quick || (info.link && data.date!==data.today)) return measure(info.link.metric,h)
-        return write(info.link?'health':action,h,quick.body)
+        const body=quickBody(quick,data.home.dayEnd)
+        if (!body) return notify('已跨日，请联网读取今天的计划后再记录测量')
+        return write(info.link?'health':action,h,body)
       }
       case 'cancel':
         if (confirm('取消 '+data.date+' 的全部打卡及备注？')) return write(action,h)

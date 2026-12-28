@@ -80,7 +80,12 @@ const habitHomeCardsSQL = `SELECT h.record_id,
 
 func readHabitHome(tx *sql.Tx, date string, now time.Time) (*habitHome, error) {
 	out := &habitHome{Hour: now.Hour(), Clock: now.Format("15:04"), Cards: make(map[int64]*habitHomeCard)}
-	out.DayEnd = time.Date(now.Year(), now.Month(), now.Day()+1, 0, 0, 0, 0, now.Location()).Unix()
+	// 午夜跳时或重复时，与计时器共用自然日边界。
+	period, err := Days(now, now.Location(), 0, 1)
+	if err != nil {
+		return nil, err
+	}
+	out.DayEnd = period.End.Unix()
 	h := &out.Health
 	hidden, err := storage.Query(tx, "SELECT code FROM health_metrics WHERE hidden=1 ORDER BY code", func(rows *sql.Rows, code *string) error {
 		return rows.Scan(code)

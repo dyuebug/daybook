@@ -112,7 +112,8 @@ func (c *reportCell) include(d habitDay, single, fullDay bool) {
 			return
 		}
 		d.Completion = d.PeriodCompletion
-		d.Recorded = d.Recorded || d.Progress > 0
+		// 整周只有显式零也是已记录，跳过不算记录。
+		d.Recorded = d.periodRecorded
 	}
 	if d.Recorded {
 		c.Recorded++

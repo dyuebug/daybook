@@ -1,0 +1,298 @@
+# 11 API接口文档
+
+[返回导航](README.md) · [版本与边界](20-分析进度与待确认事项.md)
+
+## 使用约定
+
+以下为同源 HTTP 接口。表格列出常用 GET 和 POST，按实际分派整理，动态段写成 `{id}`。同一路径的不同 action 合并说明。字段示例用于阅读契约，标识和时间须取自当前工作区。
+
+- `/api/` 要求 `X-Daybook: 1`。若提供 Origin，解析后的 Host 必须与请求 Host 相同。本机保护层接受带端口的 localhost 或 127.0.0.1。共享监听还要求 `Authorization: Bearer <配对码>`。不要把真实配对码写进文档、截图或 URL。
+- JSON 客户端通常用 GET 读取，带对象时 POST。上传用 FormData，下载按二进制读取。`webapi.Decode` 拒绝未知字段和多份 JSON。成功可以直接返回数组或对象，`webapi.Result` 在成功值为空时补 `{"ok":true}`。
+- `GET /calendar/{token}` 使用独立订阅凭据，客户端生成 `.ics` 后缀，服务端去掉该后缀后比对。无需配对头。见 [`backend/internal/ical/feed.go:19`](../../backend/internal/ical/feed.go#L19)。
+- 请求头与错误见 [`backend/internal/webapi/access.go:11`](../../backend/internal/webapi/access.go#L11)、[`backend/internal/webapi/json.go:26`](../../backend/internal/webapi/json.go#L26)，浏览器封装见 [`frontend/shared/api.js:21`](../../frontend/shared/api.js#L21)。
+
+### 最小只读探测
+
+```http
+GET /api/info HTTP/1.1
+Host: 127.0.0.1:8765
+X-Daybook: 1
+```
+
+先核对 `local` 和 `instance`，再取 `today`、`clock`、`habitToday`、`habitTimezone`。服务端本地日期与个人时区日期可能不同。还返回 `goal`、`habitHealthVersion`、`ledgerPrivacy`、`ledgerPrecision`。分离前端能打开而此请求返回 502 时，应先检查其代理上游。
+
+### 索引范围
+
+以下 5 组共有 **182 个路径模式，198 个 GET 或 POST 组合**。记录与健康含倒数日共 21 个路径，任务 21 个，账务 38 个，知识库 96 个，环境与管理 6 个。表内路径可直接搜索。这里不把 HEAD、查询参数变化、不同 action 或日历订阅重复计数。
+
+## 记录与健康
+
+| 方法 | 请求路径 | 分派源码 |
+|---|---|---|
+| POST | `/api/check` | [records/http.go:103](../../backend/internal/records/http.go#L103) |
+| GET | `/api/countdowns` | [records/countdown_http.go:17](../../backend/internal/records/countdown_http.go#L17) |
+| POST | `/api/countdowns/categories/delete` | [records/countdown_http.go:57](../../backend/internal/records/countdown_http.go#L57) |
+| POST | `/api/countdowns/categories/reorder` | [records/countdown_http.go:62](../../backend/internal/records/countdown_http.go#L62) |
+| POST | `/api/countdowns/categories/save` | [records/countdown_http.go:51](../../backend/internal/records/countdown_http.go#L51) |
+| POST | `/api/countdowns/delete` | [records/countdown_http.go:57](../../backend/internal/records/countdown_http.go#L57) |
+| GET | `/api/countdowns/image` | [records/countdown_http.go:40](../../backend/internal/records/countdown_http.go#L40) |
+| POST | `/api/countdowns/milestones` | [records/countdown_http.go:25](../../backend/internal/records/countdown_http.go#L25) |
+| POST | `/api/countdowns/milestones/save` | [records/countdown_http.go:31](../../backend/internal/records/countdown_http.go#L31) |
+| POST | `/api/countdowns/reorder` | [records/countdown_http.go:62](../../backend/internal/records/countdown_http.go#L62) |
+| POST | `/api/countdowns/save` | [records/countdown_http.go:44](../../backend/internal/records/countdown_http.go#L44) |
+| POST | `/api/countdowns/work-calendar` | [records/countdown_http.go:19](../../backend/internal/records/countdown_http.go#L19) |
+| POST | `/api/delete` | [records/http.go:128](../../backend/internal/records/http.go#L128) |
+| GET / POST | `/api/health` | [records/http.go:30](../../backend/internal/records/http.go#L30) |
+| GET | `/api/ledger` | [records/http.go:64](../../backend/internal/records/http.go#L64) |
+| GET | `/api/list` | [records/http.go:32](../../backend/internal/records/http.go#L32) |
+| GET | `/api/metrics` | [records/http.go:62](../../backend/internal/records/http.go#L62) |
+| GET | `/api/note-folders` | [records/http.go:49](../../backend/internal/records/http.go#L49) |
+| POST | `/api/note-folders/delete` | [records/http.go:57](../../backend/internal/records/http.go#L57) |
+| POST | `/api/note-folders/save` | [records/http.go:51](../../backend/internal/records/http.go#L51) |
+| POST | `/api/save` | [records/http.go:66](../../backend/internal/records/http.go#L66) |
+
+`GET /api/list?day=2026-12-25&kind=note` 返回记录数组。筛选还支持 `q`、`offset`、`folderId`、`direction`、`tag`。日期、文件夹和记录类别的匹配以 [`backend/internal/records/query.go:45`](../../backend/internal/records/query.go#L45) 为准。`metrics` 与 `ledger` 接收 `from` 和 `to`。
+
+**分页和日期**　day 必须是有效日期。未指定 kind 时查询选中日相关记录，kind=ledger 按所在月读取。kind=note 按笔记类别筛选，不能把 day 理解为只读当天笔记。非空 kind 的 SQL 使用 LIMIT 51 和 offset，界面每页 50 条，多出的一条可用于判断是否还有下一页。参见 [排序及分页](../../backend/internal/records/query.go#L121) 和 [页面容量](../../frontend/shared/state.js#L34)。
+
+**备忘录示例**。先从文件夹列表取得有效 ID，以下假设为 1。向 `POST /api/save` 发送以下对象。
+
+```json
+{"kind":"note","date":"2026-12-25","body":"  第一行\n  第二行  ","folderId":1,"pinned":true,"requestId":"create-1"}
+```
+
+保存结果有 `id`、`version`、`folderId` 和 `pinned`。同一次创建重试保留 requestId。再次编辑要带返回的 id 和 version。删除备忘录走 `/api/delete` 的 version 分支，旧任务和习惯分别用 taskVersion、habitVersion。`/api/check` 接收 id、date、done，不能同时提供两个业务版本。见 [`backend/notes_test.go:93`](../../backend/notes_test.go#L93)、[`backend/internal/records/http.go:103`](../../backend/internal/records/http.go#L103)。
+
+**健康**。GET 查询涉及 `from/to`、`metric`、`view`、`id`、`offset`、`instance`。POST 校验 instance、requestId，按 action 处理 drink、create、update、delete、read、restore、metric 等。应区分数值 amount、secondary 与时刻 measuredAt、endAt。成功结果可含 `affectedHabits`、`affectedDates`、`replayed`，据此决定刷新范围。修改饮水目标要求本机。见 [`backend/internal/records/health_http.go:36`](../../backend/internal/records/health_http.go#L36)、[`backend/internal/records/health_http.go:296`](../../backend/internal/records/health_http.go#L296)。
+
+**倒数日**。保存事件与保存分类使用不同结构。删除传 id，排序传 ids 数组，里程碑总开关用 enabled。图片走专用读取，避免套用普通 JSON 解码。见 [`backend/internal/records/countdown_http.go:17`](../../backend/internal/records/countdown_http.go#L17)。
+
+## 待办、专注和习惯
+
+| 方法 | 请求路径 | 分派源码 |
+|---|---|---|
+| GET / POST | `/api/tasks` | [tasks/http.go:67](../../backend/internal/tasks/http.go#L67) |
+| POST | `/api/tasks/ai` | [backend/routes.go:59](../../backend/routes.go#L59) |
+| GET / POST | `/api/tasks/alerts` | [tasks/http.go:79](../../backend/internal/tasks/http.go#L79) |
+| GET / POST | `/api/tasks/awards` | [tasks/http.go:94](../../backend/internal/tasks/http.go#L94) |
+| POST | `/api/tasks/batch` | [tasks/http.go:73](../../backend/internal/tasks/http.go#L73) |
+| GET | `/api/tasks/calendar` | [tasks/http.go:82](../../backend/internal/tasks/http.go#L82) |
+| GET / POST | `/api/tasks/catalog` | [tasks/http.go:76](../../backend/internal/tasks/http.go#L76) |
+| GET / POST | `/api/tasks/focus` | [tasks/http.go:88](../../backend/internal/tasks/http.go#L88) |
+| GET | `/api/tasks/habit-export` | [tasks/http.go:91](../../backend/internal/tasks/http.go#L91) |
+| GET | `/api/tasks/habit-report` | [tasks/http.go:91](../../backend/internal/tasks/http.go#L91) |
+| GET / POST | `/api/tasks/habits` | [tasks/http.go:97](../../backend/internal/tasks/http.go#L97) |
+| GET | `/api/tasks/insights` | [tasks/http.go:103](../../backend/internal/tasks/http.go#L103) |
+| GET / POST | `/api/tasks/layout` | [tasks/http.go:85](../../backend/internal/tasks/http.go#L85) |
+| GET | `/api/tasks/links` | [tasks/http.go:100](../../backend/internal/tasks/http.go#L100) |
+| POST | `/api/tasks/lists` | [tasks/http.go:70](../../backend/internal/tasks/http.go#L70) |
+| GET / POST | `/api/tasks/{id}` | [tasks/http.go:111](../../backend/internal/tasks/http.go#L111) |
+| GET / POST | `/api/tasks/{id}/alerts` | [tasks/http.go:115](../../backend/internal/tasks/http.go#L115) |
+| POST | `/api/tasks/{id}/copy` | [tasks/http.go:115](../../backend/internal/tasks/http.go#L115) |
+| POST | `/api/tasks/{id}/delete` | [tasks/http.go:115](../../backend/internal/tasks/http.go#L115) |
+| GET / POST | `/api/tasks/{id}/repeat` | [tasks/http.go:115](../../backend/internal/tasks/http.go#L115) |
+| POST | `/api/tasks/{id}/restore` | [tasks/http.go:115](../../backend/internal/tasks/http.go#L115) |
+
+`{id}` 只接受十进制正整数的规范写法。GET 集合通常含 items、more、instance，紧凑后续页可省略目录数据。同步标识命中且满足活动范围与首页条件时返回 `unchanged:true` 和时间、快照字段，不要用空数组替换已有列表。见 [`backend/internal/tasks/http.go:282`](../../backend/internal/tasks/http.go#L282)。
+
+| 目的 | 输入与消费规则 | 依据 |
+|---|---|---|
+| 局部编辑 | POST 单项，传当前 version、instance、requestId 和要改的字段。省略与显式清空有区别 | [`backend/internal/tasks/mutation.go:15`](../../backend/internal/tasks/mutation.go#L15) |
+| 重放复制 | 例 `POST /api/tasks/42/copy`，体为 `{"version":4,"requestId":"copy1"}`。仅当对应任务和版本有效时成立。重试应得到同一副本 | [`backend/tasks_api_test.go:93`](../../backend/tasks_api_test.go#L93) |
+| 习惯工作区 | GET 可筛 date、view、category、id、compact、notices、offset、instance。写入走同一路径，结果跟随读取范围 | [`backend/internal/tasks/habit_http.go:33`](../../backend/internal/tasks/habit_http.go#L33) |
+| 成就与统计 | awards 写操作为 read 或 readAll。habit-export 仍由报告处理器构造数据，HTTP 外层返回 JSON | [`backend/internal/tasks/habit_achievements_http.go:74`](../../backend/internal/tasks/habit_achievements_http.go#L74)、[`backend/internal/tasks/habit_report.go:168`](../../backend/internal/tasks/habit_report.go#L168) |
+| 任务 AI | 专用入口先于通用 tasks 分派。本机注入助手，共享不注入。过期的预览要重新生成 | [`backend/internal/tasks/ai_http.go:62`](../../backend/internal/tasks/ai_http.go#L62) |
+
+## 账务
+
+| 方法 | 请求路径 | 分派源码 |
+|---|---|---|
+| POST | `/api/finance/account/adjust` | [finance/http.go:174](../../backend/internal/finance/http.go#L174) |
+| POST | `/api/finance/account/save` | [finance/http.go:168](../../backend/internal/finance/http.go#L168) |
+| POST | `/api/finance/advisor` | [backend/routes.go:83](../../backend/routes.go#L83) |
+| GET | `/api/finance/backup` | [finance/http.go:273](../../backend/internal/finance/http.go#L273) |
+| POST | `/api/finance/batch` | [finance/http.go:137](../../backend/internal/finance/http.go#L137) |
+| POST | `/api/finance/budget/delete` | [finance/http.go:198](../../backend/internal/finance/http.go#L198) |
+| POST | `/api/finance/budget/save` | [finance/http.go:206](../../backend/internal/finance/http.go#L206) |
+| POST | `/api/finance/category/merge` | [finance/http.go:186](../../backend/internal/finance/http.go#L186) |
+| POST | `/api/finance/category/save` | [finance/http.go:179](../../backend/internal/finance/http.go#L179) |
+| POST | `/api/finance/confirm` | [backend/routes.go:83](../../backend/routes.go#L83) |
+| POST | `/api/finance/delete` | [finance/http.go:131](../../backend/internal/finance/http.go#L131) |
+| GET | `/api/finance/export` | [finance/http.go:264](../../backend/internal/finance/http.go#L264) |
+| POST | `/api/finance/import/commit` | [finance/http.go:248](../../backend/internal/finance/http.go#L248) |
+| POST | `/api/finance/import/preview` | [finance/http.go:248](../../backend/internal/finance/http.go#L248) |
+| POST | `/api/finance/import/undo` | [finance/http.go:254](../../backend/internal/finance/http.go#L254) |
+| POST | `/api/finance/migrate` | [finance/http.go:234](../../backend/internal/finance/http.go#L234) |
+| POST | `/api/finance/parse` | [backend/routes.go:83](../../backend/routes.go#L83) |
+| GET | `/api/finance/report` | [finance/http.go:124](../../backend/internal/finance/http.go#L124) |
+| POST | `/api/finance/restore` | [finance/http.go:131](../../backend/internal/finance/http.go#L131) |
+| POST | `/api/finance/restore-backup` | [finance/http.go:282](../../backend/internal/finance/http.go#L282) |
+| POST | `/api/finance/rule/delete` | [finance/http.go:198](../../backend/internal/finance/http.go#L198) |
+| POST | `/api/finance/rule/save` | [finance/http.go:192](../../backend/internal/finance/http.go#L192) |
+| POST | `/api/finance/save` | [finance/http.go:126](../../backend/internal/finance/http.go#L126) |
+| GET | `/api/finance/savings` | [finance/http.go:95](../../backend/internal/finance/http.go#L95) |
+| GET | `/api/finance/savings/history` | [finance/http.go:98](../../backend/internal/finance/http.go#L98) |
+| POST | `/api/finance/savings/move` | [finance/http.go:109](../../backend/internal/finance/http.go#L109) |
+| POST | `/api/finance/savings/save` | [finance/http.go:104](../../backend/internal/finance/http.go#L104) |
+| POST | `/api/finance/schedule/delete` | [finance/http.go:198](../../backend/internal/finance/http.go#L198) |
+| POST | `/api/finance/schedule/save` | [finance/http.go:218](../../backend/internal/finance/http.go#L218) |
+| POST | `/api/finance/settings` | [finance/http.go:224](../../backend/internal/finance/http.go#L224) |
+| GET | `/api/finance/state` | [finance/http.go:114](../../backend/internal/finance/http.go#L114) |
+| GET | `/api/finance/subscriptions` | [finance/http.go:81](../../backend/internal/finance/http.go#L81) |
+| POST | `/api/finance/subscriptions/resolve` | [finance/http.go:89](../../backend/internal/finance/http.go#L89) |
+| POST | `/api/finance/subscriptions/save` | [finance/http.go:84](../../backend/internal/finance/http.go#L84) |
+| POST | `/api/finance/template/delete` | [finance/http.go:198](../../backend/internal/finance/http.go#L198) |
+| POST | `/api/finance/template/save` | [finance/http.go:212](../../backend/internal/finance/http.go#L212) |
+| GET | `/api/finance/transaction` | [finance/http.go:118](../../backend/internal/finance/http.go#L118) |
+| GET | `/api/finance/transactions` | [finance/http.go:116](../../backend/internal/finance/http.go#L116) |
+
+普通财务入口在未就绪时只放行迁移路径。settings、migrate、导入、导出及备份恢复含本机检查。迁移要求明确确认。普通 send 错误可返回 400，不能仅以 403 判别功能权限。见 [`backend/internal/finance/http.go:72`](../../backend/internal/finance/http.go#L72)、[`backend/internal/finance/http.go:224`](../../backend/internal/finance/http.go#L224)。
+
+- 查询单笔使用 id，报表使用 from/to，删除与恢复传 id 和 version。分类合并要区分源 id 与 targetId。
+- `parse`、`confirm`、`advisor` 的 POST 由顶层提前转给助手。解析输入为 `{"text":"午餐 25 元"}`，需核对草稿后再确认。确认入口限制 1 至 8 笔新收支，成功返回 count。共享端和本机可用的模型能力需区分。见 [`backend/internal/assistant/draft_http.go:22`](../../backend/internal/assistant/draft_http.go#L22) 与 [`backend/internal/assistant/advisor.go:300`](../../backend/internal/assistant/advisor.go#L300)。
+
+## 知识库
+
+| 方法 | 请求路径 | 分派源码 |
+|---|---|---|
+| POST | `/api/knowledge/ai/ask` | [knowledge/ai.go:59](../../backend/internal/knowledge/ai.go#L59) |
+| GET | `/api/knowledge/ai/document` | [knowledge/ai_documents.go:39](../../backend/internal/knowledge/ai_documents.go#L39) |
+| POST | `/api/knowledge/ai/generate` | [knowledge/ai.go:71](../../backend/internal/knowledge/ai.go#L71) |
+| GET | `/api/knowledge/ai/policies` | [knowledge/rag_data.go:38](../../backend/internal/knowledge/rag_data.go#L38) |
+| POST | `/api/knowledge/ai/policy` | [knowledge/rag_data.go:40](../../backend/internal/knowledge/rag_data.go#L40) |
+| POST | `/api/knowledge/ai/retrieve` | [knowledge/ai.go:59](../../backend/internal/knowledge/ai.go#L59) |
+| GET / POST | `/api/knowledge/ai/session` | [knowledge/rag_data.go:33](../../backend/internal/knowledge/rag_data.go#L33)、[knowledge/rag_data.go:36](../../backend/internal/knowledge/rag_data.go#L36) |
+| GET | `/api/knowledge/ai/sessions` | [knowledge/rag_data.go:31](../../backend/internal/knowledge/rag_data.go#L31) |
+| GET / POST | `/api/knowledge/ai/settings` | [knowledge/ai.go:62](../../backend/internal/knowledge/ai.go#L62)、[knowledge/ai.go:64](../../backend/internal/knowledge/ai.go#L64) |
+| POST | `/api/knowledge/ai/summary` | [knowledge/ai_documents.go:42](../../backend/internal/knowledge/ai_documents.go#L42) |
+| POST | `/api/knowledge/ai/tags` | [knowledge/ai_documents.go:46](../../backend/internal/knowledge/ai_documents.go#L46) |
+| POST | `/api/knowledge/ai/template` | [knowledge/ai_documents.go:44](../../backend/internal/knowledge/ai_documents.go#L44) |
+| POST | `/api/knowledge/ai/test` | [knowledge/ai.go:68](../../backend/internal/knowledge/ai.go#L68) |
+| GET | `/api/knowledge/attachment` | [knowledge/http.go:66](../../backend/internal/knowledge/http.go#L66) |
+| GET | `/api/knowledge/attachments` | [knowledge/http.go:64](../../backend/internal/knowledge/http.go#L64) |
+| POST | `/api/knowledge/attachments/delete` | [knowledge/http.go:72](../../backend/internal/knowledge/http.go#L72) |
+| GET | `/api/knowledge/attachments/file` | [knowledge/http.go:201](../../backend/internal/knowledge/http.go#L201) |
+| GET | `/api/knowledge/attachments/refs` | [knowledge/http.go:70](../../backend/internal/knowledge/http.go#L70) |
+| POST | `/api/knowledge/attachments/upload` | [knowledge/http.go:198](../../backend/internal/knowledge/http.go#L198) |
+| GET | `/api/knowledge/backups` | [knowledge/backup_http.go:201](../../backend/internal/knowledge/backup_http.go#L201) |
+| POST | `/api/knowledge/backups/create` | [knowledge/backup_http.go:217](../../backend/internal/knowledge/backup_http.go#L217) |
+| POST | `/api/knowledge/backups/delete` | [knowledge/backup_http.go:231](../../backend/internal/knowledge/backup_http.go#L231) |
+| GET | `/api/knowledge/backups/download` | [knowledge/backup_http.go:146](../../backend/internal/knowledge/backup_http.go#L146) |
+| POST | `/api/knowledge/backups/policy` | [knowledge/backup_http.go:208](../../backend/internal/knowledge/backup_http.go#L208) |
+| POST | `/api/knowledge/backups/preview` | [knowledge/backup_http.go:242](../../backend/internal/knowledge/backup_http.go#L242) |
+| POST | `/api/knowledge/backups/project` | [knowledge/backup_http.go:219](../../backend/internal/knowledge/backup_http.go#L219) |
+| POST | `/api/knowledge/backups/restore` | [knowledge/backup_http.go:242](../../backend/internal/knowledge/backup_http.go#L242) |
+| GET | `/api/knowledge/book` | [knowledge/http.go:78](../../backend/internal/knowledge/http.go#L78) |
+| GET | `/api/knowledge/books` | [knowledge/http.go:74](../../backend/internal/knowledge/http.go#L74) |
+| POST | `/api/knowledge/books/archive` | [knowledge/http.go:54](../../backend/internal/knowledge/http.go#L54) |
+| POST | `/api/knowledge/books/delete` | [knowledge/http.go:98](../../backend/internal/knowledge/http.go#L98) |
+| POST | `/api/knowledge/books/restore` | [knowledge/http.go:100](../../backend/internal/knowledge/http.go#L100) |
+| POST | `/api/knowledge/books/save` | [knowledge/http.go:96](../../backend/internal/knowledge/http.go#L96) |
+| GET | `/api/knowledge/daily` | [knowledge/daily.go:76](../../backend/internal/knowledge/daily.go#L76) |
+| GET | `/api/knowledge/daily/month` | [knowledge/daily.go:55](../../backend/internal/knowledge/daily.go#L55) |
+| POST | `/api/knowledge/daily/open` | [knowledge/daily.go:72](../../backend/internal/knowledge/daily.go#L72) |
+| POST | `/api/knowledge/daily/settings` | [knowledge/daily.go:74](../../backend/internal/knowledge/daily.go#L74) |
+| GET | `/api/knowledge/document` | [knowledge/http.go:82](../../backend/internal/knowledge/http.go#L82) |
+| POST | `/api/knowledge/documents/create` | [knowledge/http.go:104](../../backend/internal/knowledge/http.go#L104) |
+| GET | `/api/knowledge/documents/export` | [knowledge/http.go:204](../../backend/internal/knowledge/http.go#L204) |
+| POST | `/api/knowledge/documents/restore-version` | [knowledge/http.go:108](../../backend/internal/knowledge/http.go#L108) |
+| POST | `/api/knowledge/documents/save` | [knowledge/http.go:106](../../backend/internal/knowledge/http.go#L106) |
+| POST | `/api/knowledge/favorites/set` | [knowledge/personal.go:15](../../backend/internal/knowledge/personal.go#L15) |
+| POST | `/api/knowledge/folders/create` | [knowledge/http.go:102](../../backend/internal/knowledge/http.go#L102) |
+| GET | `/api/knowledge/graph` | [knowledge/http.go:50](../../backend/internal/knowledge/http.go#L50) |
+| GET | `/api/knowledge/history` | [knowledge/http.go:84](../../backend/internal/knowledge/http.go#L84) |
+| GET | `/api/knowledge/home` | [knowledge/personal.go:11](../../backend/internal/knowledge/personal.go#L11) |
+| POST | `/api/knowledge/import/apply` | [knowledge/import_http.go:33](../../backend/internal/knowledge/import_http.go#L33) |
+| POST | `/api/knowledge/import/preview` | [knowledge/import_http.go:34](../../backend/internal/knowledge/import_http.go#L34) |
+| GET | `/api/knowledge/import/progress` | [knowledge/import_http.go:24](../../backend/internal/knowledge/import_http.go#L24) |
+| GET | `/api/knowledge/integrity` | [knowledge/backup_http.go:38](../../backend/internal/knowledge/backup_http.go#L38) |
+| GET | `/api/knowledge/links` | [knowledge/links.go:15](../../backend/internal/knowledge/links.go#L15) |
+| POST | `/api/knowledge/links/organize` | [knowledge/http.go:48](../../backend/internal/knowledge/http.go#L48) |
+| GET | `/api/knowledge/links/search` | [knowledge/links.go:17](../../backend/internal/knowledge/links.go#L17) |
+| GET | `/api/knowledge/node` | [knowledge/http.go:80](../../backend/internal/knowledge/http.go#L80) |
+| POST | `/api/knowledge/nodes/copy` | [knowledge/http.go:112](../../backend/internal/knowledge/http.go#L112) |
+| POST | `/api/knowledge/nodes/delete` | [knowledge/http.go:118](../../backend/internal/knowledge/http.go#L118) |
+| POST | `/api/knowledge/nodes/move` | [knowledge/http.go:114](../../backend/internal/knowledge/http.go#L114) |
+| POST | `/api/knowledge/nodes/rename` | [knowledge/http.go:110](../../backend/internal/knowledge/http.go#L110) |
+| POST | `/api/knowledge/nodes/reorder` | [knowledge/http.go:116](../../backend/internal/knowledge/http.go#L116) |
+| POST | `/api/knowledge/nodes/restore` | [knowledge/http.go:120](../../backend/internal/knowledge/http.go#L120) |
+| GET | `/api/knowledge/note` | [knowledge/notes.go:41](../../backend/internal/knowledge/notes.go#L41) |
+| GET | `/api/knowledge/notes` | [knowledge/notes.go:39](../../backend/internal/knowledge/notes.go#L39) |
+| POST | `/api/knowledge/notes/convert` | [knowledge/notes.go:51](../../backend/internal/knowledge/notes.go#L51) |
+| POST | `/api/knowledge/notes/delete` | [knowledge/notes.go:47](../../backend/internal/knowledge/notes.go#L47) |
+| POST | `/api/knowledge/notes/pin` | [knowledge/notes.go:45](../../backend/internal/knowledge/notes.go#L45) |
+| POST | `/api/knowledge/notes/restore` | [knowledge/notes.go:49](../../backend/internal/knowledge/notes.go#L49) |
+| POST | `/api/knowledge/notes/save` | [knowledge/notes.go:43](../../backend/internal/knowledge/notes.go#L43) |
+| GET | `/api/knowledge/personal` | [knowledge/personal.go:13](../../backend/internal/knowledge/personal.go#L13) |
+| POST | `/api/knowledge/pins/reorder` | [knowledge/personal.go:19](../../backend/internal/knowledge/personal.go#L19) |
+| POST | `/api/knowledge/pins/set` | [knowledge/personal.go:17](../../backend/internal/knowledge/personal.go#L17) |
+| GET | `/api/knowledge/portable` | [knowledge/portable.go:333](../../backend/internal/knowledge/portable.go#L333) |
+| GET | `/api/knowledge/portable/tree` | [knowledge/portable.go:328](../../backend/internal/knowledge/portable.go#L328) |
+| POST | `/api/knowledge/recent/clear` | [knowledge/personal.go:23](../../backend/internal/knowledge/personal.go#L23) |
+| POST | `/api/knowledge/recent/visit` | [knowledge/personal.go:21](../../backend/internal/knowledge/personal.go#L21) |
+| GET | `/api/knowledge/recycle` | [knowledge/recycle.go:29](../../backend/internal/knowledge/recycle.go#L29) |
+| POST | `/api/knowledge/recycle/impact` | [knowledge/recycle.go:35](../../backend/internal/knowledge/recycle.go#L35) |
+| POST | `/api/knowledge/recycle/purge` | [knowledge/recycle.go:37](../../backend/internal/knowledge/recycle.go#L37) |
+| POST | `/api/knowledge/recycle/restore` | [knowledge/recycle.go:33](../../backend/internal/knowledge/recycle.go#L33) |
+| GET | `/api/knowledge/recycle/view` | [knowledge/recycle.go:31](../../backend/internal/knowledge/recycle.go#L31) |
+| GET | `/api/knowledge/scope` | [knowledge/http.go:76](../../backend/internal/knowledge/http.go#L76) |
+| GET | `/api/knowledge/search` | [knowledge/discovery.go:23](../../backend/internal/knowledge/discovery.go#L23) |
+| POST | `/api/knowledge/search/rebuild` | [knowledge/discovery.go:25](../../backend/internal/knowledge/discovery.go#L25) |
+| GET | `/api/knowledge/stats` | [knowledge/http.go:52](../../backend/internal/knowledge/http.go#L52) |
+| GET | `/api/knowledge/tags` | [knowledge/discovery.go:13](../../backend/internal/knowledge/discovery.go#L13) |
+| POST | `/api/knowledge/tags/delete` | [knowledge/discovery.go:19](../../backend/internal/knowledge/discovery.go#L19) |
+| POST | `/api/knowledge/tags/merge` | [knowledge/discovery.go:21](../../backend/internal/knowledge/discovery.go#L21) |
+| POST | `/api/knowledge/tags/save` | [knowledge/discovery.go:15](../../backend/internal/knowledge/discovery.go#L15) |
+| POST | `/api/knowledge/tags/set` | [knowledge/discovery.go:17](../../backend/internal/knowledge/discovery.go#L17) |
+| GET | `/api/knowledge/templates` | [knowledge/http.go:56](../../backend/internal/knowledge/http.go#L56) |
+| POST | `/api/knowledge/templates/delete` | [knowledge/http.go:60](../../backend/internal/knowledge/http.go#L60) |
+| POST | `/api/knowledge/templates/favorite` | [knowledge/http.go:62](../../backend/internal/knowledge/http.go#L62) |
+| POST | `/api/knowledge/templates/save` | [knowledge/http.go:58](../../backend/internal/knowledge/http.go#L58) |
+| GET | `/api/knowledge/trash` | [knowledge/http.go:94](../../backend/internal/knowledge/http.go#L94) |
+| GET | `/api/knowledge/tree` | [knowledge/http.go:92](../../backend/internal/knowledge/http.go#L92) |
+| GET | `/api/knowledge/version` | [knowledge/http.go:86](../../backend/internal/knowledge/http.go#L86) |
+
+### 文档并发和恢复
+
+1. 先 GET scope、books 和 tree，tree 的 bookId 指向知识库。GET document 使用 id。历史版本读取另须 revision。
+2. 创建示意 `{"bookId":"<已有书库ID>","title":"原文","body":"初稿"}`。编辑时发送 `{"id":"<文档ID>","revision":1,"title":"修订","body":"新正文"}`，revision 取上一次读取结果。两个请求基于同一修订并发提交，只应有一个成功，见 [`backend/knowledge_test.go:202`](../../backend/knowledge_test.go#L202)。
+3. 普通知识库请求绑定 `X-KB-Instance`。错误实例或恢复后遗漏该头的普通 POST 会被拒绝。导入进度有独立快捷读取分支。遇到 SCOPE_CONFLICT 保留草稿，重新确认工作区。参见 [`backend/internal/knowledge/backup_http.go:53`](../../backend/internal/knowledge/backup_http.go#L53)。
+4. 备份列表返回 items、policy、local。preview 与 restore 支持已存 id 或上传单个 file，恢复使用预览与确认信息。项目快照与 integrity 检查要求本机，后者可传 `checksum=1`。详见 [`backend/internal/knowledge/backup_http.go:101`](../../backend/internal/knowledge/backup_http.go#L101) 和 [`backend/internal/knowledge/integrity.go:74`](../../backend/internal/knowledge/integrity.go#L74)。
+
+### 传输方式
+
+知识库 ai 子路径要求本机。流式生成使用 `text/event-stream`，客户端累积 delta，收 done 结束，收 error 或缺少完成标识均按失败处理。图片与文件读取、文档导出、备份下载和便携包须按文件处理。附件上传、导入与 JSON 写入有独立边界。见 [`frontend/shared/api.js:70`](../../frontend/shared/api.js#L70)、[`backend/internal/knowledge/import_http.go:24`](../../backend/internal/knowledge/import_http.go#L24)。
+
+## 环境、助手与渠道
+
+| 方法 | 请求路径 | 分派源码 |
+|---|---|---|
+| GET / POST | `/api/assistant` | [backend/routes.go:114](../../backend/routes.go#L114) |
+| GET / POST | `/api/assistant/models` | [backend/routes.go:114](../../backend/routes.go#L114) |
+| GET | `/api/info` | [backend/routes.go:100](../../backend/routes.go#L100) |
+| POST | `/api/qq/assistant` | [backend/routes.go:120](../../backend/routes.go#L120) |
+| POST | `/api/qq/bind` | [backend/routes.go:120](../../backend/routes.go#L120) |
+| GET / POST | `/api/settings` | [backend/routes.go:120](../../backend/routes.go#L120) |
+
+除 info 外，本组要求本机。助手主入口按 action 再分登录、连接、模型服务、会话、聊天和文件等操作，见 [`backend/internal/assistant/http.go:100`](../../backend/internal/assistant/http.go#L100)。QQ 绑定有等待和增量展示过程，客户端见 [`frontend/shared/api.js:150`](../../frontend/shared/api.js#L150)。不应把绑定等待等同于一般 JSON 保存。
+
+## 大小限制和错误处理
+
+| 解码路径 | 请求体上限或策略 |
+|---|---|
+| 通用 webapi.Decode | 默认 128 KiB，助手主 POST 3 MiB，任务 batch 和 layout 各 1 MiB |
+| finance.decode | 默认 128 KiB，save 4 MiB，导入预览与提交 12 MiB，restore-backup 86 MiB。见 [`backend/internal/finance/http.go:29`](../../backend/internal/finance/http.go#L29) |
+| knowledge.post | 默认 128 KiB，节点与置顶排序 2 MiB，文档创建/保存、速记与模板保存为 6 × maxBody + 128 KiB。正文 maxBody 为 2 MiB，不能把编码余量当成正文额度。见 [`backend/internal/knowledge/http.go:19`](../../backend/internal/knowledge/http.go#L19)、[`backend/internal/knowledge/model.go:14`](../../backend/internal/knowledge/model.go#L14) |
+
+| 观察 | 处理 |
+|---|---|
+| 400、413 | 复核 JSON 字段、日期、业务条件和大小。不同解码器的超限状态不同 |
+| 401、403 | 分别核对配对、来源、请求头与本机权限。外层 Host 拒绝可能返回纯文本 |
+| 404、409 | 确认资源是否存在、版本和实例是否变化。知识库还要看 code，例如 TREE_CONFLICT、REVISION_CONFLICT、RESTORE_CONFLICT |
+| 408、500、502、503、504 | 区分请求取消、内部错误、代理断连、繁忙和模型超时。写入结果不明时先核对持久化或按现有幂等协议重放 |
+
+## 分析依据
+
+速查表由 [`backend/routes.go:58`](../../backend/routes.go#L58) 与各包的方法分支交叉整理。分支链接定位具体结构或二次分派。任务错误见 [`backend/internal/tasks/http.go:47`](../../backend/internal/tasks/http.go#L47)，知识库错误见 [`backend/internal/knowledge/http.go:151`](../../backend/internal/knowledge/http.go#L151)。这是静态接口索引及重点契约，未逐接口实发，也没有展开每种 action 的全部可选字段。调用点另见 [14-前后端调用关系](14-前后端调用关系.md)。
+
+上一篇 [10-后端服务说明](10-后端服务说明.md) · 下一篇 [12-数据库设计](12-数据库设计.md)

@@ -5,6 +5,36 @@ import { icons, days, shade, button, goalLabel, dayStep } from './habits-view.js
 const kinds = {daily:'每天',weekly:'每周累计',weekdays:'指定星期',quantity:'每日数量'}
 const types = {boolean:'完成打卡',quantity:'累计数量',duration:'累计时长',limit:'限制用量',quit:'戒除'}
 const palette = ['#288b6f','#3788d5','#df8040','#8970c8','#cd5e81','#248e9f','#bf8a25']
+// 预设仅填充新建表单。提醒、日期、任务和健康关联始终由用户决定。
+const presets = [
+  ['健康','每天喝水','glass-water','quantity',2000,250,'mL'],
+  ['运动','运动','dumbbell','duration',30,10,'分钟'],
+  ['营养','吃水果','apple'],
+  ['学习','学习新知识','brain','duration',20,10,'分钟'],
+  ['阅读','每天阅读','book-open','quantity',20,5,'页'],
+  ['正念','冥想','flower-2','duration',10,5,'分钟'],
+  ['作息','早睡','moon'],
+  ['生活','整理房间','sprout'],
+  ['自律','早起','sun'],
+  ['财务','记录开支','notebook-pen'],
+  ['戒除坏习惯','戒烟','heart-pulse','quit',0,1,'支'],
+]
+
+export function fillPreset(form) {
+  const f = form.elements
+  const [category,name,symbol,type='boolean',target=1,step=1,unit='次'] =
+    presets[f.preset.value] || ['','','sprout']
+  f.name.value=name
+  f.category.value=category
+  f.icon.value=symbol
+  f.recordType.value=type
+  f.kind.value='daily'
+  f.target.value=target
+  f.step.value=step
+  f.unit.value=unit
+  syncGoal(form,'recordType')
+  syncGoal(form,'icon')
+}
 const limited = type => type==='limit' || type==='quit'
 const fractional = (kind,type) => kind!=='weekly' && type!=='boolean' && (kind==='quantity' || !!type)
 const choices = (map,value) => Object.entries(map).map(([k,v])=>
@@ -37,7 +67,9 @@ export function definition(h,tasks,date,items=[]) {
   const color = shade(h?.color || palette.find(c=>!used.has(c)) || palette[items.length%palette.length])
   // 旧习惯缺少 recordType，保留旧频次、计量单位和超额打卡规则。
   const availableTypes = g.recordType ? types : {'':g.kind==='quantity'?'数量（原有）':'计次（原有）',...types}
-  return '<div class="th-name"><span class="th-symbol"></span>'+
+  const preset = h ? '' : '<label>习惯模板<select name="preset"><option value="">自定义</option>'+
+    presets.map(([category,name],i)=>'<option value="'+i+'">'+category+' · '+name+'</option>').join('')+'</select></label>'
+  return preset+'<div class="th-name"><span class="th-symbol"></span>'+
     '<label>习惯名称<input name="name" required maxlength="120" autofocus enterkeyhint="next" placeholder="例如，每天读书" value="'+esc(h?.name)+'"></label></div>'+
     '<div class="th-appearance"><label>图标<select name="icon">'+choices(choicesForIcon,symbol)+'</select></label>'+
     '<label>颜色<input type="color" name="color" value="'+color+'"></label>'+

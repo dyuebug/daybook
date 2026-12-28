@@ -31,6 +31,8 @@ module.exports = async function habitSmoke(browser,url) {
       const backgrounds = new Set()
       for (const colorScheme of ['dark','light']) {
         await p.emulateMedia({colorScheme})
+        // 跟随系统由 matchMedia 的 change 事件更新，等待页面切换后再采样背景。
+        await p.locator('body[data-habit-mode="'+colorScheme+'"]').waitFor()
         backgrounds.add(await p.locator('#tasks').evaluate(el=>getComputedStyle(el).backgroundColor))
         const bad = await p.evaluate(()=>[...document.querySelectorAll('html,#tasks,.th-habits,.th-list,#th-details,#th-dialog,.th-days,.th-week')]
           .filter(e=>e.offsetWidth && e.scrollWidth>e.clientWidth+1).map(e=>[e.id,e.className,e.scrollWidth,e.clientWidth]))

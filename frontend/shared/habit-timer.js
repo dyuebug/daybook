@@ -93,14 +93,19 @@ export function bindTimer(container,instance,signal,onSaved) {
     if (t) localStorage.setItem(key,JSON.stringify(t))
     else localStorage.removeItem(key)
   }
+  function release(t) {
+    if (JSON.parse(localStorage.getItem(key))?.requestId===t.requestId) store(null)
+  }
   async function save(t) {
     const {path,body,label} = timerRecord(t,instance)
     // 页面可能在入队与收到回执之间关闭，保留原请求号、日期、版本和固定时长。
-    if (t.mode==='saving' && (await pendingRecords(instance)).some(row=>row.body.requestId===t.requestId))
+    if (t.mode==='saving' && (await pendingRecords(instance)).some(row=>row.body.requestId===t.requestId)) {
+      release(t)
       return {pendingSync:true}
+    }
     store({...t,mode:'saving'})
     container.querySelector('.hh-timer-meta').textContent='正在保存…'
-    return writeRecord(path,body,label)
+    return writeRecord(path,body,label,()=>release(t))
   }
 
   async function act(action,target,date,dayEnd) {
@@ -127,7 +132,6 @@ export function bindTimer(container,instance,signal,onSaved) {
       if (!t || JSON.stringify(t)!==JSON.stringify(before)) return
       if (action!=='save') return store(timerTransition(t,action,now))
       result=await save(t)
-      if (JSON.parse(localStorage.getItem(key))?.requestId===t.requestId) store(null)
     }
     try {
       if (navigator.locks) await navigator.locks.request(key,change)

@@ -244,6 +244,10 @@ async function interactions(page,url,api,data,dir) {
     assert.equal(await page.locator('[data-bar]').count(),data.days.length)
     if (key==='today') {
       assert.equal(data.summary.completion,75)
+      const method=page.locator('.hr-summary .hr-method')
+      await method.locator('summary').click()
+      assert.match(await method.innerText(),/不超过上限.*为 0 也要确认，未记录不算达标/)
+      await method.locator('summary').click()
       assert.equal(await page.locator('.hr-item .hr-name strong svg').count(),3)
       await page.locator('[data-hr-item="'+water.id+'"]').filter({hasText:'75%'}).waitFor()
     }

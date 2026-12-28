@@ -204,6 +204,8 @@ async function actions(page,dir,ids,requests) {
   await page.locator('#th-details').waitFor()
   await page.goBack()
   await page.locator('#th-details').waitFor({state:'hidden'})
+  // 返回时 ResizeObserver 可能刚好替换热图节点，核对重排后的实际焦点。
+  await settle(page)
   assert.equal(await cell.evaluate(el=>el===document.activeElement),true)
   await menu.tap()
   await page.locator('#side [data-act="go:health"]').tap()

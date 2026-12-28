@@ -66,6 +66,7 @@ function summaryCard(data) {
     ${comparison(data)}
     <details class="hr-method"><summary>${icon('circle-help',14)} 统计说明与已结算进度</summary>
       <p>总体完成度取每个计划期完成度的平均值，单期最高计 100%。完全达标率只计算达标的计划期。每日目标按天、每周目标按周统计。</p>
+      <p>限制型和戒除型习惯需有记录且不超过上限才算达标。当天为 0 也要确认，未记录不算达标。</p>
       <p>周目标归入首个有效计划日所在的区间。选择今天可查看本周实时进度。</p>
       <p>已结算 ${settled.planned} 期，达标 ${settled.done} 期，平均完成度 ${percent(settled.completion)}。进行中 ${settled.inProgress} 期，过渡周 ${settled.transition} 个。</p>
     </details>

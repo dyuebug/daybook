@@ -8,6 +8,14 @@ import { prepareHabitShell } from './habit-shell.js'
 import { bindTimer, timerTarget } from './habit-timer.js'
 import { moodLabels, moodRecord, moodStrip } from './mood.js'
 
+// 快捷模板会在本机留存，测量时刻必须在点击时固定。跨日补传不能依赖服务端补时。
+export function quickBody({body},dayEnd) {
+  if (body.action!=='create') return body
+  const now=Math.floor(Date.now()/1000)
+  if (dayEnd && now>=dayEnd) return null
+  return {...body,measuredAt:new Date(now*1000).toISOString()}
+}
+
 // 仅保留今天快捷打卡所需的字段，不保存 API 响应、历史、备注或测量列表。
 export function rememberHabits(data,quickCheck) {
   if (data.date!==data.today) return
@@ -136,8 +144,11 @@ export async function offlineHome(reconnect) {
     busy=button.disabled=true
     try {
       if (score) await writeRecord('health',{...moodRecord(cache.moodMetric,score),instance,requestId:requestId()},'心情 · '+moodLabels[score-1])
-      else await writeRecord(card.path,{...card.body,instance,requestId:requestId()},
-        card.name+' +'+card.body.amount+' '+card.unit)
+      else {
+        const body=quickBody(card,cache.dayEnd)
+        if (!body) throw Error('已跨日，请联网读取今天的计划后再记录测量')
+        await writeRecord(card.path,{...body,instance,requestId:requestId()},card.name+' +'+body.amount+' '+card.unit)
+      }
     } catch (err) { root.querySelector('p').textContent=err.message }
     finally { busy=button.disabled=false }
   },{signal})

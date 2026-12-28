@@ -1,6 +1,6 @@
 // 仅安装公开页面资源。发布新页面依赖时递增版本，完整安装后才替换旧缓存。
 const prefix = 'daybook-habit-shell-'
-const version = prefix + '4'
+const version = prefix + '5'
 const images = new Set([
   '/brand.svg', '/icons.svg', '/landscape.svg', '/pages/tasks/habit-hills.svg',
   '/habit.webmanifest', '/habit-192.png', '/habit-512.png',
@@ -38,6 +38,13 @@ async function installShell() {
     if (/\bprivate\b/i.test(response.headers.get('Cache-Control')) ||
         /\b(?:Authorization|Cookie|X-Daybook)\b/i.test(response.headers.get('Vary'))) {
       throw new Error('不能离线保存私有资源')
+    }
+    // 静态服务按扩展名设置类型时，HTML 错误页也可能带有清单的 MIME。
+    if (url.pathname === '/habit.webmanifest') {
+      const manifest = await response.clone().json()
+      if (!manifest?.start_url || !Array.isArray(manifest.icons) || !manifest.icons.length) {
+        throw new Error('离线应用清单不完整')
+      }
     }
     const dependencies = []
     if (!images.has(url.pathname)) {

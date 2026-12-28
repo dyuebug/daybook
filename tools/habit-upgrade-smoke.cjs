@@ -1,4 +1,4 @@
-// node tools/habit-upgrade-smoke.cjs <exe> [旧版 frontend 目录]
+// node tools/habit-upgrade-smoke.cjs <exe> [旧版 frontend 目录] [--bad-manifest]
 // 只在新临时目录切换静态文件。单程序用 -dev，数据库和浏览器上下文均独立。
 const {chromium}=require('playwright')
 const assert=require('node:assert/strict')
@@ -39,8 +39,9 @@ async function update(page) {
 }
 
 async function run() {
-  fs.cpSync(process.argv[3] || current,files,{recursive:true})
-  if (!process.argv[3]) {
+  const baseline=process.argv.slice(3).find(arg=>arg!=='--bad-manifest')
+  fs.cpSync(baseline || current,files,{recursive:true})
+  if (!baseline) {
     const source=fs.readFileSync(worker,'utf8')
     fs.writeFileSync(worker,source.replace("prefix + '"+latest+"'","prefix + '"+(+latest-1)+"'"))
   }
@@ -127,6 +128,17 @@ async function run() {
     await offline('failed-upgrade')
     console.log('PASS 缺少安装资源，旧版本离线可用，待同步包不变')
     fs.copyFileSync(path.join(current,'habit-512.png'),path.join(files,'habit-512.png'))
+    if (process.argv.includes('--bad-manifest')) {
+      const manifest=path.join(files,'habit.webmanifest')
+      fs.writeFileSync(manifest,'<html>not found</html>')
+      await ctx.setOffline(false)
+      assert.equal((await fetch(url+'/habit.webmanifest')).status,200)
+      assert.equal(await update(page),'redundant')
+      assert.deepEqual((await cachesForPage()).sort(),['daybook-habit-shell-'+previous,'unrelated-test'])
+      await offline('invalid-manifest')
+      console.log('PASS 清单返回 200 HTML，旧版本离线可用，待同步包不变')
+      fs.copyFileSync(path.join(current,'habit.webmanifest'),manifest)
+    }
     await ctx.setOffline(false)
     assert.equal(await update(page),'activated')
     assert.deepEqual((await cachesForPage()).sort(),['daybook-habit-shell-'+latest,'unrelated-test'])

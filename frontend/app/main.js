@@ -204,7 +204,7 @@ async function action(act,trigger) {
       if (s.habitHealthVersion && s.instance) return quickWater()
       return update('save', { kind: 'water', title: '喝水', amount: 250, date: s.day }, '已记录 250 mL')
     case 'template':
-      return update('save', { kind: 'habit', date: s.day, title: templates[+arg] }, '已添加每日习惯')
+      return openEditor('habit', { date: s.day, title: templates[+arg] })
     case 'jump':
       return show(
         dialog(

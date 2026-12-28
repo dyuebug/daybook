@@ -136,11 +136,15 @@ export async function syncRecords() {
 }
 
 // 先落盘再发送。暂时性失败或刷新丢失响应时，仍由同一个操作 ID 重放。
-export async function writeRecord(path,body,label) {
+export async function writeRecord(path,body,label,handoff) {
   const {instance}=body
   if (!instance || !body.requestId || !isRecord(path,body.action))
     throw Object.assign(Error('记录标识无效'),{status:400})
-  return locked(instance,async()=>{
+  // 等待跨标签锁也尚未落盘。仅在这个窗口提示离开，网络响应迟缓不应阻止刷新。
+  const guard=e=>{ e.preventDefault(); e.returnValue=true }
+  const release=()=>window.removeEventListener('beforeunload',guard)
+  window.addEventListener('beforeunload',guard)
+  async function save() {
     if (!hasRecordSession(instance)) throw Error('PAIR')
     let row
     try {
@@ -149,6 +153,9 @@ export async function writeRecord(path,body,label) {
       throw Object.assign(Error('本机存储不可用，记录未保存。请检查浏览器权限或剩余空间'),{status:507})
     }
     if (!row) throw Object.assign(Error('请先核对并处理同一记录的待同步操作'),{status:422})
+    release()
+    // 已交接的草稿只由队列负责。即使页面在等待响应时关闭，也不再保留第二个保存入口。
+    handoff?.()
     if (navigator.onLine && active===instance) {
       if (!row.waiting && row.state==='pending') {
         sending=instance
@@ -165,8 +172,9 @@ export async function writeRecord(path,body,label) {
           }
           if (!temporary(e)) {
             await settleRecord(row,e.status===409?'conflict':'rejected')
-            await settleRecord(row)
+            if (!handoff) await settleRecord(row)
             changed(instance)
+            if (handoff) return {pendingSync:true}
             throw e
           }
         } finally {
@@ -178,5 +186,7 @@ export async function writeRecord(path,body,label) {
     }
     changed(instance)
     return {pendingSync:true}
-  })
+  }
+  try { return await locked(instance,save) }
+  finally { release() }
 }

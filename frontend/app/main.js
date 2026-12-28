@@ -41,7 +41,7 @@ async function update(path, body, msg) {
   const kind = body.kind || s.rows.find(r=>r.id===body.id)?.kind
   await api(path, body)
   if (path==='health' || path==='settings' && body.goal!=null ||
-      ['save','delete','check'].includes(path) && ['water','weight','sport','med'].includes(kind)) {
+      ['save','delete','check'].includes(path) && ['water','weight','sport','med','habit'].includes(kind)) {
     announceHealth(s.instance)
   }
   const current = owner && modal.open && owner === modal.firstElementChild

@@ -1,6 +1,6 @@
 import { api, metrics, records } from '../shared/api.js'
 import { add, date, monthStart } from '../shared/dates.js'
-import { meta, pageSize, s, selectDay } from '../shared/state.js'
+import { isHabitReport, meta, pageSize, s, selectDay } from '../shared/state.js'
 import { $ } from '../shared/ui.js'
 import { home } from '../pages/home/overview.js'
 import { countEvents } from '../pages/countdown/api.js'
@@ -15,7 +15,7 @@ import { shell } from './shell.js'
 import { ledger, setLedgerPage } from '../pages/ledger/ledger.js'
 
 let closeAssistant, knowledge, models, notes, counts, tasks, sequence = 0
-let efficiency, efficiencyRoute, health, healthRoute
+let efficiency, efficiencyRoute, health, healthRoute, report
 export const activeCounts = () => counts
 export const activeNotebook = () => notes
 
@@ -24,6 +24,15 @@ export async function render() {
   const id = ++sequence
   const page = s.page
   let rows = [], view
+  if (isHabitReport(page)) {
+    if (report) return report.refresh()
+    const { mountReport } = await import('../pages/habit-report/page.js')
+    if (id !== sequence) return
+    shell()
+    s.rows = []
+    report = mountReport($('#view'),page)
+    return report.refresh()
+  }
   if (page === 'health') {
     if (health) return health.refresh()
     const { mountHealth } = await import('../pages/health/page.js')
@@ -149,6 +158,11 @@ export async function render() {
 }
 
 export async function navigate(page) {
+  if (report) {
+    if (page === s.page) return report.refresh()
+    report.destroy()
+    report = null
+  }
   if (health) {
     if (page === healthRoute) return health.refresh()
     if (!health.leave()) {

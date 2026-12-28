@@ -88,6 +88,12 @@ func route(path string) (string, int64, error) {
 	if path == "/api/tasks/focus" {
 		return "focus", 0, nil
 	}
+	if path == "/api/tasks/habit-report" {
+		return "habit-report", 0, nil
+	}
+	if path == "/api/tasks/awards" {
+		return "awards", 0, nil
+	}
 	if path == "/api/tasks/habits" {
 		return "habits", 0, nil
 	}
@@ -117,6 +123,12 @@ func handle(db *sql.DB, w http.ResponseWriter, r *http.Request) (any, error) {
 	op, id, err := route(r.URL.Path)
 	if err != nil {
 		return nil, err
+	}
+	if op == "awards" {
+		return serveHabitAwards(db, w, r)
+	}
+	if op == "habit-report" {
+		return serveHabitReport(db, r)
 	}
 	if op == "layout" {
 		return layoutHTTP(db, w, r)

@@ -7,12 +7,12 @@
 **先确认用药提醒的替代方式。** 习惯及健康数据不再进入 ICS、第三方提醒或其旧队列重试。用药只提示个人时区当日到期、未服用、开启提醒且当前版本未读的记录。页面关闭、休眠、断网或跨日时不能保证送达。浏览器通知只显示通用提示。习惯统计保留在本地复盘，提交给模型的复盘事实仅含任务和专注数据。
 
 1. 先停用所有指向同一数据库的后端及写入程序。完整备份实际 `-data` 目录，包括数据库、存在的 WAL/SHM 和附件。保存匹配的程序、配置与前端资源。校验备份清单和副本可读性，封存原备份。
-2. 新后端首次打开时由 `initRecordMetadata` 执行任务迁移。`010_record_habit_health.sql` 对应 `task_migrations` **v8**，原 v1–v7 和全库 `user_version` 不变。更早的库依序升级。拒绝版本断档、更高版本及必需结构缺失。升级建议先在隔离、禁用外发的授权副本演练。
+2. 新后端首次打开时由 `initRecordMetadata` 执行任务迁移。`010_record_habit_health.sql` 对应 `task_migrations` **v8**，原 v1–v7 和全库 `user_version` 不变。`011_record_habit_achievements.sql` 对应 **v9**。更早的库依序升级。拒绝版本断档、更高版本及必需结构缺失。升级建议先在隔离、禁用外发的授权副本演练。
 3. 保留 `records` 全部旧列和 ID。扩展 `habit_meta` 的分类、置顶、步长、结束日及软删标记，`habit_pauses` 增加原因，`habit_goals` 增加方向、类型与可为零的上限。旧正数 target 约束保留，API 对限制与戒除返回真实上限。重建 `habit_created` 使其显式列出字段。`task_requests.health_effects` 只保存受影响编号和日期。
 4. 每个旧 `habit_entries` 日汇总回填一条 `habit_events.legacy_daily`，保留原数量、备注、更新时间。发生时刻未知留空。v7 已导入 `checks`，不重复累加。新手动事件用千分整数按 ID 重放。正数写回兼容汇总，`checks` 供旧统计使用。零确认及跳过使用 `habit_special_days` 视图。联动零值按原件与有效期读取。
 5. `health_metrics` 预置 14 项定义。旧 med、water、weight、sport 按原 ID 各增一行 `health_details`，保留原日期、时分、数值、用药状态和未知时区。新指标使用 `records.kind=health`。`habit_health_links` 用左闭右开区间和防重叠约束，不按名称猜关联，不自动创建习惯。
 6. 首次升级在事务内核对回填总数、逐日数值、备注、更新时间和健康原件映射，再写版本行。失败回滚该事务。后续财务与知识库初始化独立，整次启动并非单一事务。成功后核对 `PRAGMA integrity_check`、`PRAGMA foreign_key_check`、版本、分组数和历史日期合计。
-7. 如需回退，先停服封存故障目录及新增数据，在另一个空目录恢复整套升级前快照和旧程序。旧版拒绝 v8。不得手改版本、删表或覆盖唯一副本。升级后的新增记录需单独核对，直接还原旧快照会缺少这部分增量。
+7. 如需回退，先停服封存故障目录及新增数据，在另一个空目录恢复整套升级前快照和旧程序。仅支持 v7 或 v8 的旧版会拒绝 v9。不得手改版本、删表或覆盖唯一副本。升级后的新增记录需单独核对，直接还原旧快照会缺少这部分增量。
 
 ## 通用约定
 
@@ -171,4 +171,34 @@
 
 专项测试覆盖 v7 回填、内容偏差、事务失败及重复打开、零目标与显式零、布尔重复、指定星期、跨月年、历史目标、暂停归档恢复、逐笔改撤、跨日联动、并发同号、查询计划、夏令时及跨夜睡眠。已验证投影写入失败时原件与请求凭证一并回滚。实际库可能包含测试夹具未涵盖的历史差异。
 
-**本轮边界**　未使用真实个人库、真实通知渠道、远程模型或 Android 真机。未演练整套真实备份恢复和断电，未对大型个人历史做压力测试。快捷饮水的待核对请求只保留在当前页面内存，刷新后须先核对记录。后续健康阶段已加入测量恢复接口、趋势和关联配置，见[健康联动验收](habit-health-refactor-plan.md#94-健康联动实施记录)。跨单位关联、勋章与导出不在本阶段范围内。
+**本轮边界**　未使用真实个人库、真实通知渠道、远程模型或 Android 真机。未演练整套真实备份恢复和断电，未对大型个人历史做压力测试。快捷饮水的待核对请求只保留在当前页面内存，刷新后须先核对记录。后续健康阶段已加入测量恢复接口、趋势和关联配置，见[健康联动验收](habit-health-refactor-plan.md#94-健康联动实施记录)。跨单位关联和导出不在本阶段范围内。勋章见下节。
+
+## 统计、连续打卡与成就
+
+本阶段增加两个资源，沿用同源、配对、禁止缓存和实例校验。GET 建议携带 `instance`，POST 必须携带。保留旧习惯、日常统计和效率复盘 API。前后端需一起更新。
+
+### GET /api/tasks/habit-report
+
+| 视图 | 参数和范围 |
+| --- | --- |
+| `view=stats`（默认） | `range=today/yesterday/week/lastWeek/month/lastMonth/year/lastYear/custom`，默认本周。本期截至个人时区今天。自定义同时传 `from` 和 `to`，含首尾、最多 367 个自然日，截止日不能晚于今天。 |
+| `view=streak` | `range=week/month/year`，默认年。可用 `date=YYYY-MM-DD` 定位，默认今天。返回完整日历，未来格不参与计算。上期和下期用 `prev` 和 `next`，空值表示无法继续。 |
+| 两视图通用 | 可传 `id` 选择单个习惯或 `category` 选择分类，空分类表示未分类。省略时包含全部未删除习惯，保留归档前的历史。 |
+
+响应包含 `instance, today, timezone, view, range, from, to, options, categoryOptions, summary, items, categories, days`。每个汇总均有 `planned, done, completion, rate`。完成度取各计划期封顶进度的平均值，完全达标率取达标期数占比。两者均为整数百分比，无分母为 null。内层 `settled` 只统计已结算的完整周期，另列 `inProgress` 和 `transition` 的数量。今日看板包含进行中的周目标，其他区间按首个有效计划日归属周目标，读取完整周并以今天为截止。每日趋势取当天贡献。健康趋势复用 `GET /api/health?view=summary&metric=water&from=…&to=…`，与统计页使用相同日期。
+
+连续视图另有 `streak.current/longest/total/unit`，按全部历史计算到今天。翻页只切换日历。单项复用习惯详情的计划日或计划周规则，累计与最长使用当前单位。休息、跳过、暂停不打断连续，尚未结束的计划未达标时不提前断签。全部习惯及分类按全勤日计算，至少一项应执行且全部达标。完整周的周目标仅在周日参与全勤。单项周目标日格显示当日贡献。
+
+### GET /api/tasks/awards
+
+`compact=1` 只返回 `instance, today, timezone, unread`。完整响应另含 `pending`（今日未达标的计划及已读状态）和 `awards`（有效勋章，按获得日期倒序）。勋章含 `id, habitId, habitName, icon, color, code, name, condition, date, read, ruleVersion`。全局全勤的 habitId 为 0。仅显示自然日，不推测历史发生时刻。角标为未读待完成与未读勋章总数。
+
+### POST /api/tasks/awards
+
+请求为 JSON，共同字段为 `instance, requestId, action`。单枚勋章传 `action=read, id`。单条待完成传 `action=read, habitId, date`。全部已读传 `action=readAll, date`。日期必须为服务返回的个人今天。成功返回最新完整结果。响应丢失时用原号和原内容重试，重放旧的全部已读操作不会读掉新消息。同号不同内容或首次提交已跨日的待完成请求返回 409。
+
+### v9 增量升级
+
+新增 `habit_achievements`、`habit_pending_reads` 和 `prefs` 中的 `tasks.awards.snapshot`。不复制打卡事件和健康测量，不改旧记录 ID。结构迁移与版本行在同一事务内。旧库在开放服务前另行回算，历史勋章自动已读。如果回算失败，本次服务启动终止，保留 legacy 标记供重启重试。
+
+数据版本、个人日期或规则版本变化后，下一次读取角标、勋章或提醒会在事务内重算最早达成日期。每项习惯按编码唯一，全勤有独立唯一索引。修改或撤销使条件失效时隐藏并标为已读，重新达标复用原 ID。每日待完成的已读按习惯和日期保存，标为已读不会代替打卡。升级前备份和回退步骤见[数据升级与回退](#数据升级与回退)。

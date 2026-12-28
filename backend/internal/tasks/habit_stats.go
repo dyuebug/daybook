@@ -34,6 +34,8 @@ type habitStats struct {
 	MonthRate   int     `json:"monthRate"`
 	StreakUnit  string  `json:"streakUnit"`
 	MonthUnit   string  `json:"monthUnit"`
+
+	completedPeriods int // 只累计与当前连续单位一致的达标期，不改变旧接口 JSON。
 }
 
 func (h *habit) goalAt(date string) habitGoal {
@@ -215,6 +217,7 @@ func (h *habit) stats(date, today string) habitStats {
 			continue
 		}
 		if done {
+			out.completedPeriods++
 			out.Streak++
 			out.Longest = max(out.Streak, out.Longest)
 		} else if closed && !day.Transition {

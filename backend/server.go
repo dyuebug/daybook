@@ -14,6 +14,7 @@ import (
 	"daybook/backend/internal/finance"
 	"daybook/backend/internal/knowledge"
 	"daybook/backend/internal/storage"
+	"daybook/backend/internal/tasks"
 	"daybook/internal/httpserver"
 )
 
@@ -63,6 +64,9 @@ func (c Config) Serve(wrap func(api http.Handler, local bool) http.Handler) erro
 		return err
 	}
 	defer db.Close()
+	if err := tasks.InitHabitAwards(db); err != nil {
+		return fmt.Errorf("初始化习惯成就: %w", err)
+	}
 	if err := knowledge.InitializeLinks(db); err != nil {
 		return fmt.Errorf("初始化知识库内部链接: %w", err)
 	}

@@ -234,7 +234,7 @@ README 和 `docs/implementation.md:26–37` 介绍旧入口。`TODO_ARCHITECTURE
 | 3 写入与 API | 幂等、版本、旧入口、软删、健康单一来源、鉴权与隐私负向测试 | 本轮指定的 Go 接口已实现，后续页面接口另行实施 |
 | 4 今日与热图 | 每卡批量加载、真实日期状态、键盘触摸和局部更新 | 已完成首页，见 9.3 |
 | 5 健康联动 | 四类旧记录、扩展测量、用药提醒、趋势、关联生效与解除 | 已完成健康概览、趋势、历史管理、关联配置及双向同步，见 9.4 |
-| 6 统计与成就 | 周期对账、勋章幂等重算、已读状态和主动导出 | 已实现日周完成度、连续和已结算统计，成就与导出未实施 |
+| 6 统计与成就 | 周期对账、勋章幂等重算、已读状态和主动导出 | 统计、连续、勋章和提醒已实现，主动导出留待后续 |
 | 7 主题与移动 | 多宽度与 Android 真机、键盘、返回、主题、减动，PWA 可选 | 首页已验证桌面浏览器手机视口与系统浅深色，真机待验 |
 | 8 回归与文档 | 两种部署、恢复演练、跨模块回归、使用说明、限制和证据归档 | 本轮测试与变更清单见[开发记录](habit-health-api.md)，真实环境未验证 |
 
@@ -337,3 +337,25 @@ go test -v -count=1 -timeout 60s -run '^(TestHabit.*|TestInsightHabits.*|TestTas
 - 首轮修正折线最右侧点击区溢出、360px 血压单位换行和深色变量未生效。复测 320、360、390、412、1366px 和 390px 深色，检查页面宽度及明暗背景实际变化。最终截图在本机 `artifacts/health-integration-pAk0m5/`，包括 `health-390.png`、`trend-30-390.png`、`link-390.png`、`sleep-390.png` 等。
 
 **验证范围**　未接触真实个人库，未连接真实通知渠道或远程模型。旧记录来自隔离库和迁移测试。移动端为桌面 Edge 模拟视口，未做 Android 真机、WebView、真实弱网或长期大库压测。待核对请求号与最近一次删除的撤销按钮仅在当前页面内存中保留。
+
+### 9.5 统计与成就实施记录
+
+在 `229f826` 基础上保留旧日常统计与效率复盘。习惯首页增加统计、连续、勋章、提醒四个入口，日常统计另有快捷链接。按用户本轮范围实现，未扩展主动分享和导出。原始附件中未找到 HabitPath 截图，依据文字要求和现有习惯页样式实现。
+
+| 文件 | 实际变更 |
+| --- | --- |
+| `backend/internal/storage/sqlite.go`、`migrations/011_record_habit_achievements.sql`、`backend/server.go` | 注册任务 v9、校验结构、首次开放服务前回算旧库成就。 |
+| `backend/internal/tasks/http.go`、`habit_report*.go`、`habit_stats.go`、`habit_achievements*.go` | 独立提供统计、日历、成就和已读接口，沿用原始习惯求值和健康投影。详情见[统计接口和迁移](habit-health-api.md#统计连续打卡与成就)。 |
+| `frontend/pages/habit-report/` | 四个页面、共享导航和角标、日期筛选、热力图、进度环、勋章卡片和主题。 |
+| `frontend/app/{main,navigation,shell}.js`、`responsive.css`、`frontend/shared/state.js`、`frontend/index.html`、`frontend/pages/tasks/habits.js`、`frontend/pages/stats/statistics.js` | 注册 `#habit-stats`、`#streak`、`#awards`、`#habit-notices`，复用站内导航和同源变更信号。 |
+| `backend/internal/storage/{habit_achievements,habit_health,tasks}_test.go`、任务包专项测试、`tools/habit-report-smoke.cjs` | 迁移、失败重启、跨年、历史目标、断签、补录、健康投影、去重和移动端交互。 |
+
+**验证记录**
+
+- 统计页读取所选范围涉及的完整周，连续页读取历史。验证 5 个计划期中 3 项达标、1 项完成 75%、1 项未完成，完全达标率 60%，总体完成度 75%。2024-12-30 至 2025-01-03 的跨年样例 5 天全部达标。另测跨年周仅选周一，周三达标仍归入该周，周一日格无贡献。
+- 单项当前连续、最长连续、累计完成从 5、5、9 天变为补录后的 10、10、10 天。重放补录只有一笔。编辑至半量和撤销均使连续中断，重新补录后连续 7 天和累计 10 天勋章 ID 与已读状态不变。响应丢失后原号重试、单条已读、只看未读、全部已读及刷新后保持均通过。
+- `go test ./...`、`go test -count=1 ./...`、`go vet ./...` 及 Node 27 个文件 135 项测试通过。原整站、习惯首页和健康联动浏览器脚本通过。新增 `node tools/habit-report-smoke.cjs <单程序路径>` 用隔离库、随机本机端口、真实 Go API 和 Edge 验证四页空态、失败重试、8 个预设周期、自定义日期、年度 12 个月、筛选切换、勋章和角标。未发现跨源请求或页面脚本异常。
+- 检查 360、390、412、1366px 布局和 390px 深色模式。修正窄屏摘要日期背景对比度与角标间距。截图在本机 `artifacts/habit-report-hxqb1T/`，包括 `stats-360.png`、`year-grid-390.png`、`awards-412.png`、`notices-dark-390.png` 等。
+- `go test -race -buildvcs=false -count=1 -timeout=180s ./backend/internal/tasks ./backend/internal/records ./backend/internal/reminders ./backend ./backend/internal/storage` 通过。只读核验本轮浏览器隔离库，任务迁移版本 9，完整性检查 ok，外键违规 0，按习惯和编码分组的重复勋章 0，20 枚有效勋章全部已读。
+
+**边界**　测试使用合成记录和临时数据库。未升级真实个人库，未做 Android 真机、WebView 或长期大库压力测试。连续统计和版本变更后的勋章重算仍需读取历史。提醒在站内显示，未新增外发渠道。

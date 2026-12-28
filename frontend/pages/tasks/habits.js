@@ -1,4 +1,5 @@
 import { esc, icon } from '../../shared/ui.js'
+import { badgeReader, reportNav } from '../habit-report/nav.js'
 import { announceHealth } from '../../shared/health-sync.js'
 import { requestId } from './drafts.js'
 import { message } from './store.js'
@@ -36,6 +37,8 @@ export function createHabits(host,{store,signal,layer,toast,openTask}) {
   const dialog = find('#th-dialog'), list = find('.th-list'), panel = find('#th-details')
   const status = find('.th-status'), grid = find('.th-grid')
   const home = createHome(list,host,signal)
+  list.querySelector('.hh-head').insertAdjacentHTML('afterend',reportNav('habit'))
+  const readBadge = badgeReader(list,signal)
   let filter = 'all', category = '', scroll = 0, returnDate = '', returnCell = ''
   let active = false, archived = false, data, selected = 0, offset = 0
   let healthChanged = false
@@ -69,6 +72,7 @@ export function createHabits(host,{store,signal,layer,toast,openTask}) {
     if (out.instance!==m.instance) throw Object.assign(new Error('数据目录已切换，请重新加载'),{status:409})
     if (!out.home) throw Object.assign(new Error('请更新配套的习惯服务后重试'),{status:400})
     data = out
+    readBadge(m.instance)
     if (category && !data.categories?.includes(category.slice(1))) category = ''
     addButton.hidden = false
     data.items ||= []
@@ -192,7 +196,7 @@ export function createHabits(host,{store,signal,layer,toast,openTask}) {
       const result = health ? await store.request(homePath(data.date,selected,0),undefined,signal)
                             : await store.request('/habits',body)
       if (signal.aborted) return
-      if (!health && ['link','unlink','update','delete','archive','restore','pause','resume'].includes(body.action)) announceHealth(m.instance)
+      if (!health) announceHealth(m.instance)
       if (!health && ['create','restore'].includes(body.action)) {
         archived = false
         filter = 'all'

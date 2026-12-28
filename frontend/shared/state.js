@@ -8,6 +8,10 @@ export const meta = {
   task: ['待办管理', 'circle-check-big'],
   focus: ['番茄专注', 'timer'],
   habit: ['习惯与健康', 'target'],
+  'habit-stats': ['习惯统计', 'chart-no-axes-combined'],
+  streak: ['连续打卡', 'flame'],
+  awards: ['我的勋章', 'sparkle'],
+  'habit-notices': ['习惯提醒', 'bell'],
   health: ['健康管理', 'heart-pulse'],
   med: ['用药记录', 'pill'],
   water: ['喝水记录', 'glass-water'],
@@ -56,3 +60,5 @@ export function groupBy(rows, key) {
   }
   return (value) => groups.get(value) || []
 }
+
+export const isHabitReport = page => ['habit-stats','streak','awards','habit-notices'].includes(page)

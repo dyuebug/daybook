@@ -70,6 +70,9 @@ var taskHabits string
 //go:embed migrations/010_record_habit_health.sql
 var taskHabitHealth string
 
+//go:embed migrations/011_record_habit_achievements.sql
+var taskHabitAchievements string
+
 // 任务独立编号，不占用全库 user_version。脚本与版本记录随外层事务一起提交。
 func migrateTasks(tx *sql.Tx) error {
 	if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS task_migrations(
@@ -80,7 +83,7 @@ func migrateTasks(tx *sql.Tx) error {
 	if err := tx.QueryRow("SELECT coalesce(max(version),0),count(*) FROM task_migrations").Scan(&version, &count); err != nil {
 		return err
 	}
-	scripts := []string{recordTasks, taskRequests, taskBatches, taskRepeat, taskAlerts, taskFocus, taskHabits, taskHabitHealth}
+	scripts := []string{recordTasks, taskRequests, taskBatches, taskRepeat, taskAlerts, taskFocus, taskHabits, taskHabitHealth, taskHabitAchievements}
 	if version != count || version > len(scripts) {
 		return fmt.Errorf("不支持或不连续的任务数据库版本 %d", version)
 	}
@@ -111,6 +114,11 @@ func migrateTasks(tx *sql.Tx) error {
 		 ('habit_events','health_metrics','health_details','habit_health_links'))=4
 		AND (SELECT count(*) FROM sqlite_schema WHERE type='index' AND name IN
 		 ('habit_events_day','habit_events_special','habit_events_legacy','health_details_time','health_zero_date','habit_health_metric','habit_health_open'))=7
+		AND (SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN
+		 ('habit_achievements','habit_pending_reads'))=2
+		AND (SELECT count(*) FROM sqlite_schema WHERE type='index' AND name IN
+		 ('habit_achievements_global','habit_achievements_visible'))=2
+		AND EXISTS(SELECT 1 FROM prefs WHERE key='tasks.awards.snapshot')
 		AND EXISTS(SELECT 1 FROM sqlite_schema WHERE type='view' AND name='habit_special_days')
 		AND (SELECT count(*) FROM sqlite_schema WHERE type='trigger' AND tbl_name='habit_health_links'
 		 AND name IN ('habit_health_insert','habit_health_update'))=2

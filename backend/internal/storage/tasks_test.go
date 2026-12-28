@@ -288,6 +288,14 @@ func TestTaskIncompleteSchema(t *testing.T) {
 		"DROP TRIGGER task_created", "DROP INDEX task_by_parent", "DROP TRIGGER task_alerts_lifecycle",
 		"DROP INDEX task_alerts_due", "DROP INDEX task_series_head", "DROP INDEX task_alerts_by_record",
 		"DROP INDEX habit_events_day", "DROP VIEW habit_special_days", "DROP TRIGGER habit_health_update",
+		"ALTER TABLE habit_events RENAME COLUMN occurred_at TO old_occurrence",
+		"ALTER TABLE health_details RENAME COLUMN version TO old_version",
+		"ALTER TABLE habit_health_links RENAME COLUMN mode TO old_mode",
+		"ALTER TABLE habit_achievements RENAME COLUMN read_at TO old_read_at",
+		"DELETE FROM health_metrics WHERE code='water'",
+		"DROP INDEX habit_events_legacy; CREATE INDEX habit_events_legacy ON records(kind)",
+		"DROP INDEX habit_health_open; CREATE INDEX habit_health_open ON habit_health_links(record_id)",
+		"DROP INDEX habit_achievements_global; CREATE INDEX habit_achievements_global ON habit_achievements(code)",
 	} {
 		t.Run(damage, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "incomplete.db")
@@ -301,7 +309,7 @@ func TestTaskIncompleteSchema(t *testing.T) {
 			}
 			if reopened, err := Open(path); err == nil {
 				reopened.Close()
-				t.Fatal("版本已登记但缺失必需的触发器或索引时不可继续写入")
+				t.Fatal("版本已登记但结构或内置数据不完整时不可继续写入")
 			} else if !strings.Contains(err.Error(), "任务") {
 				t.Fatal(err)
 			}

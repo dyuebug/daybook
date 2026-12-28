@@ -180,9 +180,6 @@ func (d *habitDef) write(tx *sql.Tx, h *habit, now time.Time) (int64, error) {
 	if h == nil {
 		return id, nil
 	}
-	if err := validateLinkedGoals(tx, id); err != nil {
-		return 0, err
-	}
 	if d.StartDate != h.StartDate || d.EndDate != h.EndDate || !d.Goal.same(h.Goal) {
 		from := habitISO(now)
 		if d.StartDate < h.StartDate {
@@ -230,7 +227,7 @@ func (g habitGoal) save(tx *sql.Tx, h *habit, id int64, today string) error {
 		}
 		current := h.goalAt(through)
 		if g.same(current) {
-			return nil
+			return validateLinkedGoals(tx, id, habitISO(habitDate(through).AddDate(0, 0, 1)))
 		}
 		since = through
 		if current.Kind == "weekly" || g.Kind == "weekly" {
@@ -248,7 +245,10 @@ func (g habitGoal) save(tx *sql.Tx, h *habit, id int64, today string) error {
 	_, err := tx.Exec(`INSERT INTO habit_goals(record_id,effective,kind,target,unit,weekdays,direction,record_type,limit_value) VALUES(?,?,?,?,?,?,?,?,?)
  ON CONFLICT(record_id,effective) DO UPDATE SET kind=excluded.kind,target=excluded.target,unit=excluded.unit,weekdays=excluded.weekdays,direction=excluded.direction,record_type=excluded.record_type,limit_value=excluded.limit_value`,
 		id, since, g.Kind, target, g.Unit, habitMask(g.Weekdays), g.Direction, g.RecordType, limit)
-	return err
+	if err != nil || h == nil {
+		return err
+	}
+	return validateLinkedGoals(tx, id, since)
 }
 
 func cancelHabitNotices(tx *sql.Tx, id int64) error {

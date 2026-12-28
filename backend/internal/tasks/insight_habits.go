@@ -45,7 +45,7 @@ func (s *habitSettlement) include(d habitDay) {
 	}
 	s.add(d.PeriodDone)
 	s.sum += d.PeriodCompletion
-	if !d.Recorded && (d.Goal.Kind != "weekly" || d.Progress == 0) {
+	if !d.periodRecorded {
 		s.Unrecorded++
 	}
 }

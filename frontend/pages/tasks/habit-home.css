@@ -230,3 +230,14 @@
 .hh-events span,.hh-page .th-title h2 { flex:1; min-width:0; overflow-wrap:anywhere; }
 .hh-page .th-days [data-status=failed] { color:var(--tk-red); text-decoration:line-through; }
 .hh-page .th-list:has(.hh-head:empty) .hh-key { display:none; }
+.hh-outbox,.hh-offline { width:min(100%,700px); margin:0 auto 12px; padding:14px; border-radius:16px; background:var(--paper); color:var(--ink); overflow-wrap:anywhere; line-height:1.6; }
+.hh-outbox { font-size:15px; border:1px solid var(--green); }
+.hh-outbox button,.hh-offline button { min-height:44px; padding:8px 14px; border-radius:12px; color:var(--green); background:var(--canvas); }
+.hh-offline article { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:14px 0; }
+.hh-offline article button { flex:none; color:var(--paper); background:var(--green); }
+.hh-offline { margin-top:16px; }
+.hh-offline h1 { font-size:24px; }
+.hh-offline h2 { font-size:18px; }
+.hh-offline p { margin:4px 0 12px; }
+.hh-offline .hh-outbox { margin-top:14px; }
+.hh-shell-warning { font-size:14px; color:var(--ink); margin:8px 0; line-height:1.5; }

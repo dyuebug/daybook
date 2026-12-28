@@ -26,6 +26,28 @@ func checkHabitReport(t *testing.T, db *sql.DB, now time.Time, from, to string) 
 	return report
 }
 
+func TestHabitWeeklyExplicitZero(t *testing.T) {
+	db := openAlertDB(t, ":memory:")
+	now := habitDate("2025-01-07")
+	const from, to = "2024-12-30", "2025-01-05"
+	h := newHabit(t, db, now, habitDef{Name: "练习", StartDate: from, Goal: habitGoal{Kind: "weekly", RecordType: "boolean", Target: 1}})
+	h = habitCall(t, db, now, habitRequest{Action: "skip", ID: h.ID, Version: h.Version, Date: from, RequestID: "skip-mon"}, nil).Items[0]
+	if s := checkHabitReport(t, db, now, from, to).Settled; s.Unrecorded != 1 {
+		t.Fatal(s)
+	}
+	h = habitCall(t, db, now, habitRequest{Action: "confirm", ID: h.ID, Version: h.Version, Date: "2025-01-01", RequestID: "zero-wed"}, nil).Items[0]
+	if s := checkHabitReport(t, db, now, from, to).Settled; s.Unrecorded != 0 || s.Planned != 1 || s.Done != 0 {
+		t.Errorf("确认零后的周结算 %+v", s)
+	}
+	h = habitHit(t, db, now, h, "2025-01-02", 1)
+	if d := h.day("2025-01-01"); !d.Recorded || d.State != "failed" || d.Completion != 0 || !d.Done || !d.PeriodDone {
+		t.Errorf("达标周的零贡献日 %+v", d)
+	}
+	if s := checkHabitReport(t, db, now, from, to).Settled; s.Unrecorded != 0 || s.Done != 1 {
+		t.Fatal(s)
+	}
+}
+
 func TestInsightHabitsWeeklyPeriod(t *testing.T) {
 	db := openAlertDB(t, ":memory:")
 	now := habitDate("2025-01-27")

@@ -88,6 +88,24 @@ func TestHabitGoalUnitAndScheduleHistory(t *testing.T) {
 	}
 }
 
+func TestHabitWeekAmountUsesSelectedUnit(t *testing.T) {
+	db := openAlertDB(t, ":memory:")
+	now := habitDate("2024-03-05")
+	d := habitDef{Name: "阅读", StartDate: "2024-03-04", Goal: habitGoal{Kind: "daily", Target: 1}}
+	h := newHabit(t, db, now, d)
+	d.Goal = habitGoal{Kind: "quantity", Unit: "分钟", Target: 30}
+	h = habitCall(t, db, now, habitRequest{Action: "update", ID: h.ID, Version: h.Version, RequestID: "minutes", Habit: &d}, nil).Items[0]
+	h = habitHit(t, db, now, h, "2024-03-05", 30)
+	past := habitHit(t, db, now, h, "2024-03-04", 1)
+	current := habitGet(t, db, now, h.ID).Items[0]
+	for item, want := range map[*habit]float64{past: 1, current: 30} {
+		s := item.Stats
+		if s.WeekAmount != want || s.Total != want || s.WeekDone != 2 || s.Streak != 2 {
+			t.Errorf("%s want %v %s, got %+v", item.Day.Date, want, item.Day.Goal.Unit, s)
+		}
+	}
+}
+
 func TestHabitReminderDSTAndConcurrentDispatch(t *testing.T) {
 	db := openAlertDB(t, ":memory:")
 	alertCheck(t, SetTimezone(db, "America/New_York"))

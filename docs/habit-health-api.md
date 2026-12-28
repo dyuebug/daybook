@@ -2,6 +2,12 @@
 
 本轮在原有 Daybook 服务内完成模型、迁移、判定、写入与读取。原审计和后续路线见[改造方案](habit-health-refactor-plan.md)。后端阶段的变更及验证记录保留在下文。后续首页已接入打卡、健康原件和历史明细，详见[首页实施记录](habit-health-refactor-plan.md#93-首页实施记录)。
 
+## 阶段 3 离线写入协议
+
+复用 `POST /api/tasks/habits` 和 `POST /api/health`。前者支持事件操作，后者支持 `drink/create/update/delete/restore`。配置、目标、关联变更和不带请求号的旧入口不入队。每次用户操作生成一次 128 位随机 `requestId`，在当前实例内以原包重试。关联新增带 `habitId/habitVersion`，编辑测量和手动打卡带各自的 `id/version`。关联测量的返回版本属于测量本身。
+
+Go 在事务内先核对请求回执，再校验新请求的版本。相同原包重放返回原 ID，健康接口带 `replayed=true`。同号异内容或版本冲突返回 409。客户端只在收到有效响应并核对实例与 ID 后移除成功操作。详见[同步模型](habit-health-data-model.md#阶段-3-本机存储与同步)。旧阶段关于仅内存重试的说明保留作历史记录。
+
 ## 数据升级与回退
 
 **先确认用药提醒的替代方式。** 习惯及健康数据不再进入 ICS、第三方提醒或其旧队列重试。用药只提示个人时区当日到期、未服用、开启提醒且当前版本未读的记录。页面关闭、休眠、断网或跨日时不能保证送达。浏览器通知只显示通用提示。习惯统计保留在本地复盘，提交给模型的复盘事实仅含任务和专注数据。
@@ -76,6 +82,8 @@
 
 ### 规则与日期
 
+`stats.total` 和 `stats.weekAmount` 均按所选日目标单位累计，后者只取所选周。例如周一阅读 1 次，周二起改为分钟并记录 30 分钟，查看周一得到 1 次，查看周二得到 30 分钟，`weekDone` 仍为 2 个达标日。整周明确零算有记录，跳过不算记录。其他日期达标不会使明确零的日格变成已完成。
+
 `goal.kind` 支持 daily、weekdays（`weekdays` 为 1–7，周一为 1）、weekly、旧 quantity。`direction` 为 build 或 quit，达标规则由 `recordType` 决定。缺省类型保留旧计次和精度。每日 boolean 至多一次完成，quantity 和 duration 按实际值除以正目标，比例最高 1。limit 和 quit 必须有记录且实际不超上限。未记录与明确零分开。九杯各 250 mL 对 2000 mL 目标返回实际 2250、比例 1。撤销第九杯并把第一杯改为 100 后返回 1850、比例 0.925。
 
 `day.amount` 是日实际值，`recorded` 表示有记录，`state` 区分 before_start、ended、paused、non_plan、future、skipped、unrecorded、partial、failed、done、contributed。周目标保留旧 `progress/done` 的周累计含义，`completion` 表示当天贡献比例，`periodCompletion/periodDone` 表示整期，`closed` 表示已结算。首尾不完整周标记 transition，单列于结算统计。周目标按首个有效计划日归月。未截止的失败不提前中断连续，非计划、暂停及跳过不消耗连续。`stats.streak/longest/streakUnit` 区分天与周。
@@ -129,6 +137,7 @@
 - `drink` 仅需实例、请求号、date 和正 amount。当天由服务端记时，历史保留日期。`delete` 使用 ID 和版本软删除。`read` 用同样的定位字段标读到期用药提醒，不增加原件版本。
 - `metric` 传完整 definition，含 code、name、unit、aggregation、hidden、minimum、maximum、trend、sortOrder。自定义支持 sum 或 measurement。新建不带版本，更新带顶层 version，单位和汇总方式不可原地改写。趋势可选 observe（默认）、higher、lower、range，range 需上下界。
 - `sum` 要求相同规范单位与可表示的千分精度，不进行跨单位换算。`exists` 以存在有效原件为一次，多次称重仍只贡献一次。用药、限制和戒除不自动关联。健康记录不另写手动事件。解除后旧日继续按历史链接派生。
+- `link` 或 `update` 新设的 `exists` 组合要求日目标为 1、周目标为 1–7，超过上限返回 400 并回滚。保留原有高目标关联及其历史，可改名、下调目标或解除。手动周计次仍允许同日多次。
 - 写入响应含 id、version、可用的 item、affectedHabits、affectedDates 和 replayed。改日时返回原日和新日，按受影响 ID 重读单日详情获取最新版本和连续。结果丢失用原请求重发，返回原受影响范围及仍可见的最新原件。旧 `save/check/delete/list/metrics` 保留，无请求号的两次相同新增无法区分主动操作和重试，旧客户端不能自动重发。
 
 ## 实际变更文件

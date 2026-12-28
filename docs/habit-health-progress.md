@@ -1,0 +1,104 @@
+# 习惯与健康阶段进度
+
+## 2026-12-28 · 阶段 3 离线记录与可靠同步
+
+**已完成饮水链路并扩展到其他记录。** 沿用原有 Go 接口、SQLite v9、`task_requests` 及健康原件，未改生产库或新增依赖。本阶段按用户新要求允许最小快捷卡片及待同步原包持久化。见[使用说明](habit-health-guide.md#离线打卡和待同步记录)、[本机数据模型](habit-health-data-model.md#阶段-3-本机存储与同步)和[写入协议](habit-health-api.md#阶段-3-离线写入协议)。
+
+### 饮水链路
+
+先在开发模式用真实 Go API 创建目标 2000 mL、步长 250 mL 的习惯，建立 `water/sum` 关联，再由 Edge 390×844 触屏视口点击。首次脚本两次点击过近，命中 550 ms 防连点保护。保留产品行为，脚本等 600 ms 后首次完整通过，目录为 `artifacts/habit-offline-2qxhZi`。此后才接入其他记录。
+
+最终重新编译内嵌版，在 `artifacts/habit-offline-9K05th` 复验。断网由 Playwright 切换浏览器上下文，独立 Node 客户端查询真实 Go 服务。
+
+| 检查点 | 实际结果 |
+| --- | --- |
+| 在线增加 250 mL | 服务端一笔 250 mL，习惯 12.5%。 |
+| 断网再加 250 mL | 一笔持久化待同步，未发第二笔 POST。服务端仍为一笔 250 mL。见 `offline.png`。 |
+| 断网刷新 | 导航来自 Service Worker。队列逐字段相等，操作 ID 为 `93b3c711a8f31bb994cc8d691da1acb8`，离线页显示上次确认量及待同步量。见 `reload.png`。 |
+| 恢复网络 | 自动发送与落盘原包相同的 POST，200 后队列清空。健康与习惯均为 500 mL、两笔、25%。见 `synced.png`。 |
+| 再次提交同一原包 | `replayed=true`，返回原件 ID 3。仍为 500 mL、两笔、25%。 |
+
+上述断言完成后，脚本继续使用同一合成库测试丢响应、不完整回执、401 和不同服务实例，最终达到 1500 mL。500 mL 对应指定链路的结束检查点。Go 独立测试在 500 mL 处关闭、重开临时 SQLite 并重放，验证两条健康原件、零条手动事件、两条成功回执。同号异内容和新号旧版本均为 409。
+
+### 同步范围和变更文件
+
+- 新增 `frontend/shared/habit-db.js`、`habit-data.js`、`habit-offline.js`、`habit-shell.js` 和 `frontend/habit-sw.js`。先提交本地事务，再按服务实例发送，收到完整回执后移除。保留冲突和依赖阻塞状态。
+- 修改 `frontend/app/main.js`、`frontend/shared/api.js`、`frontend/pages/tasks/{habits.js,habit-home.css,habit-measurements.js}` 及 `frontend/pages/health/page.js`。接入首页饮水、手动事件、关联测量及测量增改删和恢复。定义、关联、目标设置仍需联网。
+- 新增 `backend/habit_offline_test.go` 和 `tools/habit-offline-smoke.cjs`。更新 `tools/health-integration-smoke.cjs`、`tools/habit-mobile-smoke.cjs`，核对双标签页、拒绝覆盖、离线删除及恢复、静态缓存边界。
+- 更新 `docs/habit-health-{requirements,refactor-plan,data-model,api,guide,progress}.md`。阶段 1、2 的代码和记录保留。
+
+### 本阶段实测
+
+仅使用临时目录、合成数据和随机回环端口。测试日志及隔离程序位于 `artifacts/habit-sync-1798464125466/`。构建命令为 `go build -buildvcs=false -o artifacts/habit-sync-1798464125466/daybook.exe .`。浏览器使用本机已有 Playwright 和 Edge，脚本参数为该程序路径。
+
+| 测试 | 实际结果及证据 |
+| --- | --- |
+| `go test -count=1 ./...`、最终 `go test ./...`、`go vet ./...` | 两轮均为 16 个包通过，5 个包无测试文件，vet 无诊断。 |
+| Go 专项 `-race` | `TestHabitOfflineDrinkReplayAfterRestart`、`TestHabitHealthHTTP`、`TestHealthConcurrentRetry` 通过。 |
+| `node --test tools/*.test.mjs` | 135 通过，0 失败，0 跳过。 |
+| `node tools/habit-offline-smoke.cjs <exe>` | 通过。断网刷新继续记录阅读 10+10 页、运动 20 分钟。异端先加 3 页后本地两笔分别冲突和阻塞，服务端仍为 23 页，其他运动正常提交。见 `conflict.png`。 |
+| 同一脚本故障注入 | 真实写入后中断响应，刷新自动重放。空回执保留原包，退避后自动同步。模拟 401 暂停、重新认证后恢复。模拟 IndexedDB 写失败没有发送 POST。指向第二个真实临时实例未发送旧包，切回后只提交一次。 |
+| `health-integration-smoke.cjs` | 通过。双标签页，饮水 2250→2500 mL，运动 20→35 分钟，编辑冲突保留另一端的 17 分钟，关联汇总 37 分钟。在线删除、离线恢复、离线删除后分别为 20、37、20 分钟。含旧记录、跨午夜睡眠、解除关联与五种布局。目录 `health-integration-8K4QUO`。 |
+| `habit-home-smoke.cjs`、`habit-report-smoke.cjs` | 通过。覆盖打卡重试、事件编辑、零目标、布尔、跨年补录、连续中断、勋章与提醒。目录 `habit-home-aHgrpm`、`habit-report-CVwhM2`。 |
+| `habit-mobile-smoke.cjs` | 通过。六个页面、八种视口、明暗模式，149 个公开静态文件。断网时 API、带授权头或业务标识、带查询参数请求均不命中缓存。目录 `mobile-after-IKLhfY`。 |
+| `tasks-habits-smoke.cjs` | 单独加载该模块并向临时服务运行，九种宽度与两套主题通过，含旧入口、关联任务、重试、补录、恢复与删除。目录 `habit-compat-9FYKJz`。 |
+
+### 验证边界
+
+断网刷新需已安装静态资源及安全上下文。关闭浏览器后不承诺后台执行，联网重开同站点可恢复。服务器备份不包含浏览器未同步记录。版本冲突由用户核对处理，不做自动合并。未做 Android 真机、真实弱网、实际局域网 HTTPS 配对、浏览器驱逐存储或断电测试。未操作真实个人库，未提交或推送 Git。
+
+## 2026-12-28 · 阶段 1、2 与指定的 Go API
+
+**本轮完成。** 起点为 `eff8e22`。原方案的阶段 1 为审计与设计，阶段 2 为数据与 Go 核心。本次按用户要求同时验证写入及查询接口。基线已有 v8、v9 迁移、原始记录模型、健康联动和统计接口。本轮保留原实现，修复验证与统计缺陷，未追加迁移版本、依赖或页面。
+
+仓库中已有[已确认方案](habit-health-refactor-plan.md)、[接口记录](habit-health-api.md)和[使用指南](habit-health-guide.md)。根目录未找到项目级 `AGENTS.md`，按本次提供的全局规则执行。需求、数据模型及本进度文件在起始工作区均缺失，本次依据原始需求、已确认方案和实际代码补建。
+
+### 交付范围
+
+| 模块 | 本轮核对的能力 |
+| --- | --- |
+| 阶段 1 | [验收条件](habit-health-requirements.md)、[原件与派生模型](habit-health-data-model.md)、数据迁移和恢复边界。 |
+| 阶段 2 | 旧日汇总和四类健康原件兼容、习惯分类与排期、历史目标、逐笔增改撤销、暂停与跳过、正向和零上限、按日和按周计算、连续、时区及跨午夜睡眠。 |
+| 健康联动 | 饮水、运动按相同单位累计，体重、血压按有效日记录。健康原件变化后按关联区间重新计算，拒绝重复来源。 |
+| Go API | 沿用 `/api/info`、`/api/tasks/habits`、`/api/health`、`/api/tasks/insights` 和 `/api/tasks/habit-report`。保留兼容读写、事务、版本与请求号回执，未更名路由或字段。 |
+
+### 复现和修复
+
+| 影响 | 修复前证据 | 处理 |
+| --- | --- | --- |
+| 高 · 库结构及回填 | 临时库中 8 种缺列、缺内置指标或替换索引的损坏样例原可启动。注入错误的备注赋值标记也未被首次回填校验拒绝。 | 启动核对关键列、14 个内置编码、关键部分唯一索引的归属和属性。v8 首次回填增加备注标记、初始版本、健康副值、结束时刻及用药已读状态核对。正常脚本未观察到上述错误写入。 |
+| 中 · 不可达目标 | `exists` 每日只计一次，却能设置每周 8 次。 | 拒绝新关联及目标变更中不可达的组合，包括已排定目标。失败回滚版本、目标和关联，不占用请求号。保留历史高目标，支持改名、下调、解除和重新关联。 |
+| 中 · 周累计混合单位 | 周一 1 次、周二 30 分钟，两日查询均返回 31。 | `weekAmount` 按所选日单位分别返回 1、30。原来按各日目标达标的两天仍计 2 天。 |
+| 中 · 零与缺失混淆 | 跨年周周三确认零仍算整周未记录；周四达标后周三的日格同时返回已完成和零贡献。 | 以周内有效记录区分明确零和缺失。跳过不计入记录。日格只看当日贡献，旧 `done/progress` 保留整周含义。 |
+
+### 实际文件清单
+
+- 修改存储与测试 · `backend/internal/storage/{sqlite.go,habit_health_test.go,tasks_test.go}`。
+- 修改计算和写入 · `backend/internal/tasks/{habit.go,habit_stats.go,insight_habits.go,habit_health.go,habit_write.go}`。
+- 修改业务测试 · `backend/internal/tasks/{habit_concurrency_test.go,habit_health_test.go,insight_habits_test.go}`。
+- 修改文档 · `docs/habit-health-api.md`、`docs/habit-health-refactor-plan.md`。
+- 新增文档 · `docs/habit-health-requirements.md`、`docs/habit-health-data-model.md`、`docs/habit-health-progress.md`。
+
+### 实测记录
+
+Windows amd64、Go 1.24.0。数据库测试使用内存或临时目录。测试数按不同命令分别记录，存在重叠。
+
+| 命令或场景 | 结果 |
+| --- | --- |
+| `go test -count=1 ./...` 和最终 `go test ./...` | 两次均通过，16 个包通过，5 个包无测试文件。 |
+| `go vet ./...` | 通过，无诊断。 |
+| `go test -count=1 -json -run 'Test(Habit\|Health\|InsightHabit\|TaskV[789]\|TaskIncompleteSchema)' ./backend/...` | 88 个顶层测试通过，含后端 HTTP 4、records 21、reminders 1、storage 6、tasks 56。 |
+| `go test -race -buildvcs=false -count=1 -timeout=240s ./backend/internal/tasks ./backend/internal/records ./backend/internal/storage ./backend` | 四包通过。补充未来目标和回滚测试后，对新增业务用例再次运行竞态检测通过。 |
+| `node --test tools/*.test.mjs` | 已有测试 135 项通过，0 失败、0 跳过。未做页面或真机验收。 |
+| 临时 SQLite 迁移及故障注入 | 覆盖 v8 回填中断回滚、重试、v9、重复启动、缺损结构、旧备注与健康值、自定义指标及隐藏内置指标保留。 |
+
+**实际服务演练。** 从 `41918fa` 和当前工作区分别编译程序，通过随机回环端口在独立临时目录生成 v7 合成库。用旧接口写入 2024-02-29 体重 66 kg 和习惯打卡，停服复制备份，从副本升级。用新接口补录当天 08:00 的 60 kg，21:00 的 66 kg 保持为最新值，变化为 +6 kg，首页同为 66 kg。新程序共启动三次，迁移序列均为 1–9，原 ID 不变，事件、健康详情和成就行数分别稳定为 1、2、2。完整性及外键检查通过，原 v7 备份用旧程序成功重开并读回体重。
+
+本机临时日志保存在 `artifacts/habit-phase12-1798463052641/`，含 `upgrade.log`、`focused.log`、`go.log`、`final.log`、`race.log`、`extraRace.log` 和 `node.log`。这些文件不属于源码交付。
+
+### 升级边界与剩余限制
+
+1. 已经是标准 v9 的库不需要再回填。旧库在获准升级前须停服备份完整数据目录及匹配程序，先在隔离副本启动并核对版本、原件、汇总与外键。恢复到另一空目录，单独保留升级后增量。见[升级及回退步骤](habit-health-api.md#数据升级与回退)。
+2. 本轮未接触真实个人库。启动检查不能证明任意手改索引的完整表达式等价。遇到损坏、未知映射或历史含义不清时停止相关操作，不自动修库。历史日汇总不能还原逐笔时刻和真实次数。
+3. 已有每周超过七次的存在性关联不自动降目标，仍需由使用者选择下调或解除。旧无请求号入口仍不能提供可靠重试去重。
+4. 本轮止于后端及文档，未验证生产部署、安卓设备或浏览器界面。未提交或推送 Git。

@@ -40,7 +40,10 @@ export async function api(path, body, pair = token, signal, onDelta) {
   const session = sessionVersion
   const res = await request(path, body, { pair, signal })
   if (res.status === 401) {
-    if (session === sessionVersion) forgetKnowledge()
+    if (session === sessionVersion) {
+      forgetKnowledge()
+      globalThis.dispatchEvent?.(new Event('daybook:unpair'))
+    }
     throw new Error('PAIR')
   }
   const streaming = onDelta && res.ok && res.headers.get('Content-Type')?.startsWith('text/event-stream')
@@ -130,6 +133,7 @@ export async function startSession(code = localStorage.getItem('pair') || '') {
 }
 
 export function unpair(remove = true) {
+  globalThis.dispatchEvent?.(new Event('daybook:unpair'))
   forgetKnowledge()
   knowledgeInstance = ''
   token = ''

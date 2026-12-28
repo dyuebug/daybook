@@ -33,8 +33,9 @@ func activeHealthLink(tx *sql.Tx, id int64, date string) (*habitLink, error) {
 }
 
 // 校验所有与关联期重叠的目标版本，避免把体重当成累计进度、把分钟当成小时。
-func validateLinkedGoals(tx *sql.Tx, id int64) error {
-	rows, err := tx.Query(`SELECT l.mode,m.aggregation,m.unit,g.record_type,g.unit,g.kind,g.target FROM habit_health_links l
+func validateLinkedGoals(tx *sql.Tx, id int64, changedFrom string) error {
+	rows, err := tx.Query(`SELECT l.mode,m.aggregation,m.unit,g.record_type,g.unit,g.kind,g.target,
+ max(l.valid_from,g.effective) FROM habit_health_links l
  JOIN health_metrics m ON m.code=l.metric JOIN habit_goals g ON g.record_id=l.record_id
  WHERE l.record_id=? AND (l.valid_until IS NULL OR g.effective<l.valid_until)
  AND NOT EXISTS(SELECT 1 FROM habit_goals n WHERE n.record_id=g.record_id AND n.effective>g.effective AND n.effective<=l.valid_from)`, id)
@@ -43,15 +44,19 @@ func validateLinkedGoals(tx *sql.Tx, id int64) error {
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var mode, agg, unit, typ, goalUnit, kind string
+		var mode, agg, unit, typ, goalUnit, kind, since string
 		var target int64
-		if err := rows.Scan(&mode, &agg, &unit, &typ, &goalUnit, &kind, &target); err != nil {
+		if err := rows.Scan(&mode, &agg, &unit, &typ, &goalUnit, &kind, &target, &since); err != nil {
 			return err
 		}
 		if typ == "limit" || typ == "quit" || agg == "med" {
 			return habitInvalid("此类目标或指标不支持自动联动")
 		}
 		if mode == "exists" {
+			// 每天最多贡献一次。只约束新生效的组合，允许旧关联改名、降低目标及解除。
+			if kind == "weekly" && target > 7000 && since >= changedFrom {
+				return habitInvalid("存在性关联每天最多计一次，每周目标不能超过七次")
+			}
 			if kind != "weekly" && target != 1000 {
 				return habitInvalid("存在性目标须为一次")
 			}
@@ -119,7 +124,7 @@ func (h *habit) changeLink(tx *sql.Tx, r habitRequest, now time.Time) error {
 	if _, err = tx.Exec("INSERT INTO habit_health_links(record_id,valid_from,metric,mode) VALUES(?,?,?,?)", h.ID, from, r.Metric, r.Mode); err != nil {
 		return err
 	}
-	if err = validateLinkedGoals(tx, h.ID); err != nil {
+	if err = validateLinkedGoals(tx, h.ID, from); err != nil {
 		return err
 	}
 	if err := h.projectHealthRange(tx, r.Metric, r.Mode, from, "9999-12-31", now); err != nil {

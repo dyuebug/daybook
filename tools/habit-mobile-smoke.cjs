@@ -72,6 +72,49 @@ async function manifest(page) {
   } finally { await session.detach() }
 }
 
+async function shellPrivacy(page) {
+  const origin = new URL(page.url()).origin
+  await page.waitForFunction(()=>navigator.serviceWorker.controller?.scriptURL===location.origin+'/habit-sw.js')
+  const keys = await page.evaluate(()=>caches.keys())
+  assert.equal(keys.length,1)
+  assert.match(keys[0],/^daybook-habit-shell-\d+$/)
+  const paths = await page.evaluate(async name=>{
+    const cache = await caches.open(name)
+    return Promise.all((await cache.keys()).map(async request=>{
+      const response = await cache.match(request)
+      const url = new URL(request.url)
+      if (url.origin!==location.origin || url.search || request.method!=='GET' ||
+          request.headers.has('Authorization') || request.headers.has('X-Daybook') ||
+          response.url!==request.url || response.status!==200 || response.type!=='basic' ||
+          /\bprivate\b/i.test(response.headers.get('Cache-Control')) ||
+          /\b(?:Authorization|Cookie|X-Daybook)\b/i.test(response.headers.get('Vary'))) {
+        throw Error('发现非公开静态缓存 '+url.pathname)
+      }
+      return url.pathname
+    }))
+  },keys[0])
+  for (const file of paths) {
+    assert.match(file,/^\/(?:(?:app|pages|shared)\/[\w/-]+\.(?:css|js)|(?:brand|icons|landscape|pages\/tasks\/habit-hills)\.svg|habit-(?:192|512)\.png|habit\.webmanifest)?$/)
+  }
+  for (const file of ['/','/app/main.js','/pages/health/page.js','/pages/tasks/efficiency.js']) assert.ok(paths.includes(file),file)
+  await page.context().setOffline(true)
+  try {
+    const results = await page.evaluate(async base=>{
+      async function available(path,headers) {
+        try { return (await fetch(base+path,{headers,cache:'no-store'})).ok }
+        catch { return false }
+      }
+      return Promise.all([
+        available('/app/main.js'),available('/app/main.js',{Authorization:'Bearer test'}),
+        available('/app/main.js',{'X-Daybook':'1'}),available('/app/main.js?test'),
+        available('/api/health'),available('/api/info'),
+      ])
+    },origin)
+    assert.deepEqual(results,[true,false,false,false,false,false])
+  } finally { await page.context().setOffline(false) }
+  console.log('Public static shell only',paths.length,'files, private requests bypassed')
+}
+
 async function bottom(page, route) {
   const inset = await page.evaluate(async () => {
     const host = document.querySelector('.th-habits') || document.scrollingElement
@@ -170,7 +213,7 @@ async function actions(page,dir,ids,requests) {
   await page.locator('#bottom [data-act="go:home"]').tap()
   await page.locator('body:not(.habit-shell)').waitFor()
   assert.equal(await page.locator('link[rel=manifest],main[inert],#bottom[inert]').count(),0)
-  assert.deepEqual(await page.evaluate(()=>caches.keys()),[])
+  await shellPrivacy(page)
   console.log('Keyboard, back, dirty form, API counts, menu and route cleanup passed')
 }
 

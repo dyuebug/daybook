@@ -4,6 +4,8 @@ import { mobileLayer, sheetViewport } from '../../shared/habit-layers.js'
 import { esc, icon } from '../../shared/ui.js'
 import { add, date, diff, monthStart } from '../../shared/dates.js'
 import { announceHealth } from '../../shared/health-sync.js'
+import { syncRecords, writeRecord } from '../../shared/habit-data.js'
+import { bindOutbox } from '../../shared/habit-offline.js'
 import { requestId } from '../tasks/drafts.js'
 import { refreshNotices } from '../tasks/notices.js'
 import { healthRequest } from '../tasks/habit-measurements.js'
@@ -24,6 +26,7 @@ export function mountHealth(view,metric='water') {
     <dialog id="hp-dialog" aria-labelledby="hp-heading"></dialog>
   </div>`
   const root=view.querySelector('#health-page')
+  bindOutbox(root,instance,signal)
   const content=root.querySelector('.hp-content'), dialog=root.querySelector('dialog')
   const status=root.querySelector('.hp-status')
   const fit=sheetViewport(dialog,signal)
@@ -137,12 +140,9 @@ export function mountHealth(view,metric='water') {
 
   async function write(values) {
     if (writing||loading||signal.aborted) return
-    if (!navigator.onLine) {
-      if (dialog.open) warn('网络已断开，请连接后保存')
-      else if (!pending) notify('网络已断开，恢复连接后将同步','',true)
-      return
-    }
     const body=pending||{...values,requestId:requestId(),instance}
+    const config=body.action==='metric'
+    if (config && !navigator.onLine) return warn('修改指标和目标需要联网，请连接后保存')
     const form=dialog.open?dialog.querySelector('form'):null
     writing=true
     busy(true)
@@ -150,11 +150,17 @@ export function mountHealth(view,metric='water') {
     else notify('正在保存…')
     let out
     try {
-      out=await healthRequest('health',body,signal)
+      if (config) out=await healthRequest('health',body,signal)
+      else {
+        const action=({create:'新增',update:'修改',delete:'删除',restore:'恢复'})[body.action]
+        const metric=data.metrics.find(m=>m.code===data.metric)
+        const label=body.action==='drink'?'饮水 +'+body.amount+' mL':action+(metric?.name || '测量')+'记录'
+        out=await writeRecord('health',body,label)
+      }
       if (signal.aborted) return
     } catch(e) {
       if (signal.aborted) return
-      const unknown=e.message!=='PAIR' && (!e.status || e.status>=500 || e.status===408)
+      const unknown=config && e.message!=='PAIR' && (!e.status || e.status>=500 || e.status===408)
       const conflict=[404,409].includes(e.status)
       pending=unknown?body:null
       stale=conflict
@@ -176,6 +182,13 @@ export function mountHealth(view,metric='water') {
     }
     pending=null
     clearEdit()
+    if (out.pendingSync) {
+      undo=null
+      retry=syncRecords
+      if (out.needsPair) notify('记录已暂存，请重新配对后同步')
+      else notify('记录已存到本机，待同步后更新统计',navigator.onLine?button('retry','重试同步'):'')
+      return
+    }
     undo=body.action==='delete'?{action:'restore',id:out.id,version:out.version}:null
     announceHealth(instance)
     if (body.metric==='med' || data.metric==='med') refreshNotices()
@@ -189,7 +202,7 @@ export function mountHealth(view,metric='water') {
   }
 
   function refresh() {
-    if (loading || writing || pending || dialog.open || (customRange && !stale)) {
+    if ((!navigator.onLine && data) || loading || writing || pending || dialog.open || (customRange && !stale)) {
       changed=true
       return
     }

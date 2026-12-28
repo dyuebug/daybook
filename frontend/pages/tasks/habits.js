@@ -2,11 +2,13 @@ import { esc, icon } from '../../shared/ui.js'
 import { sheetViewport } from '../../shared/habit-layers.js'
 import { badgeReader, reportNav } from '../habit-report/nav.js'
 import { announceHealth } from '../../shared/health-sync.js'
+import { isRecord, syncRecords, writeRecord } from '../../shared/habit-data.js'
+import { bindOutbox, rememberHabits } from '../../shared/habit-offline.js'
 import { requestId } from './drafts.js'
 import { message } from './store.js'
 import { refreshNotices } from './notices.js'
 import { advance } from './calendar-time.js'
-import { healthRequest, measurements, measurementAction, measurementBody } from './habit-measurements.js'
+import { measurements, measurementAction, measurementBody } from './habit-measurements.js'
 import { prepareLinks, previewLinks, linkRequest } from './habit-links.js'
 import { createHome, isBinary } from './habit-home.js'
 import { habitDetail, button, dayStep } from './habits-view.js'
@@ -17,6 +19,18 @@ const success = {
   create:'已新建习惯', update:'已保存习惯', archive:'已归档', restore:'已恢复', delete:'已删除习惯',
   editEvent:'已修改记录', revokeEvent:'已撤销记录', confirm:'已确认零值', pause:'已暂停', resume:'已继续',
   up:'已调整顺序', down:'已调整顺序', check:'已打卡', set:'已保存记录', cancel:'已取消打卡',
+}
+
+// 在线和离线快捷操作使用相同的原件类型、步长及版本。需要实测值的指标保留表单入口。
+function quickCheck(h,link,date) {
+  if (!link) {
+    const binary=isBinary(h.day.goal)
+    return {path:'tasks/habits',binary,body:{action:'check',id:h.id,version:h.version,date,amount:binary?1:dayStep(h)}}
+  }
+  const {metric,mode}=link
+  if (mode==='exists' || ['sleep','distance','kcal'].includes(metric)) return null
+  const action=metric==='water'?{action:'drink'}:{action:'create',metric}
+  return {path:'health',body:{...action,date,habitId:h.id,habitVersion:h.version,amount:dayStep(h)}}
 }
 
 export function createHabits(host,{store,signal,layer,toast,openTask}) {
@@ -40,6 +54,7 @@ export function createHabits(host,{store,signal,layer,toast,openTask}) {
   const home = createHome(list,host,signal)
   list.querySelector('.hh-head').insertAdjacentHTML('afterend',reportNav('habit'))
   const readBadge = badgeReader(list,signal)
+  bindOutbox(host,m.instance,signal)
   let filter = 'all', category = '', scroll = 0, returnDate = '', returnCell = ''
   let active = false, archived = false, data, selected = 0, offset = 0
   let healthChanged = false
@@ -90,6 +105,7 @@ export function createHabits(host,{store,signal,layer,toast,openTask}) {
     if (category && !data.categories?.includes(category.slice(1))) category = ''
     addButton.hidden = false
     data.items ||= []
+    rememberHabits(data,quickCheck)?.catch(()=>notify('无法保存离线卡片，请检查本机存储'))
     const h = item(id)
     selected = h?.id || 0
     if (!selected) layer.habitDetail(null)
@@ -169,7 +185,7 @@ export function createHabits(host,{store,signal,layer,toast,openTask}) {
   window.addEventListener('offline',()=>{
     if (!retry && !writing) {
       notify('网络已断开，恢复连接后将同步')
-      if (dialog.open) report('网络已断开，请连接后保存')
+      if (dialog.open) report('网络已断开，记录可暂存本机，配置需联网保存')
     }
   },{signal})
   window.addEventListener('online',()=>{
@@ -183,13 +199,14 @@ export function createHabits(host,{store,signal,layer,toast,openTask}) {
   // 保存结果未知时保留原参数和请求号，禁止改写或叠加另一笔记录。
   async function write(action,h,values={}) {
     if (!active || writing || loading || signal.aborted) return
-    if (!navigator.onLine) {
+    const health = retry?.health ?? (action==='health')
+    const record = health || isRecord('tasks/habits',retry?.body.action || action)
+    if (!navigator.onLine && !record) {
       const text = '网络已断开，请连接后保存'
       if (dialog.open) report(text)
       else if (!retry) notify(text)
       return
     }
-    const health = retry?.health ?? (action==='health')
     const detailId = ['archive','delete','restore','create'].includes(action) ? 0 : selected
     const body = retry?.body || (health ? {instance:m.instance,requestId:requestId(),...values} : {
       instance:m.instance,requestId:requestId(),action,date:data.date,...values,home:true,
@@ -212,13 +229,30 @@ export function createHabits(host,{store,signal,layer,toast,openTask}) {
       notify('正在保存…')
     }
     try {
-      if (health && !saved) {
-        await healthRequest('health',body,signal)
-        saved = true
-        announceHealth(m.instance)
+      let result
+      if (record && !saved) {
+        const name=h?.name || body.metric || '健康记录'
+        const label=['drink','create','check'].includes(body.action) && body.amount!=null
+          ? name+' +'+body.amount+' '+(h?.day.goal.unit || '')
+          : name+' · '+({delete:'撤销测量',create:'新增测量',update:'修改测量',editEvent:'修改',set:'校正',
+              revokeEvent:'撤销',confirm:'确认零值',cancel:'取消打卡',skip:'跳过'}[body.action] || body.action)
+        result=await writeRecord(health?'health':'tasks/habits',body,label)
+        if (result.pendingSync) {
+          retry=null
+          dirty=false
+          if (form) dialog.close()
+          status.retry=syncRecords
+          if (result.needsPair) notify('记录已暂存，请重新配对后同步')
+          else notify('已保存在本机，等待同步',navigator.onLine?button('retry','重试同步'):'')
+          return
+        }
+        if (health) {
+          saved = true
+          announceHealth(m.instance)
+        }
       }
-      const result = health ? await store.request(homePath(data.date,selected,0),undefined,signal)
-                            : await store.request('/habits',body)
+      if (health) result = await store.request(homePath(data.date,selected,0),undefined,signal)
+      else if (!record) result = await store.request('/habits',body)
       if (signal.aborted) return
       if (!health) announceHealth(m.instance)
       if (!health && ['create','restore'].includes(body.action)) {
@@ -238,7 +272,7 @@ export function createHabits(host,{store,signal,layer,toast,openTask}) {
       toast(completed ? text+'，目标已达成' : text)
     } catch(err) {
       if (signal.aborted) return
-      const failed = saved || !err.status || err.status>=500 || err.status===408
+      const failed = saved || (!record && (!err.status || err.status>=500 || err.status===408))
       retry = failed ? {health,body,saved} : null
       const conflict = !saved && [404,409].includes(err.status)
       const text = saved ? '测量已保存，请重新读取首页' : failed ? '保存结果尚未确认，请重试核对' : conflict ? (form?'记录已变化，请关闭并重新核对':'记录已变化，请刷新后核对') : message(err)
@@ -490,17 +524,13 @@ export function createHabits(host,{store,signal,layer,toast,openTask}) {
         return
       }
       case 'task': return openTask(h.taskId)
-      case 'check':
+      case 'check': {
         if (lastCheck?.id===h.id && lastCheck.date===data.date && performance.now()-lastCheck.at<550) return
         lastCheck = {id:h.id,date:data.date,at:performance.now()}
-        if (info.link) {
-          const {metric,mode} = info.link
-          if (mode==='exists' || ['sleep','distance','kcal'].includes(metric) || data.date!==data.today)
-            return measure(metric,h)
-          return write('health',h,{action:metric==='water'?'drink':'create',...(metric==='water'?{}:{metric}),
-            date:data.date,habitId:h.id,habitVersion:h.version,amount:dayStep(h)})
-        }
-        return write(action,h,{amount:isBinary(h.day.goal)?1:dayStep(h)})
+        const quick=quickCheck(h,info.link,data.date)
+        if (!quick || (info.link && data.date!==data.today)) return measure(info.link.metric,h)
+        return write(info.link?'health':action,h,quick.body)
+      }
       case 'cancel':
         if (confirm('取消 '+data.date+' 的全部打卡及备注？')) return write(action,h)
         return

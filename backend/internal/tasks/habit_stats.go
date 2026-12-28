@@ -22,6 +22,7 @@ type habitDay struct {
 	PeriodDone       bool      `json:"periodDone"`
 	Closed           bool      `json:"closed"`
 	Transition       bool      `json:"transition,omitempty"`
+	periodRecorded   bool
 }
 type habitStats struct {
 	Streak      int     `json:"streak"`
@@ -111,11 +112,12 @@ func (h *habit) day(date string) habitDay {
 		return d
 	}
 	d.Planned = true
+	d.periodRecorded = d.Recorded
 	d.Closed = date < h.today
 	progress := e.amount
 	if g.Kind == "weekly" {
 		monday := habitMonday(habitDate(date))
-		progress = h.weeks[habitISO(monday)]
+		progress, d.periodRecorded = h.weeks[habitISO(monday)]
 		sunday := habitISO(monday.AddDate(0, 0, 6))
 		d.Closed = sunday < h.today
 		d.Transition = h.StartDate > habitISO(monday) || h.EndDate != "" && h.EndDate < sunday
@@ -131,7 +133,7 @@ func (h *habit) day(date string) habitDay {
 		d.State = "unrecorded"
 	case g.Kind == "weekly" && e.amount > 0:
 		d.State = "contributed"
-	case d.Done:
+	case d.Completion == 1:
 		d.State = "done"
 	case d.Completion > 0:
 		d.State = "partial"
@@ -146,15 +148,19 @@ func (h *habit) day(date string) habitDay {
 func (h *habit) stats(date, today string) habitStats {
 	var out habitStats
 	selectedUnit := h.goalAt(date).Unit
-	var total int64
+	monday := habitMonday(habitDate(date))
+	first, last := habitISO(monday), habitISO(monday.AddDate(0, 0, 6))
+	var total, weekAmount int64
 	for day, e := range h.entries {
 		if day <= today && h.goalAt(day).Unit == selectedUnit {
 			total += e.amount
+			if day >= first && day <= last {
+				weekAmount += e.amount
+			}
 		}
 	}
 	out.Total = float64(total) / 1000
-	monday := habitMonday(habitDate(date))
-	out.WeekAmount = float64(h.weeks[habitISO(monday)]) / 1000
+	out.WeekAmount = float64(weekAmount) / 1000
 	for i := 0; i < 7; i++ {
 		day := h.day(habitISO(monday.AddDate(0, 0, i)))
 		if !day.Planned {

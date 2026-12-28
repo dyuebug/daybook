@@ -37,7 +37,12 @@ func TestTaskV8HabitHealthMigration(t *testing.T) {
 	for _, corrupt := range []string{
 		"UPDATE habit_events SET amount=amount+1",
 		"UPDATE habit_events SET note='被覆盖'",
+		"UPDATE habit_events SET note_set=0",
+		"UPDATE habit_events SET version=2",
 		"UPDATE health_details SET metric='water' WHERE metric='weight'",
+		"UPDATE health_details SET notice_read_version=1 WHERE metric='med'",
+		"UPDATE health_details SET secondary=1 WHERE metric='weight'",
+		"UPDATE health_details SET version=2 WHERE metric='sport'",
 		"DELETE FROM health_details WHERE metric='med'",
 	} {
 		tx, err := old.Begin()
@@ -50,11 +55,12 @@ func TestTaskV8HabitHealthMigration(t *testing.T) {
 		if _, err = tx.Exec(corrupt); err != nil {
 			t.Fatal(err)
 		}
-		if err = verifyHabitHealthBackfill(tx); err == nil || !strings.Contains(err.Error(), "回填校验失败") {
-			t.Fatal(corrupt, err)
-		}
+		checkErr := verifyHabitHealthBackfill(tx)
 		if err = tx.Rollback(); err != nil {
 			t.Fatal(err)
+		}
+		if checkErr == nil || !strings.Contains(checkErr.Error(), "回填校验失败") {
+			t.Fatal(corrupt, checkErr)
 		}
 	}
 	if err := initRecordMetadata(old); err == nil || !strings.Contains(err.Error(), "interrupt v8") {
@@ -102,6 +108,26 @@ func TestTaskV8HabitHealthMigration(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+}
+
+func TestHabitHealthCustomMetricsReopen(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "metrics.db")
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	taskSQL(t, db, `UPDATE health_metrics SET name='我的饮水',hidden=1,version=2 WHERE code='water';
+		INSERT INTO health_metrics(code,name,unit,aggregation) VALUES('custom','自定义','次','sum');`)
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	taskCount(t, db, "SELECT count(*) FROM health_metrics WHERE code='water' AND name='我的饮水' AND hidden=1 AND version=2", 1)
+	taskCount(t, db, "SELECT count(*) FROM health_metrics WHERE code='custom'", 1)
 }
 
 func TestTaskV8HabitHealthConstraints(t *testing.T) {

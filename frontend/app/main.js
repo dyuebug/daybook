@@ -12,6 +12,8 @@ import { closeBinding, error, modal, show, toast } from './dialog.js'
 import { activeCounts, activeNotebook, go, navigate, render } from './navigation.js'
 import { countEvents } from '../pages/countdown/api.js'
 import { announceHealth } from '../shared/health-sync.js'
+import { connectRecords, syncRecords, writeRecord } from '../shared/habit-data.js'
+import { offlineHome } from '../shared/habit-offline.js'
 import { requestId } from '../pages/tasks/drafts.js'
 import { startNotices } from '../pages/tasks/notices.js'
 import { bookAction, canLeave, changeMonth, dirty, edited, financialForm, ledgerAction, ledgerSubmit, openMoney } from '../pages/ledger/ledger.js'
@@ -52,10 +54,18 @@ function openHabitMenu(trigger) {
   mobile.addEventListener('change',()=>closeHabitMenu(),{signal})
 }
 
-async function init(code) {
-  Object.assign(s, await startSession(code))
+async function init(code,reconnecting=false) {
+  let info
+  try { info = await startSession(code) }
+  catch (e) {
+    if (!code && !reconnecting && e instanceof TypeError && await offlineHome(()=>init(undefined,true))) return
+    throw e
+  }
+  Object.assign(s,info)
+  connectRecords(info)
   modal.close()
-  await navigate(location.hash.slice(1))
+  try { await navigate(location.hash.slice(1)) }
+  finally { syncRecords() }
   startNotices()
 }
 
@@ -73,7 +83,11 @@ async function update(path, body, msg) {
   const quick = $('#quick input')
   const initialTitle = owner ? editing?.title : body.title
   const kind = body.kind || s.rows.find(r=>r.id===body.id)?.kind
-  await api(path, body)
+  if (path==='health' && body.action==='drink') {
+    const result=await writeRecord(path,body,'饮水 +250 mL')
+    if (result.needsPair) return toast('饮水已暂存，请重新配对后同步')
+    if (result.pendingSync) return toast('饮水已保存在本机，可在健康管理查看同步状态')
+  } else await api(path, body)
   if (path==='health' || path==='settings' && body.goal!=null ||
       ['save','delete','check'].includes(path) && ['water','weight','sport','med','habit'].includes(kind)) {
     announceHealth(s.instance)
@@ -132,20 +146,12 @@ function openEditor(k, r = {}) {
   if (k === 'task') modal.querySelector('#editor').dataset.task = ''
   if (k === 'habit') modal.querySelector('#editor').dataset.habit = ''
 }
-let waterBusy = false, pendingWater
+let waterBusy = false
 async function quickWater() {
   if (waterBusy) return
-  if (pendingWater?.instance !== s.instance) pendingWater = null
-  if (pendingWater && !confirm('上次饮水记录结果未知。按原请求核对 '+pendingWater.date+' 的 250 mL？本次不会再加一杯。')) return
-  pendingWater ??= {action:'drink',instance:s.instance,requestId:requestId(),date:s.day,amount:250}
   waterBusy = true
   try {
-    await update('health', pendingWater, '已记录 250 mL')
-    pendingWater = null
-  } catch (e) {
-    if (e.status && e.status < 500) pendingWater = null
-    if (pendingWater && e.message !== 'PAIR') return toast('结果待核对，请再次点击饮水并按提示重试')
-    throw e
+    await update('health', {action:'drink',instance:s.instance,requestId:requestId(),date:s.day,amount:250}, '已记录 250 mL')
   } finally { waterBusy = false }
 }
 async function action(act,trigger) {
@@ -391,6 +397,9 @@ async function refresh() {
   }
 }
 window.addEventListener('focus', () => refresh().catch(error))
+window.addEventListener('daybook:health-change',({detail})=>{
+  if (s.page==='home' && detail.instance===s.instance && !modal.open) refreshRecords().catch(error)
+})
 setInterval(() => {
   if (!activeCounts()) refresh().catch(error)
 }, 60000)

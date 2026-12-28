@@ -1,0 +1,125 @@
+import { esc } from './ui.js'
+import { requestId } from '../pages/tasks/drafts.js'
+import { readCards, saveCards, pendingRecords } from './habit-db.js'
+import { writeRecord, syncRecords, discardRecord, openOfflineRecords, hasRecordSession } from './habit-data.js'
+import { prepareHabitShell } from './habit-shell.js'
+
+// 仅保留今天快捷打卡所需的字段，不保存 API 响应、历史、备注或测量列表。
+export function rememberHabits(data,quickCheck) {
+  if (data.date!==data.today) return
+  const cards=[]
+  for (const h of data.items) {
+    const link=data.home.cards[h.id]?.link
+    if (!h.day.planned || h.archived || ['limit','quit'].includes(h.day.goal.recordType)) continue
+    const quick=quickCheck(h,link,data.date)
+    if (!quick || (quick.binary && h.day.recorded && h.day.amount>0)) continue
+    cards.push({id:h.id,name:h.name,amount:h.day.amount,unit:h.day.goal.unit,...quick})
+  }
+  return saveCards({instance:data.instance,date:data.date,cards})
+}
+
+export function bindOutbox(root,instance,signal) {
+  const panel=document.createElement('section')
+  panel.className='hh-outbox'
+  panel.hidden=true
+  panel.setAttribute('aria-live','polite')
+  root.prepend(panel)
+  let revision=0
+  async function render() {
+    const id=++revision
+    try {
+      const rows=await pendingRecords(instance)
+      if (signal.aborted || id!==revision) return
+      if (!hasRecordSession(instance)) {
+        panel.hidden=false
+        panel.textContent='同步已暂停，请重新连接原服务核对记录'
+        return
+      }
+      const canSync=navigator.onLine && !root.closest('.hh-offline')
+      panel.hidden=!rows.length
+      panel.innerHTML=rows.length ? '<strong>待同步 · '+rows.length+' 笔</strong>'+
+        rows.map(row=>{
+          const reason={conflict:'版本冲突，请核对服务端记录',rejected:'服务端拒绝，请核对记录',
+            blocked:'前一笔未成功，请核对后重新记录'}[row.state]
+          return '<div>'+esc(row.body.date || '')+' '+esc(row.label)+(reason?' · '+reason:'')+
+            (reason && canSync?' <button type="button" data-discard="'+row.seq+'">放弃本地操作</button>':'')+'</div>'
+        }).join('')+(rows.some(row=>row.state==='pending') ? canSync?'<button type="button" data-sync>立即同步</button>':
+          '<div>恢复连接后自动同步</div>':'') : ''
+    } catch {
+      panel.hidden=false
+      panel.textContent='无法读取本机待同步记录，请检查浏览器存储权限'
+    }
+  }
+  panel.addEventListener('click',async e=>{
+    if (e.target.hasAttribute('data-sync')) return syncRecords()
+    const seq=Number(e.target.dataset.discard)
+    if (!seq || !confirm('已核对服务端记录？仅放弃这一笔本地操作，服务端记录不会被修改。')) return
+    try { await discardRecord(instance,seq) }
+    catch { panel.textContent='无法处理本地记录，请检查浏览器存储权限' }
+  },{signal})
+  for (const name of ['daybook:outbox','online','offline','focus'])
+    window.addEventListener(name,render,{signal})
+  render()
+  prepareHabitShell().then(ready=>{
+    root.dataset.offlineShell=String(ready)
+    if (!ready && !signal.aborted && !root.closest('.hh-offline')) {
+      const hint=document.createElement('p')
+      hint.className='hh-shell-warning'
+      hint.textContent='当前无法离线刷新，断网时请保留本页。'
+      panel.after(hint)
+    }
+  })
+}
+
+// 离线启动不伪造 session、任务列表或今日统计。恢复认证后再挂载完整页面。
+export async function offlineHome(reconnect) {
+  if (!/^#(habit|health)(\/|$)/.test(location.hash)) return false
+  const instance=localStorage.getItem('habit.instance')
+  if (!instance) return false
+  const cache=await readCards(instance)
+  if (localStorage.getItem('habit.instance')!==instance) return false
+  openOfflineRecords(instance)
+  const owner=new AbortController()
+  const {signal}=owner
+  const view=document.querySelector('#view')
+  view.innerHTML='<section class="hh-offline"><h1>离线打卡</h1><p role="status">网络已断开，显示上次保存的计划</p>'+
+    '<button type="button" data-connect>重新连接</button><div class="hh-pending"></div>'+
+    (cache?.cards.length?'<h2>记入 '+esc(cache.date)+'</h2>'+cache.cards.map(c=>
+      '<article data-th-id="'+esc(c.id)+'"><div><strong>'+esc(c.name)+'</strong><p>上次确认 '+esc(c.amount)+' '+esc(c.unit)+'</p></div>'+
+      '<button type="button" class="primary" data-th="check">'+(c.binary?'打卡':'+ '+esc(c.body.amount)+' '+esc(c.unit))+'</button></article>').join(''):'<p>没有可离线打卡的计划，联网后可查看完整记录。</p>')+'</section>'
+  const root=view.firstElementChild
+  bindOutbox(root.querySelector('.hh-pending'),instance,signal)
+  let connecting=false, busy=false, timer, lastCheck
+  async function resume() {
+    if (connecting || signal.aborted) return
+    connecting=true
+    try {
+      await reconnect()
+      owner.abort()
+      clearInterval(timer)
+    } catch(e) {
+      if (e.message==='PAIR') { owner.abort(); clearInterval(timer); location.reload(); return }
+      root.querySelector('p').textContent='暂时无法连接，记录保留在本机'
+    } finally { connecting=false }
+  }
+  window.addEventListener('online',resume,{signal})
+  window.addEventListener('storage',()=>{
+    if (!hasRecordSession(instance)) { owner.abort(); clearInterval(timer); location.reload() }
+  },{signal})
+  timer=setInterval(()=>{ if (navigator.onLine) resume() },15000)
+  root.querySelector('[data-connect]').addEventListener('click',resume,{signal})
+  root.addEventListener('click',async e=>{
+    const button=e.target.closest('[data-th=check]')
+    if (!button || busy || connecting) return
+    const card=cache.cards.find(c=>c.id===Number(button.closest('article').dataset.thId))
+    if (lastCheck?.id===card.id && performance.now()-lastCheck.at<550) return
+    lastCheck={id:card.id,at:performance.now()}
+    busy=button.disabled=true
+    try {
+      await writeRecord(card.path,{...card.body,instance,requestId:requestId()},
+        card.name+' +'+card.body.amount+' '+card.unit)
+    } catch (err) { root.querySelector('p').textContent=err.message }
+    finally { busy=button.disabled=false }
+  },{signal})
+  return true
+}

@@ -2,7 +2,7 @@ import { api } from '../../shared/api.js'
 import { add } from '../../shared/dates.js'
 import { esc } from '../../shared/ui.js'
 
-// 沿用任务请求的超时和页面切换取消语义，写入超时由控制器保留原请求号。
+// 测量查询沿用任务请求的超时和页面切换取消语义。
 export async function healthRequest(path,body,signal) {
   const ctl = new AbortController()
   const abort = () => ctl.abort()

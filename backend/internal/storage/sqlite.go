@@ -122,11 +122,13 @@ func migrateTasks(tx *sql.Tx) error {
 		AND (SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN
 		 ('habit_events','health_metrics','health_details','habit_health_links'))=4
 		AND (SELECT count(*) FROM sqlite_schema WHERE type='index' AND name IN
-		 ('habit_events_day','habit_events_special','habit_events_legacy','health_details_time','health_zero_date','habit_health_metric','habit_health_open'))=7
+		 ('habit_events_day','habit_events_special','health_details_time','health_zero_date','habit_health_metric'))=5
+		AND EXISTS(SELECT 1 FROM pragma_index_list('habit_events') WHERE name='habit_events_legacy' AND [unique]=1 AND partial=1)
+		AND EXISTS(SELECT 1 FROM pragma_index_list('habit_health_links') WHERE name='habit_health_open' AND [unique]=1 AND partial=1)
 		AND (SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN
 		 ('habit_achievements','habit_pending_reads'))=2
-		AND (SELECT count(*) FROM sqlite_schema WHERE type='index' AND name IN
-		 ('habit_achievements_global','habit_achievements_visible'))=2
+		AND EXISTS(SELECT 1 FROM pragma_index_list('habit_achievements') WHERE name='habit_achievements_global' AND [unique]=1 AND partial=1)
+		AND EXISTS(SELECT 1 FROM pragma_index_list('habit_achievements') WHERE name='habit_achievements_visible')
 		AND EXISTS(SELECT 1 FROM prefs WHERE key='tasks.awards.snapshot')
 		AND EXISTS(SELECT 1 FROM sqlite_schema WHERE type='view' AND name='habit_special_days')
 		AND (SELECT count(*) FROM sqlite_schema WHERE type='trigger' AND tbl_name='habit_health_links'
@@ -135,11 +137,21 @@ func migrateTasks(tx *sql.Tx) error {
 		 ('category','pinned','step','end_date','deleted_at'))=5
 		AND (SELECT count(*) FROM pragma_table_info('habit_goals') WHERE name IN
 		 ('direction','record_type','limit_value'))=3
-		AND (SELECT count(*) FROM pragma_table_info('health_metrics') WHERE name IN ('trend','sort_order'))=2
+		AND (SELECT count(*) FROM pragma_table_info('health_metrics') WHERE name IN
+		 ('code','name','unit','aggregation','trend','sort_order','hidden','minimum','maximum','version'))=10
+		AND (SELECT count(*) FROM health_metrics WHERE code IN
+		 ('water','weight','sport','distance','kcal','med','height','bodyFat','waist','bloodPressure','heartRate','glucose','steps','sleep'))=14
 		AND EXISTS(SELECT 1 FROM pragma_table_info('task_requests') WHERE name='health_effects')
 		AND EXISTS(SELECT 1 FROM pragma_table_info('habit_pauses') WHERE name='reason')
-		AND EXISTS(SELECT 1 FROM pragma_table_info('habit_events') WHERE name='note_set')
-		AND EXISTS(SELECT 1 FROM pragma_table_info('health_details') WHERE name='notice_read_version')
+		AND (SELECT count(*) FROM pragma_table_info('habit_events') WHERE name IN
+		 ('id','record_id','date','action','amount','note','note_set','occurred_at','timezone','updated','version','revoked_at'))=12
+		AND (SELECT count(*) FROM pragma_table_info('health_details') WHERE name IN
+		 ('record_id','metric','measured_at','timezone','end_at','secondary','version','notice_read_version','deleted_at'))=9
+		AND (SELECT count(*) FROM pragma_table_info('habit_health_links') WHERE name IN
+		 ('record_id','valid_from','valid_until','metric','mode'))=5
+		AND (SELECT count(*) FROM pragma_table_info('habit_achievements') WHERE name IN
+		 ('id','record_id','code','rule_version','name','condition','earned_date','precision','created_at','active','read_at'))=11
+		AND (SELECT count(*) FROM pragma_table_info('habit_pending_reads') WHERE name IN ('date','record_id','read_at'))=3
 		AND EXISTS(SELECT 1 FROM sqlite_schema WHERE type='index' AND name='focus_single_active' AND tbl_name='focus_sessions')
 		AND EXISTS(SELECT 1 FROM focus_settings WHERE id=1)
 		AND (SELECT count(*) FROM sqlite_schema WHERE type='trigger' AND name IN ('habit_created','habit_edited','habit_unlinked'))=3
@@ -252,11 +264,12 @@ func verifyHabitHealthBackfill(tx *sql.Tx) error {
  AND NOT EXISTS (SELECT 1 FROM habit_entries a WHERE NOT EXISTS
     (SELECT 1 FROM habit_events e WHERE e.record_id=a.record_id AND e.date=a.date AND e.action='legacy_daily'
      AND e.amount=a.amount AND e.note=a.note AND e.updated IS a.updated AND e.occurred_at IS NULL
-     AND e.timezone='' AND e.revoked_at IS NULL))
+     AND e.timezone='' AND e.revoked_at IS NULL AND e.note_set=1 AND e.version=1))
  AND (SELECT count(*) FROM health_details)=(SELECT count(*) FROM records WHERE kind IN ('water','weight','sport','med'))
  AND NOT EXISTS (SELECT 1 FROM health_details d LEFT JOIN records r ON r.id=d.record_id
     WHERE r.id IS NULL OR r.kind!=d.metric OR r.kind NOT IN ('water','weight','sport','med')
-    OR d.measured_at IS NOT NULL OR d.timezone!='' OR d.deleted_at IS NOT NULL)
+    OR d.measured_at IS NOT NULL OR d.timezone!='' OR d.deleted_at IS NOT NULL
+    OR d.end_at IS NOT NULL OR d.secondary IS NOT NULL OR d.version!=1 OR d.notice_read_version!=0)
  AND NOT EXISTS (SELECT 1 FROM habit_health_links)`).Scan(&ok)
 	if err != nil {
 		return err

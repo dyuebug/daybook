@@ -367,7 +367,8 @@ func readHabitData(tx *sql.Tx, id int64, opt habitRead) ([]*habit, error) {
 				}
 			}
 			h.entries[date] = e
-			if opt.today == "" || date <= opt.today {
+			// 周键存在代表至少有一笔有效记录，包含明确零，不包含跳过。
+			if !e.skipped && (opt.today == "" || date <= opt.today) {
 				h.weeks[habitISO(habitMonday(habitDate(date)))] += e.amount
 			}
 			return nil

@@ -7,6 +7,73 @@ import (
 	"daybook/backend/internal/storage"
 )
 
+func TestHabitHealthWeeklyExistsLimit(t *testing.T) {
+	db := openAlertDB(t, ":memory:")
+	const date = "2024-03-04"
+	now := habitDate(date)
+	d := habitDef{Name: "称重", StartDate: date, Goal: habitGoal{Kind: "weekly", Target: 7}}
+	h := newHabit(t, db, now, d)
+	link := habitRequest{Action: "link", ID: h.ID, Version: h.Version, RequestID: "link-weight", ValidFrom: date, Metric: "weight", Mode: "exists"}
+	h = habitCall(t, db, now, link, nil).Items[0]
+	d.Goal.Target = 8
+	change := habitRequest{Action: "update", ID: h.ID, Version: h.Version, RequestID: "raise", Habit: &d}
+	habitCall(t, db, now, change, ErrInvalid)
+	if got := habitGet(t, db, now, h.ID).Items[0]; got.Version != h.Version || got.Goal.Target != 7 {
+		t.Fatal(got)
+	}
+	// 拒绝后同一个请求号可以改正并重试。
+	d.Goal.Target = 6
+	habitCall(t, db, now, change, nil)
+}
+
+func TestHabitHealthLegacyWeeklyExists(t *testing.T) {
+	db := openAlertDB(t, ":memory:")
+	const date = "2024-03-04"
+	now := habitDate(date)
+	d := habitDef{Name: "称重", StartDate: date, Goal: habitGoal{Kind: "weekly", Target: 8}}
+	h := newHabit(t, db, now, d)
+	link := habitRequest{Action: "link", ID: h.ID, Version: h.Version, RequestID: "link-weight", ValidFrom: date, Metric: "weight", Mode: "exists"}
+	habitCall(t, db, now, link, ErrInvalid)
+	// 模拟旧版本已接受的关联。改名、解除仍须可用，不能改写过去的目标。
+	_, err := db.Exec("INSERT INTO habit_health_links(record_id,valid_from,metric,mode) VALUES(?,?,'weight','exists')", h.ID, date)
+	alertCheck(t, err)
+	d.Name = "测体重"
+	h = habitCall(t, db, now, habitRequest{Action: "update", ID: h.ID, Version: h.Version, RequestID: "rename", Habit: &d}, nil).Items[0]
+	h = habitCall(t, db, now, habitRequest{Action: "unlink", ID: h.ID, Version: h.Version, RequestID: "unlink"}, nil).Items[0]
+	h = habitHit(t, db, now.AddDate(0, 0, 7), h, "2024-03-11", 8)
+	if !h.Day.Done || h.Day.Amount != 8 || h.goalAt(date).Target != 8 {
+		t.Fatal(h.Day)
+	}
+	now = now.AddDate(0, 0, 7)
+	d.Goal.Target = 7
+	h = habitCall(t, db, now, habitRequest{Action: "update", ID: h.ID, Version: h.Version, RequestID: "lower", Habit: &d}, nil).Items[0]
+	link.Version, link.ValidFrom = h.Version, "2024-03-18"
+	h = habitCall(t, db, now, link, nil).Items[0]
+	// 取消排定的下调会让新关联重新落入每周八次，须连同目标删除一起回滚。
+	d.Goal.Target = 8
+	habitCall(t, db, now, habitRequest{Action: "update", ID: h.ID, Version: h.Version, RequestID: "cancel-lower", Habit: &d}, ErrInvalid)
+	got := habitGet(t, db, now, h.ID).Items[0]
+	if got.Version != h.Version || got.goalAt(date).Target != 8 || got.goalAt(link.ValidFrom).Target != 7 {
+		t.Fatal(got.goals)
+	}
+}
+
+func TestHabitHealthWeeklyPendingGoal(t *testing.T) {
+	db := openAlertDB(t, ":memory:")
+	const date = "2024-03-04"
+	now := habitDate(date)
+	d := habitDef{Name: "称重", StartDate: date, Goal: habitGoal{Kind: "weekly", Target: 7}}
+	h := newHabit(t, db, now, d)
+	d.Goal.Target = 8
+	h = habitCall(t, db, now, habitRequest{Action: "update", ID: h.ID, Version: h.Version, RequestID: "next-week", Habit: &d}, nil).Items[0]
+	// 本周可达，但下周已排定的目标不可达，不能建立跨两周的开放关联。
+	habitCall(t, db, now, habitRequest{Action: "link", ID: h.ID, Version: h.Version, RequestID: "link-now", ValidFrom: date, Metric: "weight", Mode: "exists"}, ErrInvalid)
+	h = habitHit(t, db, now, h, date, 7)
+	if !h.Day.Done || h.goalAt("2024-03-11").Target != 8 {
+		t.Fatal(h.Day)
+	}
+}
+
 func TestHabitHealthRefreshPlan(t *testing.T) {
 	for _, action := range []string{"resume", "restore", "update"} {
 		t.Run(action, func(t *testing.T) {

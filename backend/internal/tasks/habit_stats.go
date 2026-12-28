@@ -14,6 +14,7 @@ type habitDay struct {
 	Note             string    `json:"note"`
 	Done             bool      `json:"done"`
 	Goal             habitGoal `json:"goal"`
+	Step             float64   `json:"step"`
 	Recorded         bool      `json:"recorded"`
 	State            string    `json:"state"`
 	Completion       float64   `json:"completion"`
@@ -86,10 +87,18 @@ func (g habitGoal) completion(amount int64, recorded bool) float64 {
 	return float64(amount) / float64(habitUnits(g.Target))
 }
 
+// 步长属于最新配置。回看历史或新目标尚未生效时，旧目标可能只允许整数或布尔值。
+func (h *habit) stepFor(g habitGoal) float64 {
+	if h.Step > 0 && g.validAmount(h.Step) {
+		return h.Step
+	}
+	return 1
+}
+
 func (h *habit) day(date string) habitDay {
 	e, exists := h.entries[date]
 	g := h.goalAt(date)
-	d := habitDay{Date: date, Goal: g, Amount: float64(e.amount) / 1000, Note: e.note, Recorded: exists && !e.skipped}
+	d := habitDay{Date: date, Goal: g, Step: h.stepFor(g), Amount: float64(e.amount) / 1000, Note: e.note, Recorded: exists && !e.skipped}
 	d.State = h.outsidePlan(date, g)
 	if h.today != "" && date > h.today {
 		d.State = "future"

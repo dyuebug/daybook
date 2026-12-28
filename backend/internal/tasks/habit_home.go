@@ -52,10 +52,10 @@ const habitHomeHealthSQL = `SELECT
  sum(r.amount) FILTER (WHERE d.metric='steps'),
  sum(r.amount) FILTER (WHERE d.metric='sport'),
  sum(r.amount) FILTER (WHERE d.metric='sleep'),
- (SELECT w.amount FROM records w JOIN health_details x ON x.record_id=w.id
- JOIN health_metrics m ON m.code=x.metric AND m.hidden=0
- WHERE w.date=?1 AND w.kind='weight' AND x.metric='weight' AND x.deleted_at IS NULL
- ORDER BY x.measured_at DESC,w.time DESC,w.id DESC LIMIT 1),
+ (SELECT r.amount FROM records r JOIN health_details d ON d.record_id=r.id
+ JOIN health_metrics m ON m.code=d.metric AND m.hidden=0
+ WHERE r.date=?1 AND r.kind='weight' AND d.metric='weight' AND d.deleted_at IS NULL
+ ORDER BY ` + storage.HealthOrderTimeSQL + ` DESC,r.time DESC,r.id DESC LIMIT 1),
  (SELECT value FROM prefs WHERE key='goal')
  FROM records r JOIN health_details d ON d.record_id=r.id
  JOIN health_metrics m ON m.code=d.metric AND m.hidden=0

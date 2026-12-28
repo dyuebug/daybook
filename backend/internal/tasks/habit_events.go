@@ -74,7 +74,9 @@ func readDayEvents(tx *sql.Tx, id int64, date string) ([]habitEvent, error) {
 	return out, rows.Err()
 }
 
-func (r habitRequest) changeEvent(tx *sql.Tx, id int64, g habitGoal, current habitEntry, now time.Time) error {
+func (r habitRequest) changeEvent(tx *sql.Tx, h *habit, g habitGoal, now time.Time) error {
+	id := h.ID
+	current, exists := h.entries[r.Date]
 	switch r.Action {
 	case "cancel":
 		_, err := tx.Exec("UPDATE habit_events SET revoked_at=?,version=version+1 WHERE record_id=? AND date=? AND revoked_at IS NULL", now.Unix(), id, r.Date)
@@ -118,8 +120,9 @@ func (r habitRequest) changeEvent(tx *sql.Tx, id int64, g habitGoal, current hab
 	if current.skipped {
 		return habitInvalid("请先撤销跳过记录")
 	}
-	if (r.Action == "check" || r.Action == "set") && g.RecordType == "boolean" && current.amount > 0 {
-		// 同日重复确认仅允许改备注，避免撤销后再次出现先前的完成标记。
+	repeatBoolean := (r.Action == "check" || r.Action == "set") && g.RecordType == "boolean" && current.amount > 0
+	if repeatBoolean || r.Action == "confirm" && exists {
+		// 重复确认布尔完成或显式零只改备注，避免撤销后再次出现先前的标记。
 		if r.Note == nil || *r.Note == current.note {
 			return nil
 		}
@@ -150,9 +153,10 @@ func (h *habit) check(tx *sql.Tx, r habitRequest, now time.Time) error {
 		return habitInvalid("关联日请按原始健康记录新增、修改或撤销")
 	}
 	if r.Action == "check" && r.Amount == nil {
-		r.Amount = &h.Step
+		step := h.stepFor(g)
+		r.Amount = &step
 	}
-	if err = r.changeEvent(tx, h.ID, g, h.entries[r.Date], now); err != nil {
+	if err = r.changeEvent(tx, h, g, now); err != nil {
 		return err
 	}
 	events, err := readDayEvents(tx, h.ID, r.Date)

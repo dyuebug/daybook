@@ -173,9 +173,7 @@ func healthGet(tx *sql.Tx, raw, instance string, now time.Time) (any, error) {
 		}
 		if metric == "distance" || metric == "kcal" {
 			// 旧版运动表单省略的距离、消耗都存成 0，不能算作一次测量。
-			if summary {
-				where += " AND r." + metric + ">0"
-			}
+			where += " AND r." + metric + ">0"
 			metric = "sport"
 		}
 		where += " AND d.metric=?"
@@ -188,7 +186,7 @@ func healthGet(tx *sql.Tx, raw, instance string, now time.Time) (any, error) {
 			return nil, tasks.ErrInvalid
 		}
 	}
-	items, err := measurements(tx, where+" ORDER BY r.date DESC,coalesce(d.end_at,d.measured_at) DESC,r.time DESC,r.id DESC LIMIT 51 OFFSET ?", append(args, offset)...)
+	items, err := measurements(tx, where+" ORDER BY r.date DESC,"+storage.HealthOrderTimeSQL+" DESC,r.time DESC,r.id DESC LIMIT 51 OFFSET ?", append(args, offset)...)
 	if err != nil {
 		return nil, err
 	}
@@ -201,7 +199,7 @@ func healthGet(tx *sql.Tx, raw, instance string, now time.Time) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := map[string]any{"instance": instance, "today": today, "timezone": now.Location().String(), "metrics": metrics, "items": items[:min(50, len(items))], "more": len(items) > 50}
+	out := map[string]any{"instance": instance, "today": today, "clock": now.Format("15:04"), "timezone": now.Location().String(), "metrics": metrics, "items": items[:min(50, len(items))], "more": len(items) > 50}
 	if summary {
 		if err := healthSummary(tx, out, metrics, code, where, args, now); err != nil {
 			return nil, err
@@ -407,9 +405,13 @@ func (m healthMetric) save(tx *sql.Tx, version int64, local bool, result *int64)
 	var err error
 	// 饮水显示目标与旧设置共享 prefs.goal。习惯目标及历史配置独立。
 	var waterGoal int
-	if m.Code == "water" && m.Trend == "higher" && m.Minimum != nil {
+	// 旧版隐藏、改名请求可以原样回传不带目标值的 observe 或 higher。
+	if m.Code == "water" && (m.Maximum != nil || m.Trend != "higher" && (m.Trend != "observe" || m.Minimum != nil)) {
+		return errors.New("饮水指标仅支持不低于每日目标")
+	}
+	if m.Code == "water" && m.Minimum != nil {
 		goal := *m.Minimum
-		if goal < 1 || goal > 50000 || goal != math.Trunc(goal) || m.Maximum != nil {
+		if goal < 1 || goal > 50000 || goal != math.Trunc(goal) {
 			return errors.New("饮水目标须为 1 至 50000 mL 的整数")
 		}
 		waterGoal = int(goal)

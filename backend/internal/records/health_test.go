@@ -143,6 +143,18 @@ func TestHealthMeasurementHistory(t *testing.T) {
 	a.call(400, "/api/health", `{"action":"create"}`)
 }
 
+func TestHealthDistanceAndKcalHistoryExcludeUnmeasuredSport(t *testing.T) {
+	a := newHealthAPI(t)
+	a.post(200, "plain-sport", `"action":"create","metric":"sport","amount":30,"date":"2024-03-01","time":"09:00"`)
+	measured := a.post(200, "measured-sport", `"action":"create","metric":"sport","amount":20,"distance":2.5,"kcal":105,"date":"2024-03-01","time":"10:00"`)
+	for _, metric := range []string{"distance", "kcal"} {
+		got := a.call(200, "/api/health?metric="+metric+"&from=2024-03-01", "")
+		if len(got.Items) != 1 || got.Items[0].ID != measured.ID {
+			t.Fatalf("%s history included an unmeasured sport: %+v", metric, got.Items)
+		}
+	}
+}
+
 func TestHealthSleepMidnightAndDST(t *testing.T) {
 	a := newHealthAPI(t)
 	x := a.post(200, "s", `"action":"create","metric":"sleep","measuredAt":"2023-12-31T23:00:00+08:00","endAt":"2024-01-01T07:00:00+08:00"`)
@@ -313,6 +325,24 @@ func TestHealthMetricAndMedicine(t *testing.T) {
 	if records.Mark(a.db, m.ID, m.Date, false) == nil {
 		t.Fatal("changed deleted medicine")
 	}
+}
+
+func TestHealthWaterGoalValidation(t *testing.T) {
+	a := newHealthAPI(t)
+	const def = `"action":"metric","version":1,"definition":{"code":"water","name":"饮水","unit":"mL","aggregation":"sum","hidden":true,`
+	for _, goal := range []string{
+		`"trend":"lower","maximum":10`,
+		`"trend":"lower"`,
+		`"trend":"range","minimum":1000,"maximum":2000`,
+		`"trend":"higher","maximum":2000`,
+		`"trend":"observe","minimum":1000`,
+	} {
+		a.post(400, "water-edit", def+goal+"}")
+	}
+	a.number(1, "SELECT count(*) FROM health_metrics WHERE code='water' AND version=1 AND NOT hidden")
+	a.post(200, "water-edit", def+`"trend":"observe"}`)
+	a.number(1, "SELECT count(*) FROM health_metrics WHERE code='water' AND version=2 AND hidden")
+	a.number(2000, "SELECT value FROM prefs WHERE key='goal'")
 }
 
 func TestHealthQuickWaterAndTrend(t *testing.T) {

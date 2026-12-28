@@ -5,11 +5,16 @@ export function layers(root, signal, onClose) {
   const shade = root.querySelector('.tk-shade')
   const targets = { nav: '#task-nav', quick: '.tk-compose', detail: '#task-detail' }
   let current, previous, frame, menu = false, filter = false, returning = false
+  let closeHabitDetail
   // 弹层关闭触发的 back 是异步的，期间若已打开新层，按最新界面补齐历史项。
   function alignHistory() {
     if (returning || signal.aborted || !/^#(?:task|habit|focus|insights)(?:\/|$)/.test(location.hash)) return
     const state = history.state
-    if ((state?.taskMenu && !menu) || (state?.taskLayer && !current) || (state?.taskFilter && !filter)) {
+    // 习惯详情在表单下层。跨断点时按栈顺序逐个退回，避免并发 back 离开页面。
+    if (state?.habitMenu) return
+    const detail = closeHabitDetail && navMode.matches
+    if ((state?.taskMenu && !menu) || (state?.taskLayer && !current) || (state?.taskFilter && !filter) ||
+        (state?.habitDetail && !detail)) {
       returning = true
       history.back()
       return
@@ -20,7 +25,12 @@ export function layers(root, signal, onClose) {
       history.replaceState({...state,taskLayer:current.name}, '', location.href)
     }
     if (menu && !history.state?.taskMenu) history.pushState({...history.state,taskMenu:true}, '', location.href)
+    if (detail && !history.state?.habitDetail) history.pushState({...history.state,habitDetail:true}, '', location.href)
     if (filter && !history.state?.taskFilter) history.pushState({...history.state,taskFilter:true}, '', location.href)
+  }
+  function habitDetail(onBack) {
+    closeHabitDetail = onBack
+    alignHistory()
   }
   function filterOpen(value) {
     if (filter === value || (value && !navMode.matches)) return
@@ -98,6 +108,11 @@ export function layers(root, signal, onClose) {
       onClose('menu')
     }
     if (current && !history.state?.taskLayer) dismiss(false)
+    if (closeHabitDetail && !history.state?.habitDetail && navMode.matches) {
+      const close = closeHabitDetail
+      closeHabitDetail = null
+      close()
+    } else if (history.state?.habitDetail && !navMode.matches) alignHistory()
   }, { signal })
   viewport?.addEventListener('resize', fit, {signal})
   viewport?.addEventListener('scroll', fit, {signal})
@@ -111,6 +126,7 @@ export function layers(root, signal, onClose) {
   }
   signal.addEventListener('abort', () => { dismiss(false); cancelAnimationFrame(frame) })
   // 重载后 DOM 已还原为列表，回到原列表历史项，避免第一次返回毫无变化。
-  if (history.state?.taskLayer || history.state?.taskMenu || history.state?.taskFilter) alignHistory()
-  return { open, dismiss, menuOpen, filterOpen, active: () => current?.name, mobile, navMode }
+  navMode.addEventListener('change',()=>{ if (closeHabitDetail) alignHistory() },{signal})
+  if (history.state?.taskLayer || history.state?.taskMenu || history.state?.taskFilter || history.state?.habitDetail) alignHistory()
+  return { open, dismiss, menuOpen, filterOpen, habitDetail, active: () => current?.name, mobile, navMode }
 }

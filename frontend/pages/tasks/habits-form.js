@@ -1,6 +1,6 @@
 import { esc, icon } from '../../shared/ui.js'
 import { firstDay, lastDay } from './calendar-time.js'
-import { icons, days, shade, button, goalLabel } from './habits-view.js'
+import { icons, days, shade, button, goalLabel, dayStep } from './habits-view.js'
 
 const kinds = {daily:'每天',weekly:'每周累计',weekdays:'指定星期',quantity:'每日数量'}
 const types = {boolean:'完成打卡',quantity:'累计数量',duration:'累计时长',limit:'限制用量',quit:'戒除'}
@@ -65,12 +65,13 @@ export function entry(h) {
   const d = h.day, g = d.goal || h.goal
   const fraction = fractional(g.kind,g.recordType)
   const boolean = g.recordType==='boolean'
-  const step = boolean ? 1 : h.step || 1
+  const zero = limited(g.recordType) && d.amount===0
+  const step = fraction?'0.001':'1'
   return '<strong>'+esc(h.name)+'</strong><small>'+d.date+' · '+esc(goalLabel(g))+' · 已记录 '+d.amount+esc(g.unit || '次')+'</small>'+
     (boolean ? '<input type="hidden" name="action" value="set"><input type="hidden" name="amount" value="1"><small>保存后记为已完成。</small>' :
       '<label>记录方式<select name="action"><option value="set">设置当日总量</option><option value="check">在原有数量上增加</option></select></label>'+
-      '<label>数量（'+esc(g.unit || '次')+'）<input type="number" name="amount" min="'+(fraction?'0.001':'1')+
-      '" step="'+(fraction?'0.001':'1')+'" inputmode="'+(fraction?'decimal':'numeric')+'" enterkeyhint="next" max="999999" required autofocus value="'+(d.amount || step)+'"></label>')+
+      '<label>数量（'+esc(g.unit || '次')+'）<input type="number" name="amount" min="'+(zero?'0':step)+
+      '" step="'+step+'" inputmode="'+(fraction?'decimal':'numeric')+'" enterkeyhint="next" max="999999" required autofocus value="'+(d.recorded?d.amount:dayStep(h))+'"></label>')+
     '<label>打卡备注<textarea name="note" rows="3" maxlength="500">'+esc(d.note)+'</textarea></label>'
 }
 

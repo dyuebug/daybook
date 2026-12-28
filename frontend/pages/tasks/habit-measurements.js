@@ -37,9 +37,9 @@ export async function measurements(data, metric, signal, h = null) {
   if (!definition || source === 'med') throw Error('该指标需在健康页面管理')
   const config = {
     metric, definition, date, today: page.today, timezone: page.timezone,
-    clock: date === page.today && date === data.today ? data.home.clock : '',
+    clock: date === page.today ? page.clock || data.home.clock : '',
     habit: h && { id: h.id, version: h.version },
-    water: link?.mode === 'sum' && h.step > 0 ? h.step : 250,
+    water: link?.mode === 'sum' ? h.day.step || h.step || 250 : 250,
   }
   return `<div class="th-measure" data-config="${packed(config)}">
     <div class="th-measure-editor">${editor(config)}</div>

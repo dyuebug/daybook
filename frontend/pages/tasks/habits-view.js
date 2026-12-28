@@ -1,5 +1,6 @@
 import { esc, icon } from '../../shared/ui.js'
 import { firstDay, period } from './calendar-time.js'
+import { habitDayLabel } from './habit-heatmap.js'
 
 export const icons = {
   sprout:'幼苗', check:'完成', 'book-open':'阅读', 'glass-water':'喝水', footprints:'步行', dumbbell:'力量',
@@ -7,6 +8,8 @@ export const icons = {
   music:'音乐', apple:'饮食', 'heart-pulse':'健康', sun:'日光', target:'目标',
 }
 export const days = ['一','二','三','四','五','六','日']
+// 目标切换期间以服务端为所选日校验过的步长为准。旧服务仅提供习惯级步长。
+export const dayStep = h => h.day.step || h.step || 1
 export const weekdays = values => values?.length === 7 ? '每天' : '周'+(values || []).map(n=>days[n-1]).join('、')
 export const goalLabel = g => (g.kind==='weekly'?'每周':g.kind==='weekdays'?weekdays(g.weekdays):'每天')+
   ' '+g.target+(g.unit || '次')
@@ -68,9 +71,7 @@ export function habitCalendar(data) {
   const cells = period('month',data.date).map(day=>{
     if (!day.startsWith(month)) return '<span></span>'
     const d = dayMap.get(day)
-    const value = d?.recorded ? d.amount+(d.goal?.unit || '次') : ''
-    const state = d?.state==='skipped'?'已跳过':d?.state==='failed'?'未达标':day>data.today ? '未来' : !d?.planned ? '非计划日' : d.done?'已达标':value?'部分完成':'未完成'
-    const label = day+' '+state+' '+value
+    const label = d ? habitDayLabel(d) : day+' 非计划日'
     const cls = d?.recorded ? d.state==='done' ? 'complete' : d.state==='failed'?'failed':'partial' : d?.planned?'planned':'off'
     return '<button type="button" data-th-day="'+day+'" data-status="'+cls+'" aria-label="'+esc(label)+
       '" title="'+esc(label)+'" aria-pressed="'+(day===data.date)+'"'+(day>data.today?' disabled':'')+'>'+Number(day.slice(8))+'</button>'
@@ -79,14 +80,14 @@ export function habitCalendar(data) {
   return '<div class="th-month"><div class="th-line">'+button('prev-month','上个月','chevron-left',month===firstDay.slice(0,7)?'disabled':'')+
     '<strong>'+month.replace('-',' 年 ')+' 月</strong>'+button('next-month','下个月','chevron-right',month===data.today.slice(0,7)?'disabled':'')+
     '</div><div class="th-days">'+days.map(day=>'<small>'+day+'</small>').join('')+cells.join('')+
-    '</div><small>实色为达标打卡，圆点为部分完成，描边为选中日期。</small></div>'
+    '</div><small>实色为达标打卡，圆点为部分完成或本周贡献，描边为选中日期。</small></div>'
 }
 
 function metrics(h) {
   const g = h.day.goal || h.goal, s = h.stats
   const unit = g.kind==='weekly'?'周':'天'
   const pairs = [['当前连续',s.streak+(s.streakUnit || unit)],['最长连续',s.longest+(s.streakUnit || unit)],['同单位累计',s.total+(g.unit || '次')],
-    ['当周达标',s.weekDone+' / '+s.weekTarget+(g.kind==='weekly'?'次':'天')],
+    ['当周达标',s.weekDone+' / '+s.weekTarget+(g.kind==='weekly'?g.unit || '次':'天')],
     ['当月完成率',s.monthTarget?s.monthRate+'%':'—'],['当月达标',s.monthDone+' / '+s.monthTarget+(s.monthUnit || unit)]]
   return '<dl class="th-metrics">'+pairs.map(([k,v])=>'<div><dt>'+k+'</dt><dd>'+esc(v)+'</dd></div>').join('')+'</dl>'
 }

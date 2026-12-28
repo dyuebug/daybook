@@ -1,7 +1,7 @@
 import { esc, icon } from '../../shared/ui.js'
 import { cn } from '../../shared/dates.js'
 import { firstDay } from './calendar-time.js'
-import { button, shade, symbol, status } from './habits-view.js'
+import { button, shade, symbol, status, dayStep } from './habits-view.js'
 import { heatmaps } from './habit-heatmap.js'
 
 const metrics = [
@@ -74,7 +74,7 @@ function quickAction(h,c) {
   if (limit || ((isBinary(g) || c?.link?.mode==='exists') && d.recorded && d.amount>0))
     return button('review','查看或修改 '+h.name,d.done?'check':'pencil-line','class="hh-quick hh-checked"',d.done?'已达标':d.amount && !limit?'已记录':'记录')
   const measured = c?.link && (c.link.mode==='exists' || ['sleep','distance','kcal'].includes(c.link.metric))
-  const amount = h.step || 1
+  const amount = dayStep(h)
   const label = measured?'记录':isBinary(g)?'打卡':amount+' '+(g.unit||'次')
   return button('check',label+' '+h.name,measured?'pencil-line':isBinary(g)?'check':'plus','class="hh-quick"',label)
 }

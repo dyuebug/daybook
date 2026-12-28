@@ -4,10 +4,14 @@ import { firstDay } from './calendar-time.js'
 const labels={before_start:'尚未开始',ended:'已结束',future:'未来',non_plan:'休息',paused:'暂停',
   skipped:'已跳过',unrecorded:'未记录',done:'已达标',partial:'部分完成',contributed:'本周贡献',failed:'未达标'}
 
+export function habitDayLabel({date,state,amount,recorded,unit,goal}) {
+  return date+' '+labels[state]+(recorded?' '+amount+(unit || goal?.unit || ''):'')
+}
+
 function cell(day,selected) {
-  const {date,state,amount,unit,completion,recorded} = day
+  const {date,state,completion} = day
   const hidden = date<firstDay || ['before_start','ended','future'].includes(state)
-  const text = date+' '+labels[state]+(recorded?' '+amount+(unit||''):'')
+  const text = habitDayLabel(day)
   const level = Math.max(1,Math.min(4,Math.ceil(completion*4)))
   return `<button type="button" data-heat-date="${date}" data-cell="${state}" data-level="${level}"
     aria-label="${esc(text)}" title="${esc(text)}" aria-pressed="${date===selected}" tabindex="-1" ${hidden?'disabled':''}></button>`

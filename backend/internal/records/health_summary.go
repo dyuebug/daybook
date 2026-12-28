@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"time"
 
+	"daybook/backend/internal/storage"
 	"daybook/backend/internal/tasks"
 )
 
@@ -67,7 +68,7 @@ func healthSummary(tx *sql.Tx, out map[string]any, metrics []healthMetric, code,
 		return err
 	}
 	out["linkedHabits"] = links
-	out["clock"], out["metric"] = now.Format("15:04"), code
+	out["metric"] = code
 	out["overview"], out["summary"] = overview, trend
 	return nil
 }
@@ -76,7 +77,7 @@ func healthSummary(tx *sql.Tx, out map[string]any, metrics []healthMetric, code,
 func readHealthToday(tx *sql.Tx, today string, overview map[string]*healthToday, measured map[string]bool) error {
 	rows, err := tx.Query(`SELECT d.metric,r.time,CASE d.metric WHEN 'med' THEN r.done ELSE r.amount END,
 		d.secondary,r.distance,r.kcal FROM records r JOIN health_details d ON d.record_id=r.id
-		WHERE r.date=? AND d.deleted_at IS NULL ORDER BY coalesce(d.end_at,d.measured_at),r.time,r.id`, today)
+		WHERE r.date=? AND d.deleted_at IS NULL ORDER BY `+storage.HealthOrderTimeSQL+`,r.time,r.id`, today)
 	if err != nil {
 		return err
 	}
@@ -144,7 +145,7 @@ func readHealthTrend(tx *sql.Tx, code string, measured bool, where string, args 
 	query := `SELECT r.date,CASE ? WHEN 'distance' THEN r.distance WHEN 'kcal' THEN r.kcal
 		WHEN 'med' THEN r.done ELSE r.amount END,d.secondary FROM records r
 		JOIN health_details d ON d.record_id=r.id WHERE d.deleted_at IS NULL AND ` + where +
-		` ORDER BY r.date,coalesce(d.end_at,d.measured_at),r.time,r.id`
+		` ORDER BY r.date,` + storage.HealthOrderTimeSQL + `,r.time,r.id`
 	rows, err := tx.Query(query, append([]any{code}, args...)...)
 	if err != nil {
 		return out, err

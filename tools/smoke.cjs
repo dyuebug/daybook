@@ -155,7 +155,9 @@ async function main() {
   }
   const go = async (k) => {
     await page.goto(url + '/#' + k)
-    await page.locator('#side [data-act="go:' + k + '"].selected').waitFor()
+    // 手机上侧栏默认收起，选中态仍需正确，页面内容应当可见。
+    await page.locator('#side [data-act="go:' + k + '"].selected').waitFor({ state: 'attached' })
+    await page.locator('#view > :visible').first().waitFor()
   }
   const jump = async (day) => {
     await click('jump')

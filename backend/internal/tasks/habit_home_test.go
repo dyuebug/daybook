@@ -142,6 +142,7 @@ func TestHabitHomeHealthAndLink(t *testing.T) {
  (509,'sport','运动','2024-02-29','12:00','','',30,0,0,0,0,1);
  INSERT INTO health_details(record_id,metric) SELECT id,kind FROM records WHERE kind IN ('weight','water','sport');
  UPDATE health_details SET deleted_at=1 WHERE record_id=503;
+ UPDATE health_details SET measured_at=unixepoch('2024-02-29 04:00'),timezone='Asia/Shanghai' WHERE record_id=506;
  INSERT INTO health_details(record_id,metric,measured_at,end_at) VALUES
  (507,'steps',NULL,NULL),(508,'sleep',unixepoch('2024-02-28 23:00'),unixepoch('2024-02-29 07:00'))`)
 	alertCheck(t, err)

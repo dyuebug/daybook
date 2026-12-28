@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"daybook/backend/internal/records"
+	"daybook/backend/internal/tasks"
 	"daybook/backend/internal/testutil"
 )
 
@@ -54,6 +55,32 @@ func TestHealthSummaryReadings(t *testing.T) {
 	if bp.Count != 2 || bp.Days != 1 || *bp.Change != -2 || *bp.ChangeSecondary != 2 || *bp.LatestSecondary != 82 ||
 		*bp.Average != 119 || *bp.AverageSecondary != 81 || *bp.Points[0].Secondary != 81 {
 		t.Fatal(bp)
+	}
+}
+
+func TestHealthSummaryLegacyClockAndRepeatedHour(t *testing.T) {
+	a := newHealthAPI(t)
+	const path = "/api/health?view=summary&metric=weight"
+	day := a.call(200, path, "").Today
+	// 旧测量只有时分。新测量即使在 UTC 的前一天也应按本地日期排序。
+	old := testutil.Save(t, a.db, records.Record{Kind: "weight", Title: "体重", Date: day, Time: "21:00", Amount: 66})
+	if _, err := a.db.Exec("UPDATE health_details SET measured_at=NULL,timezone='' WHERE record_id=?", old.ID); err != nil {
+		t.Fatal(err)
+	}
+	a.post(200, "midnight", fmt.Sprintf(`"action":"create","metric":"weight","amount":60,"date":%q,"time":"00:00"`, day))
+	got := a.call(200, path, "")
+	if len(got.Items) != 2 || got.Items[0].ID != old.ID || got.Items[0].MeasuredAt != "" ||
+		*got.Summary.Latest != 66 || *got.Summary.Change != 6 || *got.Overview["weight"].Amount != 66 {
+		t.Fatalf("mixed precision: %+v", got)
+	}
+	if err := tasks.SetTimezone(a.db, "America/New_York"); err != nil {
+		t.Fatal(err)
+	}
+	a.post(200, "later", `"action":"create","metric":"weight","amount":61,"measuredAt":"2024-11-03T01:10:01-05:00"`)
+	a.post(200, "earlier", `"action":"create","metric":"weight","amount":62,"measuredAt":"2024-11-03T01:50:02-04:00"`)
+	got = a.call(200, path+"&from=2024-11-03", "")
+	if len(got.Items) != 2 || got.Items[0].Amount != 61 || *got.Summary.Change != -1 {
+		t.Fatalf("repeated hour: %+v", got)
 	}
 }
 

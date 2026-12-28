@@ -102,6 +102,58 @@ func TestHabitPauseAndExplicitZeroVersion(t *testing.T) {
 	}
 }
 
+func TestHabitRepeatZeroAndRevoke(t *testing.T) {
+	for _, goal := range []habitGoal{
+		{Kind: "daily", RecordType: "quit"},
+		{Kind: "daily", RecordType: "limit", Target: 1},
+		{Kind: "daily", RecordType: "boolean", Target: 1},
+	} {
+		t.Run(goal.RecordType, func(t *testing.T) {
+			db := openAlertDB(t, ":memory:")
+			const date = "2026-12-28"
+			now := habitDate(date)
+			h := newHabit(t, db, now, habitDef{Name: "确认零", StartDate: date, Goal: goal})
+			r := habitRequest{ID: h.ID, Version: h.Version, Action: "confirm", Date: date, RequestID: "zero-first"}
+			first := habitCall(t, db, now, r, nil)
+			note := "今天为零"
+			r.Version, r.Note, r.RequestID = first.Items[0].Version, &note, "zero-note"
+			again := habitCall(t, db, now, r, nil)
+			h = again.Items[0]
+			if len(again.Events) != 1 || again.Events[0].ID != first.Events[0].ID || h.Day.Note != note || !h.Day.Recorded || h.Day.Done != goal.limited() {
+				t.Fatal(again.Events, h.Day)
+			}
+			out := habitCall(t, db, now, habitRequest{ID: h.ID, Version: h.Version, Action: "revokeEvent", Date: date,
+				RequestID: "zero-revoke", EventID: again.Events[0].ID}, nil)
+			if len(out.Events) != 0 || out.Items[0].Day.Recorded || out.Items[0].Day.Done {
+				t.Fatal(out.Events, out.Items[0].Day)
+			}
+		})
+	}
+}
+
+func TestHabitStepDuringGoalChange(t *testing.T) {
+	db := openAlertDB(t, ":memory:")
+	const date = "2026-12-28"
+	now := habitDate(date)
+	d := habitDef{Name: "次数", StartDate: date, Goal: habitGoal{Kind: "weekly", RecordType: "quantity", Target: 5}}
+	h := newHabit(t, db, now, d)
+	d.Goal.Kind, d.Step = "daily", 0.5
+	h = habitCall(t, db, now, habitRequest{ID: h.ID, Version: h.Version, Action: "update", RequestID: "step-change", Habit: &d}, nil).Items[0]
+	if h.Step != 0.5 || h.Day.Step != 1 || h.GoalFrom != "2027-01-04" {
+		t.Fatal(h)
+	}
+	r := habitRequest{ID: h.ID, Version: h.Version, Action: "check", RequestID: "step-week", Date: date}
+	h = habitCall(t, db, now, r, nil).Items[0]
+	if h.Day.Amount != 1 {
+		t.Fatal(h.Day)
+	}
+	r.Date, r.Version, r.RequestID = h.GoalFrom, h.Version, "step-day"
+	h = habitCall(t, db, habitDate(r.Date), r, nil).Items[0]
+	if h.Day.Step != 0.5 || h.Day.Amount != 0.5 || h.day(date).Step != 1 {
+		t.Fatal(h.Day, h.day(date))
+	}
+}
+
 func TestHabitBooleanRepeatedAndNoteReplay(t *testing.T) {
 	db := openAlertDB(t, ":memory:")
 	date := "2026-01-01"

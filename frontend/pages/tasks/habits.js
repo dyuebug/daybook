@@ -1,5 +1,5 @@
 import { esc, icon } from '../../shared/ui.js'
-import { mobileLayer, sheetViewport } from '../../shared/habit-layers.js'
+import { sheetViewport } from '../../shared/habit-layers.js'
 import { badgeReader, reportNav } from '../habit-report/nav.js'
 import { announceHealth } from '../../shared/health-sync.js'
 import { requestId } from './drafts.js'
@@ -9,7 +9,7 @@ import { advance } from './calendar-time.js'
 import { healthRequest, measurements, measurementAction, measurementBody } from './habit-measurements.js'
 import { prepareLinks, previewLinks, linkRequest } from './habit-links.js'
 import { createHome, isBinary } from './habit-home.js'
-import { habitDetail, button } from './habits-view.js'
+import { habitDetail, button, dayStep } from './habits-view.js'
 import { definition, entry, readDefinition, reminder, syncGoal } from './habits-form.js'
 
 const success = {
@@ -47,14 +47,14 @@ export function createHabits(host,{store,signal,layer,toast,openTask}) {
   const item = id => data?.items.find(h=>h.id===id)
   const busy = () => writing
   const pending = () => !!retry || dialog.open && dirty
-  const detailLayer = mobileLayer('habitDetail',async ()=>{
+  async function closeDetail() {
     if (!selected) return
     if (!writing && !retry && !dialog.open) {
       loading?.abort()
       await back(item(selected))
     }
-    if (selected) detailLayer(true)
-  },signal)
+    if (selected) layer.habitDetail(closeDetail)
+  }
 
   function notify(text='',actions='') {
     status.hidden = !text
@@ -92,7 +92,7 @@ export function createHabits(host,{store,signal,layer,toast,openTask}) {
     data.items ||= []
     const h = item(id)
     selected = h?.id || 0
-    if (!selected) detailLayer(false)
+    if (!selected) layer.habitDetail(null)
     if (h) archived = !!h.archived
     offset = page
     notify()
@@ -324,9 +324,12 @@ export function createHabits(host,{store,signal,layer,toast,openTask}) {
     const f = event.target.form
     if (editing.links) return previewLinks(f,data,editing.h,editing.links,event.target.name)
     if (['kind','recordType','icon','color','startDate'].includes(event.target.name) && !editing.health) syncGoal(f,event.target.name)
-    if (event.target.name==='action' && !editing.amountEdited) {
+    if (event.target.name==='action') {
       const amount = f.elements.amount
-      amount.value = event.target.value==='check' ? String(editing.h.step||1) : amount.defaultValue
+      const adding = event.target.value==='check'
+      if (adding) amount.min = amount.step
+      else if (['limit','quit'].includes(editing.h.day.goal.recordType) && !editing.h.day.amount) amount.min = '0'
+      if (!editing.amountEdited) amount.value = adding ? String(dayStep(editing.h)) : amount.defaultValue
     }
   })
   dialog.addEventListener('click',event=>{
@@ -376,7 +379,11 @@ export function createHabits(host,{store,signal,layer,toast,openTask}) {
         if (f.note.value!==editing.event.note) values.note = f.note.value.trim()
         return write('editEvent',h,values)
       }
-      if (record) return write(f.action.value,h,{amount:+f.amount.value,note:f.note.value.trim()})
+      if (record) {
+        const amount = +f.amount.value
+        const action = f.action.value==='set' && amount===0 ? 'confirm' : f.action.value
+        return write(action,h,{amount,note:f.note.value.trim()})
+      }
       return write(h?'update':'create',h,{habit:readDefinition(e.target)})
     } catch(err) { report(err.message) }
   })
@@ -418,7 +425,7 @@ export function createHabits(host,{store,signal,layer,toast,openTask}) {
       returnDate = data.date===data.today?'':data.date
     }
     await load(date,h.id,0,true)
-    if (selected===h.id) detailLayer(true)
+    if (selected===h.id) layer.habitDetail(closeDetail)
   }
 
   async function back(h) {
@@ -428,7 +435,7 @@ export function createHabits(host,{store,signal,layer,toast,openTask}) {
       paint()
     }
     if (selected || signal.aborted) return
-    detailLayer(false)
+    layer.habitDetail(null)
     host.scrollTop = scroll
     home.restoreFocus(h.id,returnCell)
   }
@@ -491,9 +498,9 @@ export function createHabits(host,{store,signal,layer,toast,openTask}) {
           if (mode==='exists' || ['sleep','distance','kcal'].includes(metric) || data.date!==data.today)
             return measure(metric,h)
           return write('health',h,{action:metric==='water'?'drink':'create',...(metric==='water'?{}:{metric}),
-            date:data.date,habitId:h.id,habitVersion:h.version,amount:h.step||1})
+            date:data.date,habitId:h.id,habitVersion:h.version,amount:dayStep(h)})
         }
-        return write(action,h,{amount:isBinary(h.day.goal)?1:h.step||1})
+        return write(action,h,{amount:isBinary(h.day.goal)?1:dayStep(h)})
       case 'cancel':
         if (confirm('取消 '+data.date+' 的全部打卡及备注？')) return write(action,h)
         return

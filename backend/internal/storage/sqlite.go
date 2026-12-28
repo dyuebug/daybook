@@ -13,6 +13,15 @@ import (
 	_ "modernc.org/sqlite"
 )
 
+// HealthOrderTimeSQL 用于 records r 与 health_details d 的同日排序。
+// 精确时刻（睡眠取终点）始终按时间戳比较。迁移记录只有时分时，借用同日
+// 已知的 UTC 偏移作排序参照，不写回时区。完全无时分时返回 NULL。
+const HealthOrderTimeSQL = `coalesce(d.end_at,d.measured_at,
+ unixepoch(r.date||' '||r.time) + coalesce(max(
+   coalesce(d.end_at,d.measured_at) - unixepoch(r.date||' '||r.time)
+   - cast(strftime('%S',coalesce(d.end_at,d.measured_at),'unixepoch') as integer)
+ ) over (partition by r.date,d.metric),0))`
+
 const schema = `
 PRAGMA journal_mode=WAL;
 PRAGMA busy_timeout=5000;

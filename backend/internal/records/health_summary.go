@@ -15,6 +15,55 @@ type healthToday struct {
 	Time      string   `json:"time"`
 }
 
+func filterMetric(code, where string, args []any) (string, []any) {
+	if code == "distance" || code == "kcal" {
+		// 旧版运动表单省略的距离、消耗都存成 0，不能算作一次测量。
+		where += " AND r." + code + ">0"
+		code = "sport"
+	}
+	return where + " AND d.metric=?", append(args, code)
+}
+
+// 统计页只需可见指标的趋势与心情曲线，不读取测量列表、备注或今日习惯详情。
+func reportTrends(tx *sql.Tx, instance, from, to, code string) (any, error) {
+	metrics, err := storage.Query(tx, `SELECT code,name,unit,aggregation,trend,sort_order,version,
+		CASE WHEN code='water' THEN CAST((SELECT value FROM prefs WHERE key='goal') AS REAL) ELSE minimum END,maximum
+		FROM health_metrics WHERE hidden=0 ORDER BY sort_order,code`, func(rows *sql.Rows, m *healthMetric) error {
+		return rows.Scan(&m.Code, &m.Name, &m.Unit, &m.Aggregation, &m.Trend, &m.SortOrder, &m.Version, &m.Minimum, &m.Maximum)
+	})
+	if err != nil {
+		return nil, err
+	}
+	var mood string
+	if err = tx.QueryRow("SELECT " + storage.MoodMetricSQL).Scan(&mood); err != nil {
+		return nil, err
+	}
+	out := map[string]any{"instance": instance, "from": from, "to": to, "metrics": metrics, "moodMetric": mood}
+	var selected *healthMetric
+	for i := range metrics {
+		m := &metrics[i]
+		if m.Code == mood {
+			out["mood"], err = readHealthTrend(tx, mood, true, "r.date BETWEEN ? AND ? AND d.metric=?", []any{from, to, mood})
+			if err != nil {
+				return nil, err
+			}
+			continue
+		}
+		if m.Code == "water" {
+			m.Trend = "higher"
+		}
+		if selected == nil || m.Code == code {
+			selected = m
+		}
+	}
+	if selected != nil {
+		out["metric"] = selected.Code
+		where, args := filterMetric(selected.Code, "r.date BETWEEN ? AND ?", []any{from, to})
+		out["summary"], err = readHealthTrend(tx, selected.Code, selected.Aggregation == "measurement" || selected.Aggregation == "pair", where, args)
+	}
+	return out, err
+}
+
 type healthPoint struct {
 	Date      string   `json:"date"`
 	Amount    float64  `json:"amount"`

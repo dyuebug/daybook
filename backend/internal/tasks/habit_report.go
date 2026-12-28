@@ -60,7 +60,10 @@ func parseHabitReport(raw string) (habitReportQuery, error) {
 		if q.period == "" {
 			q.period = "week"
 		}
-		if q.date != "" || q.period != "custom" && (q.from != "" || q.to != "") {
+		if q.date != "" && (q.period != "week" && q.period != "month" || !ValidDate(q.date)) {
+			return q, ErrInvalid
+		}
+		if q.period != "custom" && (q.from != "" || q.to != "") {
 			return q, ErrInvalid
 		}
 	} else {
@@ -92,7 +95,14 @@ func (q habitReportQuery) window(now time.Time) (habitReportWindow, error) {
 	case "lastYear":
 		last := strconv.Itoa(now.Year() - 1)
 		w.From, w.To = last+"-01-01", last+"-12-31"
-	case "today", "yesterday", "week", "lastWeek", "month", "lastMonth", "custom":
+	case "week", "month", "lastWeek", "lastMonth":
+		var err error
+		w, err = w.calendar(q.date)
+		if err != nil {
+			return w, err
+		}
+		w.To = min(w.To, w.Today)
+	case "today", "yesterday", "custom":
 		period, err := insightPeriod(now, q.period, q.from, q.to)
 		if err != nil {
 			return w, err
@@ -108,7 +118,7 @@ func (q habitReportQuery) window(now time.Time) (habitReportWindow, error) {
 	return w, nil
 }
 
-// 连续页展示整周、整月、整年。先定位到首日再翻页，避免 31 日跨入下下月。
+// 连续页和周月报共用自然周期。先定位到首日再翻页，避免 31 日跨入下下月。
 func (w habitReportWindow) calendar(anchor string) (habitReportWindow, error) {
 	if anchor == "" {
 		anchor = w.Today
@@ -119,14 +129,20 @@ func (w habitReportWindow) calendar(anchor string) (habitReportWindow, error) {
 	d := habitDate(anchor)
 	var years, months, days int
 	switch w.Range {
-	case "week":
+	case "week", "lastWeek":
 		d, days = habitMonday(d), 7
-	case "month":
+	case "month", "lastMonth":
 		d, months = d.AddDate(0, 0, 1-d.Day()), 1
 	case "year":
 		d, years = habitDate(anchor[:4]+"-01-01"), 1
 	default:
 		return w, ErrInvalid
+	}
+	if w.Range == "lastWeek" || w.Range == "lastMonth" {
+		if w.View != "stats" {
+			return w, ErrInvalid
+		}
+		d = d.AddDate(0, -months, -days)
 	}
 	w.From = habitISO(d)
 	w.Prev = habitISO(d.AddDate(-years, -months, -days))
@@ -141,6 +157,14 @@ func (w habitReportWindow) calendar(anchor string) (habitReportWindow, error) {
 	return w, nil
 }
 
+// 周报、月报和完整上期共用同一份记录，向前补齐周期首日所在周以判定周目标归属。
+func (w habitReportWindow) firstWeek() time.Time {
+	if w.View == "stats" && w.Prev != "" {
+		return habitMonday(habitDate(w.Prev))
+	}
+	return habitMonday(habitDate(w.From))
+}
+
 func serveHabitReport(db *sql.DB, r *http.Request) (any, error) {
 	return habitReportAt(db, r, time.Time{})
 }
@@ -150,7 +174,17 @@ func habitReportAt(db *sql.DB, r *http.Request, now time.Time) (habitReportData,
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		return out, ErrNotFound
 	}
-	q, err := parseHabitReport(r.URL.RawQuery)
+	raw := r.URL.RawQuery
+	export := r.URL.Path == "/api/tasks/habit-export"
+	var opts exportOptions
+	if export {
+		var err error
+		raw, opts, err = parseExport(r)
+		if err != nil {
+			return out, err
+		}
+	}
+	q, err := parseHabitReport(raw)
 	if err != nil {
 		return out, err
 	}
@@ -175,13 +209,17 @@ func habitReportAt(db *sql.DB, r *http.Request, now time.Time) (habitReportData,
 		}
 		out.Instance = instance
 		// 统计只需要区间涉及的完整周。连续视图的三项指标以全部历史为准。
-		first := habitMonday(habitDate(out.From))
+		first := out.firstWeek()
 		last := habitMonday(habitDate(out.To)).AddDate(0, 0, 6)
 		period := habitEntryRange{habitISO(first), min(out.Today, habitISO(last))}
 		if q.view == "streak" {
 			period = habitEntryRange{firstHabitGoal, out.Today}
 		}
-		return readHabitData(tx, 0, habitRead{today: out.Today, periods: []habitEntryRange{period}})
+		list, err := readHabitData(tx, 0, habitRead{today: out.Today, periods: []habitEntryRange{period}})
+		if err == nil && export {
+			err = out.loadExport(tx, opts)
+		}
+		return list, err
 	})
 	if err != nil {
 		return out, err

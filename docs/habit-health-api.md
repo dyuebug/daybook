@@ -190,7 +190,7 @@ Go 在事务内先核对请求回执，再校验新请求的版本。相同原�
 
 ## 统计、连续打卡与成就
 
-本阶段增加两个资源，沿用同源、配对、禁止缓存和实例校验。GET 建议携带 `instance`，POST 必须携带。保留旧习惯、日常统计和效率复盘 API。前后端需一起更新。
+沿用同源、配对、禁止缓存和实例校验。GET 建议携带 `instance`，导出和 POST 必须携带。保留旧习惯、日常统计和效率复盘 API。前后端需一起更新。
 
 ### GET /api/tasks/habit-report
 
@@ -200,9 +200,21 @@ Go 在事务内先核对请求回执，再校验新请求的版本。相同原�
 | `view=streak` | `range=week/month/year`，默认年。可用 `date=YYYY-MM-DD` 定位，默认今天。返回完整日历，未来格不参与计算。上期和下期用 `prev` 和 `next`，空值表示无法继续。 |
 | 两视图通用 | 可传 `id` 选择单个习惯或 `category` 选择分类，空分类表示未分类。省略时包含全部未删除习惯，保留归档前的历史。 |
 
-响应包含 `instance, today, timezone, view, range, from, to, options, categoryOptions, summary, items, categories, days`。每个汇总均有 `planned, done, completion, rate`。完成度取各计划期封顶进度的平均值，完全达标率取达标期数占比。两者均为整数百分比，无分母为 null。内层 `settled` 只统计已结算的完整周期，另列 `inProgress` 和 `transition` 的数量。今日看板包含进行中的周目标，其他区间按首个有效计划日归属周目标，读取完整周并以今天为截止。每日趋势取当天贡献。健康趋势复用 `GET /api/health?view=summary&metric=water&from=…&to=…`，与统计页使用相同日期。
+响应包含 `instance, today, timezone, view, range, from, to, options, categoryOptions, summary, items, categories, days`。每个汇总均有 `planned, done, completion, rate`。完成度取各计划期封顶进度的平均值，完全达标率取达标期数占比。两者均为整数百分比，无分母为 null。内层 `settled` 只统计已结算的完整周期，另列 `inProgress` 和 `transition` 的数量。今日看板包含进行中的周目标，其他区间按首个有效计划日归属周目标，读取完整周并以今天为截止。每日趋势取当天贡献。
+
+`view=stats` 的 `range=week/month` 支持 `date=YYYY-MM-DD` 定位历史报告，锚点不能在未来。周、月及上周、上月返回前后周期首日 `prev/next`，无法翻页时为空串。用 `week/month` 和该首日继续查询。`previous` 为完整上期的 `from,to,summary`，超出日期边界时省略。`completionDelta` 为本期完成度减上期完成度的整数百分点，两期缺任一值时为 null。`weekdays` 按周一至周日排列七项，基于未取整的每日贡献按计划数汇总。
 
 连续视图另有 `streak.current/longest/total/unit`，按全部历史计算到今天。翻页只切换日历。单项复用习惯详情的计划日或计划周规则，累计与最长使用当前单位。休息、跳过、暂停不打断连续，尚未结束的计划未达标时不提前断签。全部习惯及分类按全勤日计算，至少一项应执行且全部达标。完整周的周目标仅在周日参与全勤。单项周目标日格显示当日贡献。
+
+### GET /api/health?view=trends
+
+传 `instance,from,to,metric`。区间含首尾，最多 367 天，不允许未来日期、分页或单条 ID。一次读事务返回可见 `metrics`、当前普通指标 `metric` 与 `summary`、系统心情编码 `moodMetric` 及 `mood`。普通指标不可见时回退到首个可见普通指标，没有可用项时省略对应结果。隐藏心情时省略 `mood`。两条曲线复用健康页趋势计算，不返回测量列表、备注及关联习惯详情。
+
+### GET /api/tasks/habit-export
+
+预览沿用统计视图的周期和日期参数，必传 `instance`，不接受 `id`、`category` 或连续视图。响应含同一快照的报告及 `export` 对象。默认无明细，`events=1` 选择有效的手动原件，`metric` 指定一个可见健康指标。选中明细后才能附加 `notes=1`。空列表可省略。实例冲突为 409，重复参数、隐藏指标或明细合计超过 10,000 笔返回 400。
+
+`export.events` 和 `export.measurements` 包含所属日 `date`、名称、动作或指标 `action`、原单位数值 `amount,unit`，按实际情况提供 `habitId,time,at,end,timezone,secondary,note`。时间戳为 Unix 秒，缺失时不推测。排除已撤销事件、已删除习惯的事件和已删除测量。未撤销的旧日汇总、设总量及此前事件保留原动作。导出关联测量需选择相应指标。浏览器只从预览响应中选取允许字段，确认后本机生成文件，排除实例和配对信息。整库备份及恢复仅使用[本地命令](habit-health-guide.md#5-停服备份和恢复)。
 
 ### GET /api/tasks/awards
 

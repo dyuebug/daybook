@@ -1,5 +1,50 @@
 # 习惯与健康阶段进度
 
+## 2026-12-28 · 阶段 6 和 7 报告、成就、导出与恢复
+
+在 `ed15975` 上完善正式统计页，沿用 `#streak`、`#awards`、`#habit-notices` 及其后端规则。没有新增数据库迁移或依赖，仍为任务版本 v9。操作见[使用指南](habit-health-guide.md#周报月报与本机导出)和[停服备份与恢复](habit-health-guide.md#5-停服备份和恢复)，请求字段见[统计接口](habit-health-api.md#统计连续打卡与成就)。
+
+### 实现及变更文件
+
+| 范围 | 文件 | 内容 |
+| --- | --- | --- |
+| 统计 | `backend/internal/tasks/{habit_report.go,habit_report_data.go,http.go,habit_export.go}` | 共用计划期判定，增加周月历史锚点、完整上期对比、星期分布及同快照导出预览。 |
+| 趋势 | `backend/internal/records/{health_http.go,health_summary.go}` | 同一读事务加载可见健康指标和五级心情的区间结果，复用健康页算法，省去明细和备注。 |
+| 正式页面 | `frontend/pages/habit-report/{page.js,summary.js,report.css,export.js,export-data.js}`、`frontend/habit-sw.js` | 周月翻页、差值、健康和心情双图。预览确认后在本机生成 CSV 或 JSON。仅缓存公开静态资源，版本 3。 |
+| 数据保护 | `cmd/daybook-backup/{main.go,files.go,inspect.go}` | 停服整目录备份、清单验证、只向新目录恢复。数据库检查只在临时副本上运行。 |
+| 自动验证 | `backend/habit_recompute_test.go`、`backend/internal/tasks/{habit_report_test.go,habit_export_test.go}`、`backend/internal/records/health_summary_test.go`、`backend/internal/storage/backup_cli_test.go`、`tools/habit-export.test.mjs`、`tools/habit-export-smoke.cjs` | 单元测试、HTTP 重算、旧库和 WAL 恢复、双标签页、下载及恢复后重启。 |
+| 文档 | `docs/habit-health-{api,data-model,guide,progress,refactor-plan}.md` | 接口、使用步骤、数据边界、进度和演练证据。 |
+
+### 历史改动逐步核对
+
+在两个独立测试中分别用手动事件及关联饮水原件，计划日期为 2024-12-30 至 2025-01-01，每天 500 mL。下表仅修改 12 月 31 日。检查首页 168 格、闰年 366 格、单项与全勤、分类、每日、周月及次月的上期对比、原件导出、勋章与角标。
+
+| 操作 | 周完成度 | 周达标率 | 12 月完成度 | 当前连续 / 最长 / 累计 |
+| --- | --- | --- | --- | --- |
+| 首尾达标后补齐中间日 | 100% | 100% | 100% | 3 / 3 / 3 |
+| 500 改为 250 mL | 83% | 67% | 75% | 1 / 1 / 2 |
+| 修正为 500 mL | 100% | 100% | 100% | 3 / 3 / 3 |
+| 撤销手动事件或删除关联测量 | 67% | 67% | 50% | 1 / 1 / 2 |
+| 补录或恢复原件 | 100% | 100% | 100% | 3 / 3 / 3 |
+
+连续 2、3 期的勋章失效后隐藏，再获得时 ID 不变并保持已读。重放旧的全部已读没有误读新成就。每步重放写请求后只保留应有数量的有效原件，关联记录没有产生额外手动事件。另一组阅读记录从 10 页改为 5 页再撤销，上周完成度 14% → 7% → 0%，上月 50% → 25% → 0%。
+
+### 本轮验证
+
+仅使用临时 SQLite、回环随机端口和合成数据。目录相对于本机 `artifacts/`。`habit-phase67-1798469464442` 中用 `go build -buildvcs=false` 分别构建项目根程序 `daybook.exe` 与 `./cmd/daybook-backup` 的 `backup.exe`。日志和截图留在本地，未提交。
+
+| 执行项 | 结果及证据 |
+| --- | --- |
+| `go test -count=1 ./...`、`go vet ./...`、`node --test tools/*.test.mjs` | 退出码均为 0，Node 142 项通过、0 跳过。日志 `check0.log` 至 `check2.log`。另对历史重算执行三轮，对导出明细 10,000 与 10,001 笔、隐藏和无可见指标、错误实例、备注许可及 CSV 转义做定向检查。 |
+| `habit-report-smoke.cjs` | `habit-report-3wLyv5`。8 种预设、自定义、分类和单项、跨年、周月年日历、勋章条件与去重、全部及单条已读、撤销断签及再次达标。 |
+| `node tools/habit-export-smoke.cjs <daybook.exe> <backup.exe>` | `habit-export-3vq0H7`。实际下载默认 JSON 和含备注 CSV。修改选项、断网重连和跨标签历史修改会清除旧预览。昨天心情从 4 改 1 后，不整页重载，图点、平均值和新 JSON 同步。报告、导出、趋势及勋章响应均有 `no-store`。 |
+| `TestDaybookBackupCLI` 和正式程序复验 | 临时 v7、v8、v9，覆盖 WAL 未写回、附件、配对、已读、损坏和覆盖拒绝。正式程序停服创建快照，在新目录恢复后重启，API 对比周月报、年历及连续、勋章和提醒、健康及心情趋势、事件与测量明细全部一致。恢复副本追加 250 mL 后再启动仍读取 500 mL。原备份再次验证成功。 |
+| 其余 6 组浏览器回归 | `mobile-after-aQ5Sxx`、`habit-compat-v4KtaX`、`habit-home-WWR4Ux`、`habit-offline-BDLjJP`、`health-integration-Dsbtr3`、`habit-mood-timer-qQMviy`。移动布局和主题、旧入口、首页、离线重放、健康联动、心情及计时均通过。统计首次载入分别请求一次报告、角标、趋势。离线饮水重放仍为两笔共 500 mL。 |
+
+首次正式恢复演练在 Windows 发布目录时一次出现拒绝访问。同一快照另选六个全新路径均成功，未确定具体占用进程。已在 Windows 权限错误时对发布步骤最多重试五次，每次先检查目标未出现。修改后完整演练多次成功。实看 360、390、412 px 的 Edge 手机视口，调整小屏预览换行、深色显示与历史周期选中状态。
+
+**边界**　整库备份是可信本地明文目录，必须先停服，不包含浏览器草稿或待同步队列。导出每次可选择一个健康指标，明细合计上限 10,000 笔。没有使用真实个人库、真实外发渠道或 Android 真机，未做生产切换、断电演练或大规模压力测试。
+
 ## 2026-12-28 · 阶段 4 和 5 今日、健康、心情与计时
 
 在 `0436a0b` 上继续完善正式页面 `/#habit` 和 `/#health`，复用现有 Go 统计与阶段 3 的离线写入协议。未引入依赖、独立演示页或新的流水表。操作入口见[使用指南](habit-health-guide.md#今日卡片心情和计时)，数据边界见[数据模型](habit-health-data-model.md)和[API](habit-health-api.md)。

@@ -140,7 +140,8 @@ func healthGet(tx *sql.Tx, raw, instance string, now time.Time) (any, error) {
 		return nil, tasks.ErrConflict
 	}
 	summary := p.Get("view") == "summary"
-	if p.Has("view") && (!summary || p.Has("id")) {
+	trends := p.Get("view") == "trends"
+	if p.Has("view") && ((!summary && !trends) || p.Has("id")) {
 		return nil, tasks.ErrInvalid
 	}
 	today := now.Format(time.DateOnly)
@@ -164,20 +165,20 @@ func healthGet(tx *sql.Tx, raw, instance string, now time.Time) (any, error) {
 		where, args = "r.id=?", []any{id}
 	}
 	code := p.Get("metric")
+	if code != "" && !healthCode.MatchString(code) {
+		return nil, tasks.ErrInvalid
+	}
+	if trends {
+		if p.Has("offset") || to > today {
+			return nil, tasks.ErrInvalid
+		}
+		return reportTrends(tx, instance, from, to, code)
+	}
 	if summary && code == "" {
 		code = "water"
 	}
-	if metric := code; metric != "" {
-		if !healthCode.MatchString(metric) {
-			return nil, tasks.ErrInvalid
-		}
-		if metric == "distance" || metric == "kcal" {
-			// 旧版运动表单省略的距离、消耗都存成 0，不能算作一次测量。
-			where += " AND r." + metric + ">0"
-			metric = "sport"
-		}
-		where += " AND d.metric=?"
-		args = append(args, metric)
+	if code != "" {
+		where, args = filterMetric(code, where, args)
 	}
 	var offset int
 	if p.Has("offset") {

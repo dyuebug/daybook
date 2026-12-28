@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http/httptest"
+	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -13,7 +15,12 @@ import (
 
 func testHabitReport(t *testing.T, db *sql.DB, now time.Time, query string) habitReportData {
 	t.Helper()
-	request := httptest.NewRequest("GET", "/api/tasks/habit-report?"+query, nil)
+	return testReportResponse(t, db, now, "/api/tasks/habit-report?"+query)
+}
+
+func testReportResponse(t *testing.T, db *sql.DB, now time.Time, path string) habitReportData {
+	t.Helper()
+	request := httptest.NewRequest("GET", path, nil)
 	out, err := habitReportAt(db, request, now)
 	alertCheck(t, err)
 	raw, err := json.Marshal(out)
@@ -64,7 +71,9 @@ func TestHabitReportWindows(t *testing.T) {
 	}
 	for _, query := range []string{"range=unknown", "range=year&date=2024-01-01", "view=stats&from=2024-01-01", "view=streak&range=custom",
 		"range=today&range=month", "range=custom&from=2023-12-30&to=2024-12-31", "range=custom&from=2024-01-01&to=2025-01-01",
-		"view=streak&date=2024-02-30", "id=-1", "view=streak&date=2025-01-01", "x=1"} {
+		"view=streak&date=2024-02-30", "id=-1", "view=streak&date=2025-01-01", "x=1",
+		"range=week&date=2025-01-01", "range=month&date=2024-02-30", "range=lastWeek&date=2024-12-25",
+		"range=week&date=2024-12-25&from=2024-12-23", "view=streak&range=lastMonth"} {
 		if _, err := habitReportAt(db, httptest.NewRequest("GET", "/?"+query, nil), now); !errors.Is(err, ErrInvalid) {
 			t.Fatalf("%s => %v", query, err)
 		}
@@ -73,6 +82,98 @@ func TestHabitReportWindows(t *testing.T) {
 		if _, err := habitReportAt(db, httptest.NewRequest("GET", "/?"+query, nil), now); !errors.Is(err, want) {
 			t.Fatalf("%s => %v", query, err)
 		}
+	}
+}
+
+func TestHabitReportPeriodNavigation(t *testing.T) {
+	db := openAlertDB(t, ":memory:")
+	alertCheck(t, SetTimezone(db, "America/New_York"))
+	now := time.Date(2025, 1, 1, 3, 0, 0, 0, time.UTC)
+	for query, want := range map[string][4]string{
+		"range=week":                  {"2024-12-30", "2024-12-31", "2024-12-23", ""},
+		"range=month":                 {"2024-12-01", "2024-12-31", "2024-11-01", ""},
+		"range=lastWeek":              {"2024-12-23", "2024-12-29", "2024-12-16", "2024-12-30"},
+		"range=lastMonth":             {"2024-11-01", "2024-11-30", "2024-10-01", "2024-12-01"},
+		"range=month&date=2024-02-29": {"2024-02-01", "2024-02-29", "2024-01-01", "2024-03-01"},
+		"range=week&date=2024-03-10":  {"2024-03-04", "2024-03-10", "2024-02-26", "2024-03-11"},
+		"range=week&date=1900-01-01":  {"1900-01-01", "1900-01-07", "", "1900-01-08"},
+	} {
+		r := testHabitReport(t, db, now, query)
+		if [4]string{r.From, r.To, r.Prev, r.Next} != want || r.CompletionDelta != nil {
+			t.Fatal(query, r.habitReportWindow, r.CompletionDelta)
+		}
+		if (r.Previous == nil) != (r.Prev == "") || r.Previous != nil && r.Previous.From != r.Prev {
+			t.Fatal(query, r.Previous)
+		}
+	}
+}
+
+func TestHabitReportPeriodEdits(t *testing.T) {
+	db := openAlertDB(t, filepath.Join(t.TempDir(), "daybook.db"))
+	alertCheck(t, SetTimezone(db, "UTC"))
+	now := habitDate("2025-01-07")
+	h := newHabit(t, db, now, habitDef{Name: "阅读", Icon: "book-open", StartDate: "2024-12-30", Category: "学习",
+		Goal: habitGoal{Kind: "quantity", Target: 10, Unit: "页"}})
+	day := "2024-12-31"
+	h = habitHit(t, db, now, h, day, 10)
+	h = habitHit(t, db, now, h, "2025-01-06", 10)
+	newHabit(t, db, now, habitDef{Name: "散步", Icon: "leaf", StartDate: day, Goal: habitGoal{Kind: "daily", Target: 1}})
+	check := func(week, month int, pages float64) {
+		t.Helper()
+		for period, previous := range map[string]int{"week": week, "month": month} {
+			r := testHabitReport(t, db, now, "range="+period+"&category=学习")
+			p := r.Previous
+			if p == nil || p.Summary.Completion == nil || *p.Summary.Completion != previous || r.CompletionDelta == nil ||
+				*r.CompletionDelta != *r.Summary.Completion-previous || len(r.Items) != 1 || r.Summary.Done != 1 {
+				t.Fatal(period, r.Summary, p, r.CompletionDelta)
+			}
+			past := testHabitReport(t, db, now, fmt.Sprintf("range=%s&date=%s&id=%d", period, day, h.ID))
+			custom := testHabitReport(t, db, now, "range=custom&from="+p.From+"&to="+p.To+"&category=学习")
+			if past.From != p.From || past.To != p.To || past.Next != r.From || past.CompletionDelta != nil ||
+				!reflect.DeepEqual(p.Summary, past.Summary) || !reflect.DeepEqual(p.Summary, custom.Summary) {
+				t.Fatal(period, p, past.Summary, custom.Summary)
+			}
+			query := "range=" + period + "&date=" + day
+			all := testHabitReport(t, db, now, query)
+			path := "/api/tasks/habit-export?" + query + "&instance=" + all.Instance + "&events=1"
+			exported := testReportResponse(t, db, now, path)
+			if exported.Export == nil || !reflect.DeepEqual(exported.Summary, all.Summary) {
+				t.Fatal(period, exported.Export, exported.Summary, all.Summary)
+			}
+			events := exported.Export.Events
+			if pages == 0 && len(events) != 0 || pages > 0 && (len(events) != 1 || events[0].Date != day || events[0].Amount != pages) {
+				t.Fatal(period, pages, events)
+			}
+		}
+	}
+	check(14, 50, 10)
+	event := habitHomeGet(t, db, now, fmt.Sprintf("&id=%d&date=%s", h.ID, day)).Events[0]
+	amount := 5.0
+	req := habitRequest{ID: h.ID, Version: h.Version, Date: day, Action: "editEvent", EventID: event.ID, Amount: &amount, RequestID: "correct"}
+	habitCall(t, db, now, req, nil)
+	check(7, 25, 5)
+	req.Version, req.Action, req.RequestID, req.Amount = req.Version+1, "revokeEvent", "cancel", nil
+	habitCall(t, db, now, req, nil)
+	check(0, 0, 0)
+}
+
+func TestHabitReportWeekdays(t *testing.T) {
+	db := openAlertDB(t, ":memory:")
+	alertCheck(t, SetTimezone(db, "UTC"))
+	now := habitDate("2025-01-13")
+	h := newHabit(t, db, now, habitDef{Name: "阅读", Icon: "book-open", StartDate: "2025-01-06",
+		Goal: habitGoal{Kind: "weekdays", Weekdays: []int{1}, Target: 3}})
+	habitHit(t, db, now, h, "2025-01-06", 1)
+	walk := newHabit(t, db, now, habitDef{Name: "散步", Icon: "leaf", StartDate: "2025-01-13", Goal: habitGoal{Kind: "daily", Target: 1}})
+	habitHit(t, db, now, walk, "2025-01-13", 1)
+	r := testHabitReport(t, db, now, "range=month")
+	// 两个周一分别有 1 项和 2 项计划，按原始贡献 (1/3 + 0 + 1) / 3 计算。
+	if len(r.Weekdays) != 7 || r.Weekdays[0].Planned != 3 || r.Weekdays[0].Done != 1 ||
+		*r.Weekdays[0].Completion != 44 || *r.Weekdays[0].Rate != 33 || r.Weekdays[1].Completion != nil {
+		t.Fatal(r.Weekdays)
+	}
+	if streak := testHabitReport(t, db, now, "view=streak&range=week"); streak.Weekdays != nil {
+		t.Fatal(streak.Weekdays)
 	}
 }
 
@@ -171,6 +272,11 @@ func TestHabitReportWeekly(t *testing.T) {
 	month := testHabitReport(t, db, now, "range=month")
 	if month.Summary.Planned != 1 || *month.Summary.Completion != 50 || *month.Days[0].Completion != 100 || *month.Days[1].Completion != 0 {
 		t.Fatal(month)
+	}
+	// 1 月 1 日的周贡献只归入 12 月 30 日开始的周，不能在月报中重复计入。
+	if p := month.Previous; p == nil || p.Summary.Planned != 2 || p.Summary.Done != 1 ||
+		p.Summary.Settled.Transition != 1 || *p.Summary.Completion != 50 || *month.CompletionDelta != 0 {
+		t.Fatal(p)
 	}
 	today := testHabitReport(t, db, now, "range=today")
 	if *today.Summary.Completion != 50 || today.Summary.Planned != 1 || today.Summary.Settled.InProgress != 1 || *today.Days[0].Completion != 0 {

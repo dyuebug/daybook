@@ -9,6 +9,33 @@ import (
 	"daybook/backend/internal/testutil"
 )
 
+func TestHealthReportTrends(t *testing.T) {
+	a := newHealthAPI(t)
+	const path = "/api/health?view=trends"
+	for _, query := range []string{"&id=1", "&offset=0", "&metric=%20", "&from=2023-01-01&to=2024-01-03", "&view=summary"} {
+		a.call(400, path+query, "")
+	}
+	a.call(409, path+"&instance=other", "")
+	a.post(200, "water", `"action":"drink","amount":250,"date":"2024-02-29"`)
+	got := a.call(200, path+"&from=2024-02-29&metric=water", "")
+	if got.Metric != "water" || got.Summary.Count != 1 || *got.Summary.Latest != 250 || got.Items != nil || got.Overview != nil {
+		t.Fatal(got)
+	}
+	if _, err := a.db.Exec("UPDATE health_metrics SET hidden=1 WHERE code!='weight'"); err != nil {
+		t.Fatal(err)
+	}
+	got = a.call(200, path+"&metric=water", "")
+	if got.Metric != "weight" || len(got.Metrics) != 1 || got.Metrics[0].Version == 0 || got.Summary.Count != 0 {
+		t.Fatal(got)
+	}
+	if _, err := a.db.Exec("UPDATE health_metrics SET hidden=1"); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.call(200, path, ""); got.Metric != "" || len(got.Metrics) != 0 || got.Summary.Latest != nil {
+		t.Fatal(got)
+	}
+}
+
 func TestHealthSummaryReadings(t *testing.T) {
 	a := newHealthAPI(t)
 	const path = "/api/health?view=summary"

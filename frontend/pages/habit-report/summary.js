@@ -19,14 +19,37 @@ function ring(n,label='') {
     <b>${percent(n)}</b>${label?'<small>'+label+'</small>':''}</span>`
 }
 
-function summaryCard({from,to,range,summary:s,today}) {
+function comparison({previous,completionDelta:delta,to,today}) {
+  if (!previous) return ''
+  const change=delta==null?'暂无可比数据':delta===0?'与上期持平':(delta>0?'上升 ':'下降 ')+Math.abs(delta)+' 个百分点'
+  return `<div class="hr-compare"><div>上期完成度 ${percent(previous.summary.completion)} <b>${change}</b></div>
+    <small>${to===today?'本期截至今天 · ':''}上期 ${previous.from} 至 ${previous.to}</small></div>`
+}
+
+function reportTools({range,prev,next}) {
+  const period={week:'week',lastWeek:'week',month:'month',lastMonth:'month'}[range]
+  const nav=(key,title,date)=>`<button data-hr="${key}" aria-label="${title}" ${date?'':'disabled'}>${icon('chevron-'+(key==='prev'?'left':'right'),17)}</button>`
+  return `<div class="hr-row hr-tools">
+    <div class="hr-periods">${period?nav('prev','上一期',prev):''}
+      <button data-report="week" aria-pressed="${period==='week'}">周报</button>
+      <button data-report="month" aria-pressed="${period==='month'}">月报</button>
+      ${period?nav('next','下一期',next):''}</div>
+    <button data-hr="export" aria-expanded="false" aria-controls="hr-export">导出</button>
+    </div><div id="hr-export" hidden></div>`
+}
+
+function summaryCard(data) {
+  const {from,to,range,summary:s,today}=data
+  const history=to<today && ['week','month'].includes(range)
+  const title=history?(range==='week'?'历史周报':'历史月报'):ranges[range]
   const settled=s.settled
   const caption=!s.planned?'这段时间没有安排习惯':s.done===s.planned?'全部达标，做得好！':
     s.done?'每次坚持都算数':'从一件小事开始'
-  const options=Object.entries(ranges).map(([key,label])=>`<option value="${key}" ${key===range?'selected':''}>${label}</option>`).join('')
+  const options=(history?`<option selected disabled value="history">${title}</option>`:'')+
+    Object.entries(ranges).map(([key,label])=>`<option value="${key}" ${!history && key===range?'selected':''}>${label}</option>`).join('')
   return `<section class="hr-panel hr-summary">
     <div class="hr-hero"><div>
-      <label class="hr-picker">${icon('calendar-days',16)}<span>${ranges[range]}</span>${icon('chevron-down',14)}
+      <label class="hr-picker">${icon('calendar-days',16)}<span>${title}</span>${icon('chevron-down',14)}
         <select data-hr-range aria-label="统计周期">${options}</select></label>
       <h2>${caption}</h2>
       <span>${from}${from===to?'':' 至 '+to}</span>
@@ -35,10 +58,12 @@ function summaryCard({from,to,range,summary:s,today}) {
       <label>开始日期<input type="date" required name="from" min="1900-01-01" max="${today}" value="${from}"></label>
       <label>结束日期<input type="date" required name="to" min="1900-01-01" max="${today}" value="${to}"></label>
       <button type="submit" class="soft">查询</button></form>
+    ${reportTools(data)}
     <div class="hr-totals">
       <div><b>${s.done}</b>已达标</div><div><b>${s.planned}</b>计划期数</div>
       <div><b>${percent(s.rate)}</b>完全达标率</div>
     </div>
+    ${comparison(data)}
     <details class="hr-method"><summary>${icon('circle-help',14)} 统计说明与已结算进度</summary>
       <p>总体完成度取每个计划期完成度的平均值，单期最高计 100%。完全达标率只计算达标的计划期。每日目标按天、每周目标按周统计。</p>
       <p>周目标归入首个有效计划日所在的区间。选择今天可查看本周实时进度。</p>
@@ -72,21 +97,37 @@ function daily(days) {
     <small>每日按当天贡献展示。周目标的达标情况见各习惯统计。</small>`
 }
 
+function weekdays(values) {
+  return `<section class="hr-panel"><h2>星期分布</h2><div class="hr-weekdays">${values.map((d,i)=>
+    `<div><small>周${'一二三四五六日'[i]}</small><b>${percent(d.completion)}</b>
+      <div class="hr-track"><i style="width:${d.completion??0}%"></i></div></div>`).join('')}</div>
+    <small>按计划日贡献统计，横线表示无计划。</small></section>`
+}
+
 export function summary(data) {
   return `${summaryCard(data)}
     <div class="hr-columns">
       <section class="hr-panel"><h2>各习惯完成度</h2>
         ${data.items.map(habit).join('')||'<p class="hr-empty">还没有习惯，<a href="#habit">去添加一个</a></p>'}</section>
       <div><section class="hr-panel"><h2>每日完成趋势</h2>${daily(data.days)}</section>
+        ${weekdays(data.weekdays)}
         <section class="hr-panel"><h2>分类统计</h2>
           ${data.categories.map(category).join('')||'<p class="hr-empty">暂无分类数据</p>'}</section></div>
     </div>
-    <section class="hr-panel hr-health" aria-label="健康数据趋势"></section>`
+    <section class="hr-panel hr-health" aria-label="健康数据趋势"></section>
+    <section class="hr-panel hr-mood" aria-label="心情趋势" hidden></section>`
+}
+
+export function moodChart(data) {
+  if (!data.mood) return ''
+  const m=data.metrics.find(v=>v.code===data.moodMetric)
+  return `<h2>心情趋势</h2>${trend({...data,summary:data.mood},m)}
+    <a class="hr-open" href="#health/${esc(m.code)}">查看心情记录 ${icon('arrow-up-right',15)}</a>`
 }
 
 export function healthChart(data) {
-  const visible=data.metrics.filter(m=>!m.hidden)
-  if (!visible.length) return '<h2>健康趋势</h2><a href="#health">所有指标已隐藏，前往健康管理</a>'
+  const visible=data.metrics.filter(m=>m.code!==data.moodMetric)
+  if (!visible.length) return '<h2>健康趋势</h2><a href="#health">暂无可见健康指标，前往健康管理</a>'
   const m=visible.find(m=>m.code===data.metric)
   const options=visible.map(v=>`<option value="${esc(v.code)}" ${v===m?'selected':''}>${esc(v.name)}</option>`).join('')
   return `<div class="hr-row"><h2>健康趋势</h2>

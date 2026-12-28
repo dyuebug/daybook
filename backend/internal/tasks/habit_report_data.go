@@ -11,10 +11,20 @@ type habitReportData struct {
 	Options         []reportOption `json:"options"`
 	CategoryOptions []string       `json:"categoryOptions"`
 	Summary         reportScore    `json:"summary"`
+	Previous        *reportPeriod  `json:"previous,omitempty"`
+	CompletionDelta *int           `json:"completionDelta"`
 	Items           []reportItem   `json:"items"`
 	Categories      []reportGroup  `json:"categories"`
 	Days            []reportCell   `json:"days"`
+	Weekdays        []reportRate   `json:"weekdays,omitempty"`
 	Streak          *reportStreak  `json:"streak,omitempty"`
+	Export          *reportExport  `json:"export,omitempty"`
+}
+
+type reportPeriod struct {
+	From    string      `json:"from"`
+	To      string      `json:"to"`
+	Summary reportScore `json:"summary"`
 }
 
 type reportOption struct {
@@ -151,8 +161,13 @@ func (out *habitReportData) populate(ctx context.Context, list []*habit, q habit
 	out.Categories = []reportGroup{}
 	if q.view == "streak" {
 		out.Streak = &reportStreak{Unit: "天"}
+	} else {
+		out.Weekdays = make([]reportRate, 7)
+		if out.Prev != "" {
+			out.Previous = &reportPeriod{From: out.Prev, To: habitISO(habitDate(out.From).AddDate(0, 0, -1))}
+		}
 	}
-	first, last := habitISO(habitMonday(habitDate(out.From))), out.To
+	first, last := habitISO(out.firstWeek()), out.To
 	single := q.id != 0
 	var selected []*habit
 	groups := map[string]int{}
@@ -190,6 +205,16 @@ func (out *habitReportData) populate(ctx context.Context, list []*habit, q habit
 		return err
 	}
 	out.Summary.finish()
+	for i := range out.Weekdays {
+		out.Weekdays[i].finish()
+	}
+	if prev := out.Previous; prev != nil {
+		prev.Summary.finish()
+		if a, b := out.Summary.Completion, prev.Summary.Completion; a != nil && b != nil {
+			delta := *a - *b
+			out.CompletionDelta = &delta
+		}
+	}
 	for i := range out.Items {
 		it := &out.Items[i]
 		it.finish()
@@ -217,6 +242,7 @@ func (out *habitReportData) scan(ctx context.Context, selected []*habit, groups 
 			cell.State = "future"
 		}
 		inRange := day >= out.From && day <= out.To
+		inPrevious := out.Previous != nil && day >= out.Previous.From && day <= out.Previous.To
 		var fullDay habitScore
 		for i, h := range selected {
 			if !inRange && (day < h.StartDate || h.EndDate != "" && day > h.EndDate) {
@@ -241,12 +267,21 @@ func (out *habitReportData) scan(ctx context.Context, selected []*habit, groups 
 			}
 			if inRange && !(out.Range == "today" && h.Archived) {
 				out.include(d, i, groups[h.Category])
+			} else if inPrevious {
+				out.Previous.Summary.include(d)
 			}
 		}
 		if fullDay.Planned > 0 {
 			out.Streak.include(fullDay.Done == fullDay.Planned, day < out.Today)
 		}
 		if inRange {
+			// 周一至周日分别累计每日原始贡献，避免对已取整的日百分比再次平均。
+			if out.Weekdays != nil {
+				weekday := &out.Weekdays[habitWeekday(t)-1]
+				weekday.Planned += cell.Planned
+				weekday.Done += cell.Done
+				weekday.sum += cell.sum
+			}
 			cell.finish(single)
 			out.Days = append(out.Days, cell)
 		}

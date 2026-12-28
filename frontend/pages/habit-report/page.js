@@ -6,7 +6,8 @@ import { requestId } from '../tasks/drafts.js'
 import { healthRequest } from '../tasks/habit-measurements.js'
 import { selectPoint } from '../health/trend.js'
 import { reportNav, badgeReader, setBadge } from './nav.js'
-import { summary, healthChart } from './summary.js'
+import { summary, healthChart, moodChart } from './summary.js'
+import { reportExporter } from './export.js'
 import { calendar, dayDetail } from './calendar.js'
 import { awards, notices } from './awards.js'
 
@@ -25,6 +26,7 @@ export function mountReport(view,page) {
   const root=view.querySelector('#habit-report')
   const content=root.querySelector('.hr-content'), status=root.querySelector('.hr-status')
   const readBadge=badgeReader(root,signal)
+  const exporter=stats?reportExporter(root,signal,errorText):null
   let query={range:stats?'week':'year'}, filter='all', selected='', metric='water'
   let data, loading, chart, pending, writing, changed, editingRange, lastHTML, onlyUnread=false
   let applied, retrySelection
@@ -43,20 +45,21 @@ export function mountReport(view,page) {
     chart?.abort()
     const ctl=chart=new AbortController()
     const {from,to}=data
+    const mood=root.querySelector('.hr-mood')
     slot.setAttribute('aria-busy','true')
-    if (!slot.children.length) slot.textContent='正在读取健康趋势…'
+    slot.textContent='正在读取健康趋势…'
+    mood.hidden=true
     try {
-      const params=new URLSearchParams({instance,view:'summary',metric,from,to})
+      const params=new URLSearchParams({instance,view:'trends',metric,from,to})
       const out=check(await healthRequest('health?'+params,undefined,ctl.signal))
-      if (signal.aborted || ctl!==chart) return
-      const first=out.metrics.find(m=>!m.hidden)
-      if (first && !out.metrics.some(m=>m.code===metric && !m.hidden)) {
-        metric=first.code
-        return health()
-      }
+      if (signal.aborted || ctl!==chart || ctl.signal.aborted) return
+      metric=out.metric||'water'
       slot.innerHTML=healthChart(out)
+      mood.innerHTML=moodChart(out)
+      mood.hidden=!out.mood
+      exporter.metrics=out.metrics
     } catch(e) {
-      if (ctl===chart && !signal.aborted) slot.innerHTML=esc(errorText(e))+retryButton('health')
+      if (ctl===chart && !signal.aborted && !ctl.signal.aborted) slot.innerHTML=esc(errorText(e))+retryButton('health')
     } finally {
       if (ctl===chart) {
         chart=null
@@ -67,25 +70,31 @@ export function mountReport(view,page) {
 
   function render() {
     if (!report) setBadge(root,data.unread)
+    const picker=stats && content.querySelector('[data-hr-range]')
     const markup=stats?summary(data):streak?calendar(data,filter,selected):inbox?notices(data,onlyUnread):awards(data)
-    if (markup!==lastHTML || editingRange || (stats && content.querySelector('[data-hr-range]')?.value!==data.range)
+    if (markup!==lastHTML || editingRange || (picker && picker.value!==picker.querySelector('option[selected]')?.value)
         || (streak && content.querySelector('[data-hr-filter]')?.value!==filter)) {
       content.innerHTML=lastHTML=markup
       const bars=content.querySelector('.hr-bars')
       if (bars) bars.scrollLeft=bars.scrollWidth
     }
     editingRange=false
-    if (stats) return health()
+    if (stats) {
+      exporter.metrics=[]
+      return health()
+    }
   }
 
   async function load(body,refreshBadge=false) {
     if (writing || signal.aborted) return
     loading?.abort()
-    chart?.abort()
+    exporter?.close()
     const ctl=loading=new AbortController()
     retrySelection=null
     writing=!!body
     content.setAttribute('aria-busy','true')
+    const download=content.querySelector('[data-hr=export]')
+    if (download) download.disabled=true
     note(body?'正在标记已读…':data?'':'正在读取…')
     try {
       const params=new URLSearchParams({instance,...query})
@@ -115,7 +124,7 @@ export function mountReport(view,page) {
         filter=applied.filter
         query=applied.query
         const picker=content.querySelector('[data-hr-range],[data-hr-filter]')
-        if (picker) picker.value=stats?data.range:filter
+        if (picker) picker.value=stats?(picker.querySelector('option[selected]')?.value||data.range):filter
         note(errorText(e)+'。仍显示上次读取的结果。',true)
       } else note(pending?'已读状态待确认，请重试。':errorText(e),true)
     } finally {
@@ -123,6 +132,8 @@ export function mountReport(view,page) {
         loading=null
         writing=false
         content.removeAttribute('aria-busy')
+        const exportButton=content.querySelector('[data-hr=export]')
+        if (exportButton) exportButton.disabled=false
         if (changed && !pending && !editingRange) refresh()
       }
     }
@@ -140,6 +151,7 @@ export function mountReport(view,page) {
     const el=e.target
     if (el.matches('[data-hr-range]')) {
       if (el.value==='custom') {
+        exporter.close()
         loading?.abort()
         note()
         editingRange=true
@@ -164,7 +176,10 @@ export function mountReport(view,page) {
     }
   })
   root.addEventListener('input',e=>{
-    if (e.target.form?.id==='hr-custom') editingRange=true
+    if (e.target.form?.id==='hr-custom') {
+      exporter.close()
+      editingRange=true
+    }
   })
   root.addEventListener('submit',e=>{
     e.preventDefault()
@@ -187,6 +202,16 @@ export function mountReport(view,page) {
     }
     if (hr==='health') return health()
     if (!data || pending) return
+    if (stats && hr==='export') {
+      if (loading) return
+      if (editingRange) return note('请先查询所选日期，再导出报告')
+      return exporter.toggle(data,applied.query)
+    }
+    if (stats && (el.dataset.report || hr==='prev' || hr==='next')) {
+      const range=el.dataset.report || (['week','lastWeek'].includes(data.range)?'week':'month')
+      query=el.dataset.report?{range}:{range,date:data[hr]}
+      return load()
+    }
     if (point!=null || step) return selectPoint(el,Number(step||0))
     if (bar) {
       content.querySelector('.hr-day-text').textContent=el.title

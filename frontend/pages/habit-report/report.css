@@ -79,8 +79,25 @@
 .hr-column[data-state=failed] i,.hr-column[data-state=unrecorded] i { min-height:3px; background:var(--hr-red); }
 .hr-day-text { font-size:13px; color:var(--ink); margin:12px 0 7px; }
 .hr-day-text a { display:flex; align-items:center; width:fit-content; min-height:44px; }
-.hr-health .hr-open { margin:8px 0 -8px; }
-.hr-health .hp-stats b { font-size:16px; }
+:is(.hr-health,.hr-mood) .hr-open { margin:8px 0 -8px; }
+:is(.hr-health,.hr-mood) .hp-stats b { font-size:16px; }
+.hr-tools { padding:12px 5% 0; gap:4px; }
+.hr-tools .hr-periods { display:grid; grid-auto-flow:column; grid-auto-columns:1fr; }
+.hr-tools .hr-periods button { min-width:44px; border-radius:10px; font-size:14px; }
+.hr-tools [data-hr=export] { min-height:44px; min-width:48px; color:var(--green); font-weight:600; }
+.hr-compare { margin:0 5% 14px; font-size:14px; }
+.hr-compare div { display:flex; justify-content:space-between; flex-wrap:wrap; margin-bottom:4px; }
+.hr-compare b { color:var(--green); }
+.hr-weekdays { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:4px; margin:16px 0; text-align:center; }
+.hr-weekdays b { display:block; margin-top:6px; font-size:clamp(12px,3.4vw,15px); }
+#hr-export { margin:12px 5% 0; padding:12px; border-radius:14px; background:var(--canvas); }
+#hr-export label { display:flex; align-items:center; gap:8px; margin:0; min-height:44px; font-size:14px; }
+#hr-export label:has(select) { justify-content:space-between; }
+#hr-export select { max-width:58%; text-overflow:ellipsis; font-size:16px; }
+#hr-export input { width:18px; height:18px; accent-color:var(--green); }
+#hr-export p:not(:empty) { margin:8px 0; line-height:1.6; text-wrap:balance; }
+#hr-export [role=status] { display:flex; gap:2px 10px; flex-wrap:wrap; }
+#hr-export [data-preview] { width:100%; background:var(--green); color:var(--paper); }
 .hr-streak .hr-totals { padding:18px 0 9px; }
 .hr-streak .hr-totals div:first-child b { color:var(--green); }
 .hr-periods { background:var(--canvas); border-radius:12px; padding:3px; }

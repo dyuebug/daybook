@@ -88,7 +88,7 @@ func route(path string) (string, int64, error) {
 	if path == "/api/tasks/focus" {
 		return "focus", 0, nil
 	}
-	if path == "/api/tasks/habit-report" {
+	if path == "/api/tasks/habit-report" || path == "/api/tasks/habit-export" {
 		return "habit-report", 0, nil
 	}
 	if path == "/api/tasks/awards" {

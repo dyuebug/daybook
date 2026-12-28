@@ -1,0 +1,128 @@
+package main
+
+import (
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+
+	_ "modernc.org/sqlite"
+)
+
+type inspection struct {
+	Version       int
+	SummarySHA256 string
+}
+
+// SQLite 打开 WAL 时可能重建共享内存，关闭时可能写回主库。只打开校验专用副本。
+func inspect(dir string) (inspection, error) {
+	var summary inspection
+	tmp, err := os.MkdirTemp("", "daybook-check-")
+	if err != nil {
+		return summary, err
+	}
+	defer os.RemoveAll(tmp)
+	if err = stageSQLite(dir, tmp); err != nil {
+		return summary, err
+	}
+	db, err := sql.Open("sqlite", filepath.Join(tmp, "daybook.db"))
+	if err != nil {
+		return summary, err
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	var status string
+	if err = db.QueryRow("PRAGMA integrity_check").Scan(&status); err != nil || status != "ok" {
+		return summary, errors.New("SQLite 完整性校验失败")
+	}
+	var valid bool
+	if err = db.QueryRow("SELECT NOT EXISTS(SELECT 1 FROM pragma_foreign_key_check)").Scan(&valid); err != nil || !valid {
+		return summary, errors.New("SQLite 外键校验失败")
+	}
+	err = db.QueryRow(`SELECT max(version),
+        min(version)=1 AND count(*)=max(version)
+        AND EXISTS(SELECT 1 FROM prefs WHERE key='tasks.instance' AND length(value)=32)
+        AND EXISTS(SELECT 1 FROM prefs WHERE key='pair' AND value!='')
+        FROM task_migrations`).Scan(&summary.Version, &valid)
+	if err != nil || !valid || summary.Version < 7 || summary.Version > 9 {
+		return summary, errors.New("仅支持任务数据库 v7 至 v9，请核对迁移序列、实例与配对配置")
+	}
+	summary.SummarySHA256, err = businessDigest(db, summary.Version)
+	return summary, err
+}
+
+func stageSQLite(dir, tmp string) error {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	out, err := os.OpenRoot(tmp)
+	if err != nil {
+		return err
+	}
+	defer out.Close()
+	for _, suffix := range []string{"", "-wal", "-journal"} {
+		name := "daybook.db" + suffix
+		info, err := root.Lstat(name)
+		if suffix != "" && os.IsNotExist(err) {
+			continue
+		}
+		if err != nil || !info.Mode().IsRegular() || suffix == "" && info.Size() == 0 {
+			return errors.New("缺少有效的 daybook.db 或存在无效附属文件")
+		}
+		if _, _, err = copyFile(root, out, name); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// 清单只保存摘要，不记录具体日期、数值、用药状态或配对信息。
+func businessDigest(db *sql.DB, version int) (string, error) {
+	queries := []string{
+		`SELECT json_array(kind,done,remind,count(*)) FROM records
+            GROUP BY kind,done,remind ORDER BY kind,done,remind`,
+		`SELECT json_array(e.record_id,e.date,g.unit,e.amount)
+            FROM habit_entries e LEFT JOIN habit_goals g ON g.record_id=e.record_id AND g.effective=(
+                SELECT max(effective) FROM habit_goals WHERE record_id=e.record_id AND effective<=e.date)
+            ORDER BY e.record_id,e.date`,
+	}
+	if version >= 8 {
+		queries = append(queries,
+			`SELECT json_array(record_id,date,action,amount,revoked_at) FROM habit_events ORDER BY id`,
+			`SELECT json_array(r.id,r.date,d.metric,m.unit,r.amount,d.secondary,d.deleted_at,r.done,r.remind)
+               FROM records r JOIN health_details d ON r.id=d.record_id
+               JOIN health_metrics m ON m.code=d.metric ORDER BY r.id`,
+			`SELECT json_array(record_id,valid_from,valid_until,metric,mode)
+               FROM habit_health_links ORDER BY record_id,valid_from`)
+	}
+	if version >= 9 {
+		queries = append(queries,
+			`SELECT json_array(record_id,code,earned_date,active,read_at) FROM habit_achievements ORDER BY id`,
+			`SELECT json_array(record_id,date,read_at) FROM habit_pending_reads ORDER BY record_id,date`)
+	}
+	h := sha256.New()
+	for i, query := range queries {
+		fmt.Fprintln(h, i)
+		rows, err := db.Query(query)
+		if err != nil {
+			return "", err
+		}
+		for rows.Next() {
+			var row string
+			if err := rows.Scan(&row); err != nil {
+				rows.Close()
+				return "", err
+			}
+			fmt.Fprintln(h, row)
+		}
+		if err = rows.Err(); err != nil {
+			return "", err
+		}
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}

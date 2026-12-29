@@ -69,18 +69,18 @@ main:has(.memo) :is(#top, #view) {
   margin-bottom: 4px;
 }
 .folder-items button[aria-current=true] {
-  background: #d9ecdf;
+  background: var(--light);
   color: var(--green);
   font-weight: 600;
 }
 .folder-tools {
   justify-content: space-around;
-  border-top: 1px solid #d7e5db;
+  border-top: 1px solid var(--line);
   font-size: 13px;
   color: var(--sub);
 }
 .folder-tools button { gap: 4px; padding: 0 6px; }
-.folder-tools button:last-child { color: #a04439; }
+.folder-tools button:last-child { color: var(--danger); }
 .memo-search {
   flex: none;
   background: var(--canvas);
@@ -179,7 +179,7 @@ dialog:has(#writer), .memo #writer.focused {
   white-space: nowrap;
 }
 .writer-status, .paper-date { margin-right: auto; }
-.writer-status.failed { color: #ad4137; }
+.writer-status.failed { color: var(--danger); }
 #writer .save-here { color: var(--green); }
 .focused .writer-bar { border-color: transparent; }
 .focused .writer-bar [data-act='close'], .focused .writer-bar .primary { display: none; }
@@ -227,9 +227,9 @@ dialog:has(#writer), .memo #writer.focused {
 }
 #writer .manuscript :focus-visible {
   border-radius: 6px;
-  outline: 2px solid #89b6a4;
+  outline: 2px solid var(--focus);
 }
-.manuscript :is(input, textarea)::placeholder { color: #798980; }
+.manuscript :is(input, textarea)::placeholder { color: var(--muted); }
 .writer-error {
   color: #a23b30;
   background: #fff0ea;

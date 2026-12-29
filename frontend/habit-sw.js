@@ -1,11 +1,11 @@
 // 仅安装公开页面资源。发布新页面依赖时递增版本，完整安装后才替换旧缓存。
 const prefix = 'daybook-habit-shell-'
-const version = prefix + '13'
+const version = prefix + '15'
 const images = new Set([
   '/brand.svg', '/icons.svg', '/landscape.svg', '/pages/tasks/habit-hills.svg',
   '/habit.webmanifest', '/habit-192.png', '/habit-512.png',
 ])
-const entries = ['/app/main.js', '/pages/tasks/efficiency.js', '/pages/health/page.js']
+const entries = ['/app/appearance.js', '/app/main.js', '/pages/tasks/efficiency.js', '/pages/health/page.js']
 
 function isStatic(url) {
   return url.origin === self.location.origin && !url.search && (

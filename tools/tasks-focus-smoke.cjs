@@ -23,6 +23,7 @@ module.exports = async function focusSmoke(browser,url) {
       await p.setViewportSize({width,height:740})
       for (const colorScheme of ['dark','light']) {
         await p.emulateMedia({colorScheme})
+        await p.locator('html[data-theme='+colorScheme+']').waitFor()
         const paper = await p.locator('#tasks').evaluate(el=>getComputedStyle(el).backgroundColor)
         assert.equal(paper==='rgb(29, 40, 38)',colorScheme==='dark')
         const bad = await p.evaluate(()=>[...document.querySelectorAll('html,#tasks,.te-heading,.te-content,.tf-panel,.tf-work,.tf-log,.tf-settings')]

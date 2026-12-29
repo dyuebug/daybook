@@ -430,6 +430,11 @@ async function workspace(page, api, widths, touch, title) {
   }
   await page.goto(new URL('/#home', page.url()).href)
   await page.locator('#quick input').waitFor()
+  // checkLayout 最后停在系统深色。离开待办只清理局部样式，首页仍应跟随系统。
+  assert.equal(await page.locator('body.tk-page').count(), 0)
+  assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor), 'rgb(20, 28, 27)')
+  await page.emulateMedia({ colorScheme: 'light' })
+  await page.locator('html[data-theme=light]').waitFor()
   assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor), 'rgb(245, 247, 243)')
 }
 
@@ -437,6 +442,8 @@ async function checkLayout(page, widths) {
   const colors = []
   for (const colorScheme of ['light', 'dark']) {
     await page.emulateMedia({ colorScheme })
+    // matchMedia 的 change 事件在随后的渲染周期投递，按应用后的主题采样。
+    await page.locator('html[data-theme=' + colorScheme + ']').waitFor()
     for (const width of widths) {
       await page.setViewportSize({ width, height: width === 320 ? 640 : 820 })
       if (width <= 740) {

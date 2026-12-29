@@ -11,6 +11,8 @@ import { list } from '../pages/records/list.js'
 import { notebook } from '../pages/notebook/notebook.js'
 import { stats } from '../pages/stats/statistics.js'
 import { mountModels } from '../pages/settings/models.js'
+import { appearance } from '../pages/settings/appearance.js'
+import { skeleton, errorState } from '../shared/controls.js'
 import { renderSettings } from '../pages/settings/channels.js'
 import { shell } from './shell.js'
 import { validDay } from '../pages/calendar/range.js'
@@ -30,8 +32,38 @@ let pageReads = createPage()
 export const currentPage = () => pageReads
 export const render = () => pageReads.view.run(renderPage)
 
+// 翻页以已显示的数据为基准。失败时保留当前页，重试仍请求失败的目标页。
+export function turnPage(action) {
+  const target = action === 'retry'
+    ? pageReads.retryOffset ?? s.offset
+    : Math.max(0, s.offset + (action === 'more' ? pageSize : -pageSize))
+  return pageReads.view.run(ticket => renderPage(ticket, target))
+}
+
+// 首次进入时旧页面不能再被操作。刷新失败保留列表和草稿，重试只触发读取。
+async function loadPanel(current, read, offset) {
+  const root = $('#view')
+  const name = s.page === 'settings' ? '设置' : '记录'
+  const owner = pageReads
+  if (!owner.rendered) {
+    shell()
+    root.innerHTML = skeleton('正在读取' + name + '…')
+  }
+  try {
+    return await read()
+  } catch (err) {
+    if (!current() || err.message === 'PAIR') throw err
+    owner.retryOffset = offset
+    const message = err instanceof TypeError ? '网络连接中断' : name + '暂时无法读取'
+    if (!owner.rendered) root.replaceChildren()
+    root.querySelector(':scope > .ds-error')?.remove()
+    root.insertAdjacentHTML('afterbegin', errorState(message + (owner.rendered ? '，下方保留上次内容' : '') + '。', 'retry-panel'))
+    throw err
+  }
+}
+
 // 工作区仍由各自的 refresh、leave 和 destroy 管理内部请求。
-async function renderPage({ signal, current }) {
+async function renderPage({ signal, current }, offset = s.offset) {
   const page = s.page
   let rows = [], view
   if (isHabitReport(page)) {
@@ -152,18 +184,24 @@ async function renderPage({ signal, current }) {
       throw e
     }
   } else if (page === 'settings') {
-    const config = s.local ? await api('settings', null, undefined, signal) : {}
+    const config = s.local ? await loadPanel(current, () => api('settings', null, undefined, signal)) : {}
     view = () => renderSettings(config)
   } else {
     const search = page === 'search'
-    const data = await records(s.day, search ? 'all' : page, s.offset, search ? s.q : '', signal)
-    // API 多取一条来判断是否存在下一页。
-    rows = data.slice(0, pageSize)
-    if (search && rows.some(r => r.kind === 'count')) {
-      const events = await countEvents(signal)
-      const byID = new Map(events.filter(e => !e.archived).map(e => [e.id, e]))
-      rows = rows.map(r => r.kind === 'count' ? byID.get(r.id) : r).filter(Boolean)
-    }
+    const data = await loadPanel(current, async () => {
+      const data = await records(s.day, search ? 'all' : page, offset, search ? s.q : '', signal)
+      // API 多取一条来判断是否存在下一页。
+      rows = data.slice(0, pageSize)
+      if (search && rows.some(r => r.kind === 'count')) {
+        const events = await countEvents(signal)
+        const byID = new Map(events.filter(e => !e.archived).map(e => [e.id, e]))
+        rows = rows.map(r => r.kind === 'count' ? byID.get(r.id) : r).filter(Boolean)
+      }
+      return data
+    }, offset)
+    if (!current()) return
+    s.offset = offset
+    pageReads.retryOffset = undefined
     view = () => list(data.length > pageSize)
   }
   if (!current()) return
@@ -172,7 +210,10 @@ async function renderPage({ signal, current }) {
   // 同页同日刷新沿用原表单，连同提交锁、光标和等待回执时键入的下一条待办。
   const quick = pageReads.quick
   const focused = quick?.form.contains(document.activeElement) && document.activeElement
+  const goal = page === 'settings' && s.local && pageReads.goalInstance === s.instance && $('#goal')
+  const goalFocused = goal && goal.contains(document.activeElement) && document.activeElement
   $('#view').innerHTML = view()
+  pageReads.rendered = true
   if (page === 'home') {
     if (quick && quick.day === s.day && quick.instance === s.instance) {
       $('#quick').replaceWith(quick.form)
@@ -180,6 +221,18 @@ async function renderPage({ signal, current }) {
     } else {
       pageReads.quick = { day: s.day, instance: s.instance, form: $('#quick') }
     }
+  }
+  if (page === 'settings') {
+    // 同页后台刷新与保存回执都可能晚于用户下一次输入。沿用原表单和提交锁。
+    if (goal && (goal.hasAttribute('aria-busy') || goalFocused || goal.elements.goal.value !== goal.elements.goal.defaultValue)) {
+      const input = goal.elements.goal
+      input.defaultValue = String(s.goal)
+      $('#goal').replaceWith(goal)
+      if (goalFocused && !document.querySelector('dialog[open]')) goalFocused.focus({ preventScroll: true })
+    }
+    pageReads.goalInstance = s.instance
+    appearance.destroy()
+    appearance.mount($('#appearance'))
   }
   if (page === 'settings' && s.local) {
     // 其他设置保存后会重绘页面，保留正在编辑的模型及尚未结束的测试。
@@ -276,6 +329,7 @@ export async function navigate(page) {
     efficiencyRoute = page
     page = page.split('/')[0]
   }
+  appearance.destroy()
   models?.close()
   models = null
   closeAssistant?.()

@@ -1,4 +1,5 @@
 import { groupBy, meta, s } from '../../shared/state.js'
+import { progress } from '../../shared/controls.js'
 import { cn } from '../../shared/dates.js'
 import { badge, btn, icon, total } from '../../shared/ui.js'
 import { projectedMoney as money, projectedTotal } from '../ledger/api.js'
@@ -25,8 +26,6 @@ function daySummary(taskCount, habitCount, hasPlans) {
     .join('')
 }
 const compactRows = (rows) => rows.map((r) => row(r, true)).join('')
-const progress = (value, goal) =>
-  `<div class="progress"><i style="width:${Math.min(100, (100 * value) / goal)}%"></i></div>`
 function greetingAt(hour) {
   if (hour < 6) return '夜深了，早点休息'
   if (hour < 12) return '早上好，开启新的一天'
@@ -53,7 +52,7 @@ export function home(upcoming, dueCount = 0) {
     ? compactRows(habits)
     : `<p>选一个习惯，开始每日打卡</p><div class="chips">${templates.map((v, i) => btn('template:' + i, icon(habitIcon(v), 17) + v, 'line')).join('')}</div>`
   const metric = (k, title, val, unit, act, caption) =>
-    `<div class="metric ${k}">${badge(k)}${btn('go:' + k, `<b>${title}</b><span>${val} <small>${unit}</small></span>${k === 'water' ? progress(water, s.goal) : ''}`, 'metric-info')}${btn(act, icon('plus', 15) + caption, 'soft', title + caption)}</div>`
+    `<div class="metric ${k}">${badge(k)}${btn('go:' + k, `<b>${title}</b><span>${val} <small>${unit}</small></span>${k === 'water' ? progress('饮水目标', water, s.goal, { inline: true }) : ''}`, 'metric-info')}${btn(act, icon('plus', 15) + caption, 'soft', title + caption)}</div>`
   const health =
     metric('water', '饮水量', water, `/ ${s.goal} mL`, 'drink', '250 mL') +
     metric('med', '用药', meds.filter((r) => r.done).length, `/ ${meds.length} 次`, 'new:med', '记录') +

@@ -51,9 +51,8 @@
   color:var(--sub);
 }
 .tk-cat-symbol { display:inline-flex; color:var(--symbol); }
-@media (prefers-color-scheme:dark) {
-  .tk-cat-symbol { color:color-mix(in srgb,var(--symbol) 60%,white); }
-}
+:root[data-theme=dark] body:not(.habit-shell) .tk-cat-symbol,
+[data-habit-mode=dark] .tk-cat-symbol { color:color-mix(in srgb,var(--symbol) 60%,white); }
 #task-lists .tk-cat-entry[data-key^="list:"] {
   user-select:none;
   -webkit-user-select:none;

@@ -137,7 +137,16 @@ export async function attachmentBlob(path, signal) {
   return res.blob()
 }
 
-export async function startSession(code = localStorage.getItem('pair') || '') {
+function savedPair() {
+  try {
+    return localStorage.getItem('pair') || ''
+  } catch {
+    // 浏览器禁止存储时仍可访问本机。无凭据请求仍须由服务端鉴权。
+    return ''
+  }
+}
+
+export async function startSession(code = savedPair()) {
   const pair = code.trim()
   const info = await api('info', undefined, pair)
   forgetKnowledge()

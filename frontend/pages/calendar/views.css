@@ -101,7 +101,7 @@
 #cw .cv-cell .cv-create { flex: 1; }
 #cw .cv-cell:nth-child(n+6), #cw .cv-weekdays span:nth-child(n+6) { color: var(--green); }
 #cw .cv-cell:nth-child(n+6) { background: color-mix(in srgb, var(--canvas) 60%, var(--paper)); }
-#cw .cv-cell.cv-out, #cw .cv-out .cv-lunar { color: color-mix(in srgb, var(--muted) 68%, var(--paper)); }
+#cw .cv-cell.cv-out, #cw .cv-out .cv-lunar { color: var(--muted); }
 #cw .cv-cell.cv-selected { background: color-mix(in srgb, var(--light) 66%, var(--paper)); }
 #cw .cv-strips, #cw .cv-overflow { position: absolute; inset: 32px 0 auto; pointer-events: none; }
 #cw .cv-strips { grid-auto-rows: 21px; }

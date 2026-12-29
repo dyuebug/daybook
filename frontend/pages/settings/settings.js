@@ -1,3 +1,4 @@
+import { appearancePanel } from './appearance.js'
 import { s } from '../../shared/state.js'
 import { btn, esc, icon } from '../../shared/ui.js'
 import { choose, dialog, field } from '../../shared/forms.js'
@@ -43,7 +44,7 @@ function channelRow(k, name, state, test, assistant, summary) {
 }
 export function settings(config, tests) {
   if (!s.local)
-    return `<section><h2>已连接电脑端</h2><p>通知、订阅和目标请在电脑上管理。</p>${btn('unpair', '断开配对', 'line')}</section>`
+    return `${appearancePanel()}<section><h2>已连接电脑端</h2><p>通知、订阅和目标请在电脑上管理。</p>${btn('unpair', '断开配对', 'line')}</section>`
   const status = {
     ready: '已配置 · 暂无提醒记录',
     sent: '最近定时提醒 · 平台已受理',
@@ -51,7 +52,7 @@ export function settings(config, tests) {
     failed: '最近定时提醒 · 发送失败',
     expired: '最近定时提醒 · 已过期',
   }
-  return `<section><h2>每日饮水目标</h2><form id="goal">${field('goal', '目标（mL）', s.goal, 'number', 'min="1" max="50000" required')}<button class="primary">保存目标</button></form></section>
+  return `${appearancePanel()}<section class="goal-panel"><h2>每日饮水目标</h2><form id="goal">${field('goal', '目标（mL）', s.goal, 'number', 'min="1" max="50000" required')}<button class="primary">保存目标</button></form></section>
  <section id="assistant-models" aria-label="Agent 助手模型服务"></section>
  <section><h2>通知渠道</h2><p>群成员可见待办和倒数日的标题。习惯和用药仅站内提醒，请保持页面打开。<br>点击「发送测试消息」会立即向该渠道发送一条不含个人记录的消息。</p>
  ${Object.entries(channels)

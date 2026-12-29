@@ -93,7 +93,10 @@ body:has(#habit-look[open]) { overflow:hidden; }
 }
 .ha-head h2 { font-size:18px; }
 .ha-body { padding:0 16px max(14px,env(safe-area-inset-bottom)); }
-.ha-body h3 { margin:16px 0 8px; font-size:15px; }
+.ha-palette-heading { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.ha-palette-heading h3 { margin:0; font-size:15px; }
+.ha-palette-heading button { color:var(--sub); font-size:13px; }
+.ha-palette-heading [aria-pressed=true] { color:var(--green); font-weight:650; text-decoration:underline; text-underline-offset:3px; }
 .ha-modes,.ha-colors { display:grid; gap:4px; grid-template-columns:repeat(3,minmax(0,1fr)); }
 .ha-modes { background:var(--canvas); border-radius:var(--ha-radius); padding:4px; }
 .ha-modes button { font-size:14px; color:var(--sub); border-radius:12px; gap:5px; }

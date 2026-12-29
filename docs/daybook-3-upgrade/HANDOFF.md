@@ -1,5 +1,38 @@
 # Daybook 3.0 阶段交接
 
+## 2026-12-29　Phase 02 独立审查交接
+
+**CONDITIONAL_PASS，停在 Phase 02。** 先看[Phase 02 独立验收](reviews/Phase-02-独立审查与验收.md)，再读[任务主表](22-开发进度与任务清单.md)。02.01–02.04 环境内通过，累计 VERIFIED 14、TODO 48。未开始 Phase 03，等待用户明确指令。
+
+- 起点为 4d6c134 加 54 个已改或未跟踪文件。保留已有工作，未提交、推送、安装或接触真实业务库。D 为 `artifacts/_phase02-review-4d6c134`，含起点、日志、回放和恢复脚本。旧交接中的批次与 v14 为历史记录。
+- 新批次 `artifacts/release-0ca457948ff7438cbb2d9caf09c96036`，外壳 v15。app/main、navigation、dialog、shared/api、forms 处理分页、输入保留、删除锁、实例、拒绝存储。shared/workspace、controls 与全局和日历样式修正重入、键盘、触控和对比度。未改数据库和后端协议。
+- 新增 tools/phase02-review.cjs，扩展 controls.test.mjs、dialog-browser.test.mjs、legacy-theme-smoke.cjs。起点 6 败 1 过，最终专项两模式各 7/7。综合、专项、Go、vet、Node、备份恢复、离线两条升级及 release 校验均通过，默认跳过项另跑。具体命令和样本见报告。
+- 剩余风险见 [23](23-已知问题与技术债.md)。旧普通记录协议无法证明换库未刷新情况下的实例安全。真机、实体输入法、读屏、长期运行和部分旧组件待验证。不得仅凭本次浏览器结果批准生产部署。
+
+以下保留开发交付历史。
+
+## 2026-12-29　Phase 02 设计系统与基础组件交接
+
+**当前停止在 Phase 02。** [02.01–02.04](22-开发进度与任务清单.md) 在 Windows 桌面浏览器与模拟视口范围内通过，累计 VERIFIED 14、TODO 48。未进入 Phase 03。后续需用户明确指令。
+
+- 分支 daybook-3-upgrade，起始 HEAD 4d6c134f8ac126e74a6f61c3b4dcbb9a93f25e95，开始时干净。本阶段未暂存、未提交、未推送、未安装。无数据库、接口或队列结构变更。
+- [设计与使用说明](09-Daybook设计系统与组件.md) 记录变量、23 类控件、表单转义、语义反馈与六项生命周期。设置基础区和记录列表已接入。Drawer、Dropdown、Tabs 独立验证，后续按真实业务逐项迁移。专业编辑器和局部偏好继续保留。
+- 隔离批次 `artifacts/release-22782795e9de4b9cb35087d1cabdc0ea`，3.0.0-dev、dirty=true、清单格式 2，前端资源摘要 `f322cf1e916aebe4b9d608ff461a2d36ded21959e523470f5801bb3cb9a1d955`。外壳 v14，回退使用匹配的完整批次，不清除未同步记录或用户偏好。
+- [验收证据和复现](06-测试与验收策略.md#phase-02) 包含 Go 顶层 709 通过及另测 4 项、Node 195 通过及补跑 1 项、控件浏览器 8/8、两套综合回归、模拟模型和离线升级。原版 62 张，单程序和分离各 71 张。日志及前后对照在本机 `artifacts/_phase02-4d6c134/`，以 smoke-checked 和 smoke-split-checked 为综合复验。
+- [问题与复测](23-已知问题与技术债.md) 包含全屏备忘录边框、倒数日动态标题、保存中 Esc、旧主题断言和首帧取色时序。PH01-BUG-022 首页面板复验通过。020、021、023 沿用旧归属。未接入的专业画布、真机、实体输入法、读屏和真实外部服务保留边界。
+
+### 本阶段改动位置
+
+| 位置 | 文件或范围 |
+|---|---|
+| frontend 根和 app | index.html、habit-sw.js，app 下 appearance.js、tokens.css、base.css、design.css、responsive.css、shell.js、dialog.js/css、main.js、navigation.js |
+| frontend/shared | ui.js、forms.js、controls.js/css、workspace.js、habit-appearance.js/css |
+| frontend/pages | settings 的 appearance.js、settings.js/css、models.css，records 的 editor.js、list.js，home/overview.js，assistant/assistant.css，notebook/notebook.css，countdown 的 dialogs.js、page.js，knowledge/knowledge.js，tasks 的 catalog.css、query.css、tasks.css |
+| tools | controls.test.mjs、design-smoke.cjs、dialog.test.mjs、dialog-browser.test.mjs、legacy-theme-smoke.cjs，tasks、tasks-focus、tasks-habits、tasks-insights 四个 smoke 脚本 |
+| 文档 | 根说明、升级索引、00、04、06、07、09、22、23、24、本交接 |
+
+以下为历史快照。以页首为当前交接点。
+
 ## 2026-12-29　Phase 01 质量审查与修后独立复审
 
 **CONDITIONAL_PASS。停止在 Phase 01，未启动 Phase 02。** [审查索引](reviews/README.md)汇集[矩阵](reviews/Phase-01-功能验收矩阵.md)、[台账](reviews/Phase-01-问题与修复记录.md)、[执行结果](reviews/Phase-01-测试执行报告.md)、[最终差异及回退](reviews/Phase-01-最终审查报告.md)和[人工清单](reviews/Phase-01-人工验收清单.md)。

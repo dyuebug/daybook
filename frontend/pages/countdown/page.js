@@ -162,8 +162,10 @@ export function mountCounts(root) {
     }
   }
   const system = matchMedia('(prefers-color-scheme: dark)')
+  let localTheme = read('theme')
   function theme() {
-    const dark = read('theme', system.matches ? 'dark' : 'light') === 'dark'
+    const globalTheme = document.documentElement.dataset.theme || (system.matches ? 'dark' : 'light')
+    const dark = (['light', 'dark'].includes(localTheme) ? localTheme : globalTheme) === 'dark'
     document.body.classList.toggle('cd-dark', dark)
     const toggle = menu.querySelector('[data-cd="theme"]')
     const text = dark ? '切换浅色' : '切换深色'
@@ -304,7 +306,7 @@ export function mountCounts(root) {
       images = null
       root.innerHTML = empty(
         'count',
-        e.status === 404 ? esc(e.message) : '加载失败，请检查连接',
+        e.status === 404 ? e.message : '加载失败，请检查连接',
         control('retry', '重试', 'refresh-cw', 'line'),
       )
       error(e)
@@ -365,7 +367,8 @@ export function mountCounts(root) {
         remember('view', view)
         return build()
       case 'theme':
-        remember('theme', document.body.classList.contains('cd-dark') ? 'light' : 'dark')
+        localTheme = document.body.classList.contains('cd-dark') ? 'light' : 'dark'
+        remember('theme', localTheme)
         return theme()
       case 'manage':
         return manage(ctx)
@@ -440,7 +443,13 @@ export function mountCounts(root) {
   )
   root.classList.add('countdown')
   document.body.classList.add('cd-page')
-  system.addEventListener('change', theme, { signal })
+  window.addEventListener('daybook:appearance', theme, { signal })
+  if (!document.documentElement.dataset.theme) system.addEventListener('change', theme, { signal })
+  window.addEventListener('storage', e => {
+    if (e.key !== prefKey + 'theme' && e.key !== null) return
+    localTheme = read('theme')
+    theme()
+  }, { signal })
   window.addEventListener('focus', clock, { signal })
   window.addEventListener('pageshow', clock, { signal })
   document.addEventListener('visibilitychange', clock, { signal })

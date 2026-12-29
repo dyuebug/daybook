@@ -45,9 +45,8 @@
 #tasks #task-filter-dialog .tq-fields :is(input,select) { display:block; margin-top:6px; padding:8px; min-width:0; max-width:100%; min-height:44px; background:var(--canvas); color:var(--ink); font-size:14px; }
 #tasks #task-filter-dialog output { color:var(--sub); font-size:13px; padding:12px 20px 0; border-top:1px solid var(--line); }
 #tasks #task-filter-dialog output[data-error] { color:var(--tk-red); }
-@media (prefers-color-scheme:dark) {
-  #tasks mark { color:#fff3b5; background:#6d501b; }
-}
+:root[data-theme=dark] body:not(.habit-shell) #tasks mark,
+[data-habit-mode=dark] #tasks mark { color:#fff3b5; background:#6d501b; }
 @container (max-width:490px) {
   #tasks .tk-heading { flex-wrap:wrap; height:auto; padding-block:6px; gap:0; align-content:center; }
   #tasks #task-heading { font-size:18px; max-width:calc(100% - 190px); }

@@ -103,7 +103,13 @@ export function openKnowledge(view, top, [route, docId, source]) {
   const bookId = deleted || managing || notebook || tool ? '' : route
   const mobile = matchMedia(compactScreen)
   const system = matchMedia('(prefers-color-scheme: dark)')
-  let dark = preference('dark', system.matches)
+  let localDark = preference('dark')
+  function effectiveDark() {
+    if (typeof localDark === 'boolean') return localDark
+    const theme = document.documentElement.dataset.theme
+    return theme ? theme === 'dark' : system.matches
+  }
+  let dark = effectiveDark()
   let books = [],
     book,
     tree,
@@ -163,6 +169,23 @@ export function openKnowledge(view, top, [route, docId, source]) {
   })
   const journal = daily({ overlay, request, signal, visit, search, problem })
   let favorite
+  // 仅更新配色和切换按钮，不重建标题栏或打断编辑器输入。
+  function syncTheme() {
+    dark = effectiveDark()
+    document.body.classList.toggle('kb-dark', dark)
+    const toggle = top.querySelector('[data-kb=theme]')
+    if (!toggle) return
+    toggle.title = dark ? '切换浅色主题' : '切换深色主题'
+    toggle.setAttribute('aria-label', toggle.title)
+    toggle.innerHTML = icon(dark ? 'sun' : 'moon', 17)
+  }
+  window.addEventListener('daybook:appearance', syncTheme, { signal })
+  if (!document.documentElement.dataset.theme) system.addEventListener('change', syncTheme, { signal })
+  window.addEventListener('storage', e => {
+    if (e.key !== 'daybook.kb.dark' && e.key !== null) return
+    localDark = preference('dark')
+    syncTheme()
+  }, { signal })
   function onFavorite(active) {
     favorite = active
     syncStar(top.querySelector('[data-kb=mobile-star]'), active)
@@ -567,9 +590,9 @@ export function openKnowledge(view, top, [route, docId, source]) {
       case 'refresh':
         return refresh()
       case 'theme':
-        dark = !dark
-        remember('dark', dark)
-        heading()
+        localDark = !dark
+        remember('dark', localDark)
+        syncTheme()
         top.querySelector('[data-kb=theme]')?.focus({ preventScroll: true })
         return
       case 'cancel':

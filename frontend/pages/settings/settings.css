@@ -82,3 +82,94 @@
   max-width: 390px;
 }
 #goal label { margin-bottom: 0; }
+
+/* 设备偏好和业务设置分开，不在原有服务端表单内提交。 */
+#appearance .section-title { gap: var(--space-1); margin-bottom: var(--space-2); }
+#appearance .section-title small { color: var(--muted); }
+#appearance .pref-line {
+  display: flex;
+  gap: var(--space-2) var(--space-4);
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  padding-block: var(--row-space);
+  min-height: var(--row-height);
+  font-size: var(--font-control);
+}
+#appearance .pref-line:last-child { padding-bottom: 0; }
+#appearance .pref-line + .pref-line { border-top: 1px solid var(--line); }
+#appearance .pref-line > :first-child { flex: none; font-weight: 500; margin: 0; }
+#appearance select { width: 10rem; margin: 0; }
+.pref-options { display: inline-flex; flex-wrap: wrap; gap: var(--space-1); }
+.pref-options label { position: relative; cursor: pointer; flex: none; margin: 0; font-size: var(--font-control); }
+.pref-options input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  margin: 0;
+}
+.pref-options label > span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--control-height);
+  padding-inline: var(--space-3);
+  gap: 6px;
+  background: var(--canvas);
+  color: var(--sub);
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  transition: background-color var(--duration);
+}
+.pref-options label:hover > span { background: var(--hover); }
+.pref-options :checked + span {
+  background: var(--light);
+  color: var(--green);
+  border-color: currentColor;
+  font-weight: 600;
+}
+.pref-options :focus-visible + span { outline: 2px solid var(--focus); outline-offset: 2px; }
+.pref-options.accent label span { background: transparent; padding-inline: var(--space-2); }
+.pref-options.accent svg {
+  color: transparent;
+  background: var(--swatch);
+  width: 20px;
+  height: 20px;
+  padding: 3px;
+  border-radius: 50%;
+  stroke-width: 3;
+}
+.pref-options.accent :checked + span svg { color: var(--on-accent); }
+.pref-options.accent [value=pine] + span { --swatch: var(--pine); }
+.pref-options.accent [value=blue] + span { --swatch: var(--blue); }
+.pref-options.accent [value=iris] + span { --swatch: var(--iris); }
+.pref-options.accent [value=rose] + span { --swatch: var(--rose); }
+#appearance .motion-note:empty { display: none; }
+@media(max-width: 580px) {
+  .pref-line:has(.pref-options) { display: grid; grid-template-columns: 1fr; }
+  .pref-options { width: 100%; }
+  .pref-options label { flex: 1 1 auto; }
+  .pref-options label > span { padding-inline: 6px; gap: 4px; }
+  .pref-options.accent label span { padding-inline: 3px; }
+  #appearance .section-title { flex-wrap: nowrap; }
+  #appearance .section-title small { max-width: 45%; }
+}
+@media(max-width: 370px) {
+  .pref-options.accent { display: grid; grid-template-columns: 1fr 1fr; }
+  .pref-options.mode svg { display: none; }
+}
+@media(forced-colors:active) {
+  .pref-options :checked + span { outline: 2px solid Highlight; }
+  .pref-options.accent input:not(:checked) + span svg { visibility: hidden; }
+  .pref-options.accent :checked + span svg { color: ButtonText; }
+}
+
+@media (min-width: 1240px) {
+  .pref-grid { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); column-gap: 4%; }
+  #appearance .pref-line:nth-child(2) { border-top: 0; }
+  #appearance .pref-line:last-child { grid-column: 1/-1; }
+}
+#appearance .ds-switch { width: 100%; flex-direction: row-reverse; justify-content: space-between; }
+#appearance .pref-line:last-child { position: relative; }
+#appearance .motion-note { position: absolute; right: 3.5rem; pointer-events: none; }

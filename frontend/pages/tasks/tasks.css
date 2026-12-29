@@ -302,7 +302,5 @@
   }
   #tasks .tk-row .tk-more, #tasks :is(.tk-row,.tk-child) .tk-grip, #tasks .tk-child-delete { opacity:1; }
 }
-@media (prefers-color-scheme:dark) {
-  body:not(.habit-shell) #tasks { --tk-red:#ff9e96; --tk-orange:#ffb472; --tk-blue:#8fc9ff; --tk-dim:#a3b7af; }
-}
+:root[data-theme=dark] body:not(.habit-shell) #tasks,
 [data-habit-mode=dark] #tasks { --tk-red:#ff9e96; --tk-orange:#ffb472; --tk-blue:#8fc9ff; --tk-dim:#a3b7af; }

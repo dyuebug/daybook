@@ -1,0 +1,137 @@
+/* 控件仅在自己命名空间内生效。开关保留原生复选框的键盘与表单语义。 */
+.ds-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: .65rem;
+  min-height: var(--control-height);
+  margin: 0;
+  color: var(--ink);
+  cursor: pointer;
+}
+.ds-switch input {
+  box-sizing: border-box;
+  appearance: none;
+  width: 2.4rem;
+  height: 1.4rem;
+  flex: none;
+  margin: 0;
+  padding: .15rem;
+  border-radius: 1rem;
+  border: 1px solid var(--muted);
+  background: var(--canvas);
+  cursor: inherit;
+}
+.ds-switch input::before {
+  content: '';
+  display: block;
+  width: calc(1.1rem - 2px);
+  height: 100%;
+  background: var(--sub);
+  border-radius: 50%;
+  transition: transform var(--duration);
+}
+.ds-switch input:checked {
+  background: var(--green);
+  border-color: var(--green);
+}
+.ds-switch input:checked::before { transform: translateX(1rem); background: var(--on-accent); }
+.ds-switch:has(:disabled) { cursor: not-allowed; color: var(--muted); }
+.ds-switch input:disabled { opacity: .55; }
+.ds-switch:hover input:not(:disabled) { border-color: var(--green); }
+.ds-switch input:focus-visible, .ds-dropdown summary:focus-visible,
+:is(.ds-tabs,.ds-tooltip,.ds-drawer,.ds-dropdown) :focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+}
+.ds-progress { display: grid; gap: .4rem; color: var(--sub); }
+.ds-progress progress { width: 100%; accent-color: var(--green); }
+.ds-error, .ds-skeleton {
+  padding: 1rem;
+  overflow-wrap: anywhere;
+  font-size: .95rem;
+}
+.ds-skeleton { color: var(--sub); display: grid; gap: .85rem; }
+.ds-skeleton i { height: .8rem; border-radius: var(--radius); background: var(--line); }
+.ds-skeleton i:last-child { width: 65%; }
+.ds-error {
+  display: flex;
+  gap: .75rem;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  color: var(--danger);
+}
+.ds-tooltip, .ds-dropdown { position: relative; display: inline-block; }
+.ds-tooltip > button { color: var(--sub); width: 2rem; height: 2rem; }
+.ds-tooltip > [role=tooltip], .ds-dropdown > div {
+  display: none;
+  position: absolute;
+  z-index: var(--z-menu, 8);
+  top: 100%;
+  left: 0;
+  max-width: min(75vw, 22rem);
+  padding: .5rem;
+  background: var(--paper);
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  color: var(--ink);
+  box-shadow: var(--overlay-shadow);
+  overflow-wrap: anywhere;
+}
+.ds-tooltip > [role=tooltip] { width: max-content; font-size: .9rem; }
+.ds-tooltip:not([data-dismissed]):is(:hover,:focus-within) > [role=tooltip] { display: block; }
+.ds-dropdown > summary, .ds-dropdown > div > :is(button,a), .ds-tabs > [role=tablist] > button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 .75rem;
+  min-height: var(--control-height);
+  border-radius: var(--radius);
+  cursor: pointer;
+  gap: .35rem;
+}
+.ds-dropdown > summary { list-style: none; color: var(--sub); }
+.ds-dropdown > summary::-webkit-details-marker { display: none; }
+.ds-dropdown[open] > div {
+  display: grid;
+  width: max-content;
+  min-width: min(100%,75vw);
+  max-height: 50dvh;
+  overflow: auto;
+}
+.ds-dropdown > summary:hover, .ds-dropdown > div > :is(button,a):hover,
+.ds-tooltip > button:hover, .ds-tabs > [role=tablist] > button:hover { background: var(--hover); }
+.ds-tabs > [role=tablist] { display: flex; gap: .25rem; flex-wrap: wrap; margin-bottom: .75rem; }
+.ds-tabs > [role=tablist] > [aria-selected=true] {
+  background: var(--light);
+  color: var(--green);
+  font-weight: 600;
+}
+.ds-tabs > [role=tabpanel][hidden] { display: none; }
+dialog.ds-drawer {
+  margin: 0 0 0 auto;
+  max-height: 100dvh;
+  height: 100dvh;
+  width: min(28rem,100vw);
+  max-width: 100vw;
+  border-radius: 0;
+  border-left: 1px solid var(--line);
+  overscroll-behavior: contain;
+  padding-block: max(1rem,env(safe-area-inset-top)) max(1rem,env(safe-area-inset-bottom));
+  overflow-wrap: anywhere;
+}
+@media (max-width: 768px), (pointer: coarse) {
+  .ds-switch, .ds-dropdown > summary, .ds-dropdown > div > :is(button,a),
+  .ds-tooltip > button, .ds-tabs > [role=tablist] > button, .ds-drawer [data-drawer-close] {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
+@media (forced-colors: active) {
+  .ds-switch input { appearance: auto; width: 1.4rem; }
+  .ds-switch input::before { display: none; }
+  .ds-tabs > [role=tablist] > [aria-selected=true] { text-decoration: underline; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ds-switch input::before { transition: none; }
+}

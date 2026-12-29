@@ -1,6 +1,6 @@
 import { kinds, label, s } from '../../shared/state.js'
-import { badge, btn, esc, icon } from '../../shared/ui.js'
-import { check, choose, dialog, field } from '../../shared/forms.js'
+import { badge, btn, icon } from '../../shared/ui.js'
+import { check, choose, dialog, field, textArea } from '../../shared/forms.js'
 import { api } from '../../shared/api.js'
 
 const priorities = ['普通', '重要', '中优先级', '低优先级']
@@ -63,7 +63,7 @@ export function editor(k, r = {}) {
     contents += `<div class="pair">${field('distance', '距离（km）', r.distance, 'number', 'min="0" step="0.01"')}${field('kcal', '消耗（kcal）', r.kcal, 'number', 'min="0" step="0.01"')}</div>`
   const dateAttrs = (k === 'task' ? '' : 'required ') + 'min="1900-01-01" max="9998-12-31"'
   contents += `<div class="pair">${field('date', k === 'habit' ? '开始日期 · 每日重复' : '日期', when, 'date', dateAttrs)}${field('time', '时间', at, 'time')}</div>`
-  contents += `<label>备注<textarea rows="2" name="body" maxlength="18000">${esc(r.body)}</textarea></label>`
+  contents += textArea('body', '备注', r.body, 'rows="2" maxlength="18000"')
   if (['task', 'habit', 'med'].includes(k))
     contents +=
       check('remind', k === 'task' ? '到时发送通知' : '到时站内提醒', r.remind) +

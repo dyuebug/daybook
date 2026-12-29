@@ -13,7 +13,7 @@ const palettes = [
   ['coral','珊瑚','#a53f31','#ffa695'], ['orange','柿橙','#984811','#ffb477'],
   ['amber','琥珀','#805800','#efca70'], ['slate','岩灰','#485c70','#b5cadd'],
 ]
-const modes = {system:'跟随系统',light:'浅色',dark:'深色'}
+const modes = {system:'跟随日序',light:'浅色',dark:'深色'}
 const key = 'daybook.habits.appearance'
 const system = matchMedia('(prefers-color-scheme: dark)')
 let owner, prefs, status, sheet
@@ -22,22 +22,28 @@ function read() {
   let value
   try { value = JSON.parse(localStorage.getItem(key)) } catch { value = prefs }
   return {
-    palette:palettes.find(([id])=>id===value?.palette)?.[0] || palettes[0][0],
+    // 缺省时继承全局，不因单独调整明暗或陪伴角色而固化配色。
+    palette:palettes.find(([id])=>id===value?.palette)?.[0],
     mode:Object.hasOwn(modes,value?.mode)?value.mode:'system',
     companion:value?.companion!==false,
   }
 }
 
 function paint() {
-  const dark = prefs.mode==='system'?system.matches:prefs.mode==='dark'
-  const palette = palettes.find(([id])=>id===prefs.palette)
+  const {theme,accent} = document.documentElement.dataset
+  const followsDark = theme ? theme==='dark' : system.matches
+  const dark = prefs.mode==='system'?followsDark:prefs.mode==='dark'
+  const palette = palettes.find(([id])=>id===(prefs.palette || accent)) || palettes[0]
   const body = document.body
   body.dataset.habitMode = dark?'dark':'light'
-  body.dataset.habitPalette = prefs.palette
+  body.dataset.habitPalette = palette[0]
   body.toggleAttribute('data-hide-companion',!prefs.companion)
-  document.documentElement.style.setProperty('--habit-accent',palette[dark?3:2])
+  const fallback = palette[dark?3:2]
+  document.documentElement.style.setProperty('--habit-accent',
+    prefs.palette ? fallback : `var(--accent-${dark?'night':'day'},${fallback})`)
   document.querySelector('meta[data-habit-theme]').content = dark?'#141c1b':'#f5f7f3'
   if (!sheet) return
+  sheet.querySelector('[data-follow-accent]').setAttribute('aria-pressed',String(!prefs.palette))
   for (const el of sheet.querySelectorAll('[data-choice]')) {
     el.setAttribute('aria-pressed',String(prefs[el.dataset.choice]===el.value))
   }
@@ -62,7 +68,8 @@ export function habitAppearance(enabled) {
   const {signal} = owner
   prefs = read()
   paint()
-  system.addEventListener('change',()=>{ if (prefs.mode==='system') paint() },{signal})
+  window.addEventListener('daybook:appearance',paint,{signal})
+  if (!document.documentElement.dataset.theme) system.addEventListener('change',paint,{signal})
   window.addEventListener('storage',e=>{
     if (e.key===key || e.key===null) { prefs=read(); paint() }
   },{signal})
@@ -95,7 +102,8 @@ function openAppearance() {
     <div class="ha-body">
       <div class="ha-modes" role="group" aria-label="显示模式">${Object.entries(modes).map(([id,name])=>
         `<button type="button" data-choice="mode" value="${id}">${id==='system'?'':icon(id==='dark'?'moon':'sun',16)}${name}</button>`).join('')}</div>
-      <h3>主题配色</h3>
+      <div class="ha-palette-heading"><h3>主题配色</h3>
+        <button type="button" data-follow-accent>跟随日序强调色</button></div>
       <div class="ha-colors" role="group" aria-label="主题配色">${palettes.map(([id,name,light,dark])=>
         `<button type="button" data-choice="palette" value="${id}" style="--day:${light};--night:${dark}">
           <i>${icon('check',16)}</i>${name}</button>`).join('')}</div>
@@ -128,7 +136,8 @@ function openAppearance() {
     if (button.hasAttribute('data-close')) return dialog.close()
     if (button.hasAttribute('data-install')) return openHabitInstall()
     if (button.hasAttribute('data-habit-sync')) return openHabitSync()
-    if (button.dataset.choice) prefs[button.dataset.choice] = button.value
+    if (button.hasAttribute('data-follow-accent')) prefs.palette = undefined
+    else if (button.dataset.choice) prefs[button.dataset.choice] = button.value
     else if (button.matches('[role=switch]')) prefs.companion = !prefs.companion
     paint()
     try { localStorage.setItem(key,JSON.stringify(prefs)) }

@@ -155,6 +155,7 @@ module.exports = async function insights(browser,url,shots) {
         const backgrounds = []
         for (const colorScheme of ['light','dark']) {
           await p.emulateMedia({colorScheme,reducedMotion:'reduce'})
+          await p.locator('html[data-theme='+colorScheme+']').waitFor()
           const check = await p.evaluate(()=>({
             overflow:[document.documentElement,...document.querySelectorAll('#tasks,.ir,.ir-report,.ir-group,.ir-bars,.ir-tiles,.ir-tools')].filter(e=>e.scrollWidth>e.clientWidth+1).map(e=>e.className),
             background:getComputedStyle(document.querySelector('#tasks')).backgroundColor,

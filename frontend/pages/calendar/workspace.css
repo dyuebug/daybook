@@ -55,8 +55,8 @@
 #cw .cw-mini { display: grid; grid-template-columns: repeat(7,minmax(0,1fr)); text-align: center; }
 #cw .cw-mini small { font-size: 11px; line-height: 26px; }
 #cw .cw-mini button { height: 27px; font-size: 12px; border-radius: 9px; }
-#cw .cw-muted { color: var(--muted); opacity: .62; }
-#cw .cw-mini [aria-current=date] { color: white; background: var(--green); }
+#cw .cw-muted { color: var(--muted); }
+#cw .cw-mini [aria-current=date] { color: var(--on-accent); background: var(--green); }
 #cw .cw-mini [aria-pressed=true]:not([aria-current]) { background: var(--light); color: var(--green); font-weight: 600; }
 #cw .cw-mini button:hover { box-shadow: inset 0 0 0 1px var(--green); }
 #cw .cw-left .cw-heading:not(:nth-child(2)) {
@@ -99,7 +99,7 @@
 #cw .almanac .year-detail { margin-top: 10px; flex-wrap: wrap; }
 #cw .almanac .section-title { gap: 5px; margin-bottom: 10px; }
 #cw .almanac small { font-size: 12px; }
-#cw .cw-banner { display: flex; align-items: center; gap: 12px; padding: 6px 14px; background: #fff6e6; font-size: 13px; }
+#cw .cw-banner { display: flex; align-items: center; gap: 12px; padding: 6px 14px; background: color-mix(in srgb, var(--warning) 10%, var(--paper)); color: var(--ink); font-size: 13px; }
 #cw .cw-banner button { color: var(--green); font-weight: 600; }
 #cw .cw-mask { position: fixed; inset: 0; z-index: 6; width: 100%; height: 100%; border-radius: 0; background: #152b2540; }
 #cw .cw-float {

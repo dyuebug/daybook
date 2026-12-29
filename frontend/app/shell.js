@@ -28,8 +28,9 @@ export function shell() {
       ),
     )
     .join('')
+  $('#side .selected')?.setAttribute('aria-current','page')
+  $('#bottom .active')?.setAttribute('aria-current','page')
   if (document.body.classList.contains('habit-shell')) {
-    $('#bottom .active')?.setAttribute('aria-current','page')
     if (s.page !== 'habit') mountHabitTools($('#top'),$('#top .soft'))
   }
   document.title = meta[s.page][0] + ' · 日序'

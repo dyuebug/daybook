@@ -1,6 +1,6 @@
 #assistant-models {
-  --am-warning: #955115;
-  --am-danger: #ad4137;
+  --am-warning: var(--warning, #955115);
+  --am-danger: var(--danger, #ad4137);
   overflow-wrap: anywhere;
   color: var(--ink);
 }
@@ -129,23 +129,7 @@
   #assistant-models .am-controls svg { display: none; }
   #assistant-models .am-controls button { padding-inline: 6px; min-width: 44px; }
 }
-@media (prefers-color-scheme: dark) {
-  #assistant-models {
-    color-scheme: dark;
-    --ink: #e6f1ed;
-    --paper: #1d2b27;
-    --canvas: #14211d;
-    --sub: #bccbc4;
-    --muted: #a0b0aa;
-    --green: #80dcb9;
-    --light: #21483a;
-    --line: #40564f;
-    --am-warning: #ffc489;
-    --am-danger: #ffaba2;
-  }
-  #assistant-models :is(input,select) { border-color: var(--line); }
-  #assistant-models button { transition: transform 0.16s; }
-  #assistant-models .line { background: var(--paper); color: var(--ink); }
-  #assistant-models .soft { background: var(--light); color: var(--green); }
-  #assistant-models :is(.soft,.line,.plain):hover { background: var(--light); }
-}
+:root[data-theme=dark] #assistant-models :is(input,select) { border-color: var(--muted); }
+:root[data-theme=dark] #assistant-models .line { background: var(--paper); color: var(--ink); }
+:root[data-theme=dark] #assistant-models .soft { background: var(--light); color: var(--green); }
+:root[data-theme=dark] #assistant-models :is(.soft,.line,.plain):hover { background: var(--light); }

@@ -1,0 +1,90 @@
+/* 仅接管公共弹窗，专用工作区继续管理各自的尺寸和键盘适配。 */
+#modal:not(:has(> #writer)), .db-confirm {
+  border: 1px solid var(--line);
+  border-radius: var(--panel-radius);
+  box-shadow: var(--overlay-shadow);
+  overscroll-behavior: contain;
+}
+#modal::backdrop, .db-confirm::backdrop { background: var(--veil); }
+#modal > .section-title, .db-confirm {
+  overflow-wrap: anywhere;
+}
+#modal > .section-title {
+  gap: var(--space-2);
+  margin-bottom: var(--space-4);
+}
+#modal > .section-title h2, .db-confirm h2 {
+  font: 650 var(--font-heading)/1.4 var(--font-ui);
+  flex: 1;
+  min-width: 0;
+}
+#modal > .section-title .plain {
+  min-width: var(--control-height);
+  min-height: var(--control-height);
+  margin: 0;
+}
+#modal > .chooser button {
+  gap: var(--space-2);
+  padding: var(--space-2);
+  min-height: var(--control-height);
+  font-size: var(--font-control);
+  border-radius: var(--radius);
+}
+#modal:has(> #editor[aria-busy=true]:not([data-trade])) > .section-title .choice-back {
+  cursor: progress;
+  opacity: .6;
+}
+#modal > .chooser button:is(:hover, :focus-visible) { background: var(--hover); }
+#modal > :is(#editor:not([data-trade]), #find, #jump, #pairing, #connection, #qq-assistant) > .actions {
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-5);
+}
+#modal :is(label, .actions) { overflow-wrap: anywhere; }
+#modal [aria-busy=true] .primary { cursor: progress; }
+#modal output[data-kind] {
+  color: var(--danger);
+  font-size: var(--font-control);
+  overflow-wrap: anywhere;
+}
+#modal output:is([data-kind=unknown],[data-kind=warning],[data-kind=conflict]) { color: var(--warning); }
+.db-confirm { width: min(400px, 94vw); }
+.db-confirm p { margin-top: var(--space-3); color: var(--sub); }
+.db-confirm .actions { flex-wrap: wrap; gap: var(--space-2); }
+
+#toast[data-kind] {
+  --notice: var(--ink);
+  z-index: var(--z-toast);
+  width: max-content;
+  max-width: min(90vw, 36rem);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid color-mix(in srgb, var(--notice) 35%, var(--paper));
+  border-radius: var(--radius);
+  background: var(--paper);
+  color: var(--notice);
+  box-shadow: var(--overlay-shadow);
+  overflow-wrap: anywhere;
+  font-size: var(--font-control);
+  transition: opacity var(--duration), transform var(--duration) var(--ease);
+}
+#toast[data-kind=success] { --notice: var(--success); }
+#toast[data-kind=error] { --notice: var(--danger); }
+#toast:is([data-kind=unknown],[data-kind=warning],[data-kind=conflict]) { --notice: var(--warning); }
+#toast[data-kind=pending] { --notice: var(--info); }
+
+@media (max-width: 480px) {
+  #modal:has(> .chooser, > #editor:not([data-trade]), > #find, > #jump, > #connection, > #pairing, > #qq-assistant),
+  .db-confirm { padding: var(--space-4); max-height: calc(100dvh - var(--space-6)); }
+  #modal > #editor:not([data-trade]) .pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  #modal > #editor:not([data-trade]) :is(input[type=date], input[type=time]) {
+    max-width: 100%;
+    padding-inline: var(--space-1);
+  }
+}
+@media (max-width: 359px) {
+  #modal > #editor:not([data-trade]) .pair { grid-template-columns: minmax(0, 1fr); }
+  #modal > .chooser { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-1); }
+}
+@media (forced-colors: active) {
+  #modal, .db-confirm, #toast[data-kind] { border-color: CanvasText; }
+}

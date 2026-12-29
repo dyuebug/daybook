@@ -59,6 +59,8 @@
     transition: transform 0.2s;
     --side: 225px;
   }
+  /* 仅平移不能把收起的导航移出键盘焦点顺序。 */
+  body:not(.open) #side { visibility: hidden; }
   body.open #side { transform: none; }
   .open .shade {
     display: block;
@@ -280,7 +282,6 @@
   .habit-shell #bottom { padding-inline:env(safe-area-inset-left) env(safe-area-inset-right); }
   .habit-shell #bottom button { border-radius:15px; min-width:17%; }
   .habit-shell #side { overscroll-behavior:contain; padding-block:env(safe-area-inset-top) max(16px,env(safe-area-inset-bottom)); }
-  .habit-shell:not(.open) #side { visibility:hidden; }
   .habit-shell.open { overflow:hidden; }
   .habit-shell #side button { min-height:44px; }
   .habit-shell #toast { bottom:calc(80px + env(safe-area-inset-bottom)); }
@@ -293,25 +294,13 @@
 @media (hover:hover) {
   .habit-shell :is(#side button:not(.selected),.plain,.search,.soft):hover { background:var(--light); color:var(--green); }
 }
-/* 待办和专注跟随系统，习惯与健康单独设置。 */
-@media (prefers-color-scheme: dark) {
-  :root:has(body.tk-page:not(.habit-shell)), dialog:has(#editor[data-task]) {
-    color-scheme: dark;
-    --canvas: #141c1b;
-    --paper: #1d2826;
-    --ink: #e3eee9;
-    --sub: #abc1b8;
-    --muted: #a2b9af;
-    --green: #86d9b6;
-    --light: #25463b;
-    --line: #33443e;
-  }
-  .tk-page:not(.habit-shell) #side button:not(.selected) { color: var(--sub); }
-  .tk-page:not(.habit-shell) #toast { color: var(--ink); }
-  :is(.tk-page:not(.habit-shell), dialog:has(#editor[data-task])) :is(output, .danger) { color: #ff9c92; }
-  :is(.tk-page, dialog:has(#editor[data-task])) :is(.line, .plain, .soft, .search, #side button:not(.selected)):hover { background: var(--light); }
-  #editor[data-task] :is(input:not([type="checkbox"]), textarea, select) { border-color: #667f75; }
-}
+/* 旧页只保留专属色和局部偏好，根色板按当前工作区实际明暗切换。 */
+:root[data-theme] body.cd-page.cd-dark { --green:inherit; --light:inherit; }
+:root[data-theme] body.kb-page { --kb-accent:var(--green); --kb-soft:var(--light); }
+:root[data-theme=dark] .tk-page:not(.habit-shell) #side button:not(.selected) { color:var(--sub); }
+:root[data-theme=dark] :is(.tk-page:not(.habit-shell),dialog:has(#editor[data-task])) :is(output,.danger) { color:var(--danger); }
+:root[data-theme=dark] :is(.tk-page:not(.habit-shell),dialog:has(#editor[data-task])) :is(.line,.plain,.soft,.search,#side button:not(.selected)):hover { background:var(--light); }
+:root[data-theme=dark] #editor[data-task] :is(input:not([type="checkbox"]),textarea,select) { border-color:var(--muted); }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }
 }

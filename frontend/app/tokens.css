@@ -1,0 +1,135 @@
+/* 明暗色板复用原有语义变量。局部显式主题优先，全局设置不写入各业务偏好。 */
+:root {
+  --pine-day: #12654e;
+  --pine-night: #86d9b6;
+  --blue-day: #195fa7;
+  --blue-night: #8ec6ff;
+  --iris-day: #6146a2;
+  --iris-night: #c5b4ff;
+  --rose-day: #a22e57;
+  --rose-night: #ffabc5;
+  --accent-day: var(--pine-day);
+  --accent-night: var(--pine-night);
+  --ink: #1c352e;
+  --sub: #465e56;
+  --muted: #596d65;
+  --green: var(--accent-day);
+  --pine: var(--pine-day);
+  --blue: var(--blue-day);
+  --iris: var(--iris-day);
+  --rose: var(--rose-day);
+  --on-accent: #fcfffd;
+  --line: #dbe4dd;
+  --edge: #74867c;
+  --canvas: #f5f7f3;
+  --paper: #fffffd;
+  --success: #17634e;
+  --warning: #885218;
+  --danger: #a83332;
+  --info: #225e9a;
+  --violet: #695198;
+  --shadow: 0 1px 3px #15392a08;
+  --overlay-shadow: 0 12px 40px #10261e21;
+  --veil: rgb(17 38 31 / 36%);
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --side: 228px;
+  --gap: var(--space-5);
+  --content-max: 1280px;
+  --panel-inset: clamp(14px, 2vw, 24px);
+  --control-height: 40px;
+  --row-height: 62px;
+  --row-space: 12px;
+  --radius: 8px;
+  --panel-radius: 13px;
+  --font-ui: 'Segoe UI Variable','Segoe UI','PingFang SC','Noto Sans SC','Microsoft YaHei UI','Microsoft YaHei',sans-serif;
+  --display: 'Noto Serif SC','Songti SC','STSong','SimSun',serif;
+  --font-base: 15px;
+  --font-small: .867rem;
+  --font-control: .933rem;
+  --font-heading: 1.2rem;
+  --font-title: 1.6rem;
+  --leading: 1.55;
+  --duration: 150ms;
+  --ease: cubic-bezier(.2,.7,.2,1);
+  --z-nav: 4;
+  --z-menu: 8;
+  --z-shade: 3;
+  --z-toast: 10;
+  color-scheme: light;
+  font: var(--font-base)/var(--leading) var(--font-ui);
+  font-variant-numeric: tabular-nums;
+}
+:root[data-accent=blue] { --accent-day: var(--blue-day); --accent-night: var(--blue-night); }
+:root[data-accent=iris] { --accent-day: var(--iris-day); --accent-night: var(--iris-night); }
+:root[data-accent=rose] { --accent-day: var(--rose-day); --accent-night: var(--rose-night); }
+:root[data-font=small] { --font-base: 14px; }
+:root[data-font=large] { --font-base: 17px; }
+:root[data-density=compact] {
+  --gap: 12px;
+  --row-height: 46px;
+  --row-space: 7px;
+  --control-height: 34px;
+  --panel-inset: 16px;
+}
+:root:where([data-theme=dark]:not(:has(> body.cd-page:not(.cd-dark), > body.kb-page:not(.kb-dark), > body[data-habit-mode=light])),
+  :has(> body.cd-dark, > body.kb-dark, > body[data-habit-mode=dark])) {
+  color-scheme: dark;
+  --canvas: #141c1b;
+  --paper: #1d2826;
+  --ink: #e3eee9;
+  --sub: #bfd0c9;
+  --muted: #a2b9af;
+  --line: #384943;
+  --edge: #718d81;
+  --green: var(--accent-night);
+  --pine: var(--pine-night);
+  --blue: var(--blue-night);
+  --iris: var(--iris-night);
+  --rose: var(--rose-night);
+  --on-accent: #11251e;
+  --danger: #ffa69e;
+  --success: #87dcb0;
+  --warning: #f1c078;
+  --info: #91caff;
+  --violet: #c6b4f5;
+  --shadow: none;
+  --overlay-shadow: 0 14px 44px #0004;
+  --veil: rgb(4 12 10 / 55%);
+}
+:root {
+  --hover: color-mix(in srgb, var(--ink) 6%, var(--paper));
+  --light: color-mix(in srgb, var(--green) 12%, var(--paper));
+  --focus: var(--green);
+  --accent-hover: color-mix(in srgb, var(--green) 88%, var(--ink));
+}
+@media (max-width:740px) {
+  :root { --font-title: 1.267rem; --font-heading: 1.067rem; }
+}
+@media (max-width:980px), (pointer:coarse) {
+  :root, :root[data-density] { --control-height: 44px; --row-height: 56px; }
+}
+:root[data-motion=reduce] { --duration: 0s; }
+:root[data-motion=reduce] *, :root[data-motion=reduce] *::before, :root[data-motion=reduce] *::after {
+  transition-duration: 0s !important;
+  animation-duration: .01ms !important;
+  animation-iteration-count: 1 !important;
+  scroll-behavior: auto !important;
+}
+@media (prefers-contrast: more) {
+  :root[data-theme][data-accent][data-density][data-font] {
+    --line: var(--sub);
+    --edge: var(--ink);
+    --muted: var(--ink);
+    --focus: var(--ink);
+  }
+}
+@media (forced-colors: active) {
+  :root :focus-visible { outline: 3px solid Highlight !important; }
+  button, input, select, textarea, dialog { border: 1px solid ButtonText; }
+  :is([aria-pressed=true],[aria-selected=true],#side .selected,.chosen) { outline: 2px solid Highlight; }
+}

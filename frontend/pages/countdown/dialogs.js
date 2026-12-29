@@ -22,8 +22,8 @@ import { customDays, dayOffset, defaultMilestones, presetDays } from './mileston
 import { bindTimeGrid } from './time-grid-view.js'
 import { bindKeyboard } from './keyboard.js'
 
-const dateField = (key, label, value) =>
-  field(key, label, value, 'date', 'min="1900-01-01" max="9998-12-31" required')
+const dateAttrs = 'min="1900-01-01" max="9998-12-31" required'
+const dateField = (key, label, value) => field(key, label, value, 'date', dateAttrs)
 const select = (key, label, items, value) =>
   `<label>${label}<select name="${key}">${options(items, value)}</select></label>`
 const pair = (a, b) => `<div class="cd-pair">${a}${b}</div>`
@@ -239,7 +239,8 @@ export function openForm(ctx, e = {}, copy = false) {
     .join('')
   const basic =
     field('title', '事件名称', e.title, 'text', 'required autofocus placeholder="想记住什么日子？"') +
-    dateField('date', '<span class="cd-date-label">目标日期</span>', e.date || ctx.day || localDay()) +
+    `<label class="form-field"><span class="cd-date-label">目标日期</span>
+      <input type="date" name="date" value="${esc(e.date || ctx.day || localDay())}" ${dateAttrs}></label>` +
     pair(
       select('eventType', '事件类型', types, e.eventType || 'normal'),
       `<label>分类<select name="categoryId"><option value="0">未分类</option>${categories}</select></label>`,

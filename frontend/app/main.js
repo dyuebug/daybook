@@ -1,5 +1,5 @@
-import { $, empty, esc } from '../shared/ui.js'
-import { pageSize, s, selectDay } from '../shared/state.js'
+import { $, empty, esc, icon } from '../shared/ui.js'
+import { s, selectDay } from '../shared/state.js'
 import { add, monthStart } from '../shared/dates.js'
 import { dialog } from '../shared/forms.js'
 import { api, startSession, records } from '../shared/api.js'
@@ -10,8 +10,8 @@ import { chooser, editor, saveRecord } from '../pages/records/editor.js'
 import { search } from '../pages/records/list.js'
 import { openNote, writing } from './note-dialog.js'
 import { saveSettings, settingsAction, tests } from '../pages/settings/channels.js'
-import { closeBinding, error, modal, show, toast } from './dialog.js'
-import { activeCalendar, activeCounts, activeNotebook, currentPage, go, navigate, render } from './navigation.js'
+import { closeBinding, confirmDialog, error, feedback, modal, rememberTrigger, show, toast } from './dialog.js'
+import { activeCalendar, activeCounts, activeNotebook, currentPage, go, navigate, render, turnPage } from './navigation.js'
 import { countEvents } from '../pages/countdown/api.js'
 import { announceHealth } from '../shared/health-sync.js'
 import { connectRecords, syncRecords, writeRecord } from '../shared/habit-data.js'
@@ -21,7 +21,14 @@ import { requestId } from '../pages/tasks/drafts.js'
 import { startNotices } from '../pages/tasks/notices.js'
 import { bookAction, canLeave, changeMonth, dirty, edited, financialForm, ledgerAction, ledgerSubmit, openMoney } from '../pages/ledger/ledger.js'
 
-let editing
+let editing, editingInstance
+
+// 记录弹窗可跨 Hash 切页，保存和删除都应使用打开时的记录版本与实例。
+function updateEditor(path, body, msg) {
+  if (editingInstance !== s.instance)
+    throw Object.assign(new Error('数据实例已改变，请先复制编辑内容，再刷新页面。'), { status: 409 })
+  return update(path, body, msg, editing.kind)
+}
 
 // 复用主导航。选择目的地时替换临时项，避免返回时多退一次。
 let closeHabitMenu
@@ -72,16 +79,16 @@ async function init(code,reconnecting=false) {
   startNotices()
 }
 
-async function update(path, body, msg) {
+async function update(path, body, msg, recordKind) {
   const page = currentPage(), instance = s.instance
   const owner = modal.open ? modal.firstElementChild : null
   const quick = $('#quick input')
   const initialTitle = owner ? editing?.title : body.title
-  const kind = body.kind || s.rows.find(r=>r.id===body.id)?.kind
+  const kind = recordKind || body.kind || s.rows.find(r=>r.id===body.id)?.kind
   if (path==='health' && body.action==='drink') {
     const result=await writeRecord(path,body,'饮水 +250 mL')
-    if (result.needsPair) return toast('饮水已暂存，请重新配对后同步')
-    if (result.pendingSync) return toast('饮水已保存在本机，可在健康管理查看同步状态')
+    if (result.needsPair) return toast('饮水已暂存，请重新配对后同步', 'pending')
+    if (result.pendingSync) return toast('饮水已保存在本机，可在健康管理查看同步状态', 'pending')
   } else await writeOnce(async () => {
     const receipt = await api(path, body)
     const valid = path === 'save'
@@ -95,7 +102,7 @@ async function update(path, body, msg) {
   }
   const current = owner && modal.open && owner === modal.firstElementChild
   if (current) modal.close()
-  if (page !== currentPage() || instance !== s.instance) return toast(msg)
+  if (page !== currentPage() || instance !== s.instance) return toast(msg, 'success')
   if (path === 'save' && !body.id) {
     if (current && body.date && s.page === 'calendar') selectDay(body.date)
     if (body.kind === 'task' && quick && quick.value === initialTitle) quick.value = ''
@@ -109,16 +116,39 @@ async function update(path, body, msg) {
   try {
     if (path === 'settings') {
       const info = await page.info.run(({ signal }) => api('info', null, undefined, signal))
-      if (!info || page !== currentPage()) return toast(msg)
+      if (!info || page !== currentPage()) return toast(msg, 'success')
       Object.assign(s, info)
     }
     await render()
   } catch (e) {
     if (e.message === 'PAIR') throw e
-    toast(msg + '，列表刷新失败，请重新加载页面')
+    toast(msg + '，列表刷新失败，请重新加载页面', 'warning')
     return
   }
-  toast(msg)
+  toast(msg, 'success')
+}
+
+function addChooserReturn(kind) {
+  const form = modal.querySelector('#editor')
+  const back = document.createElement('button')
+  back.type = 'button'
+  back.className = 'plain choice-back'
+  back.setAttribute('aria-label', '返回记录类型')
+  back.innerHTML = icon('arrow-left')
+  modal.querySelector('.section-title').prepend(back)
+  let changed = false
+  form.addEventListener('input', () => { changed = true }, { once: true })
+  back.onclick = async () => {
+    if (form.hasAttribute('aria-busy')) return
+    if (changed && !await confirmDialog({
+      title: '返回记录类型？',
+      message: '返回后会放弃这次填写的内容。取消可继续编辑。',
+      confirmText: '放弃并返回',
+    })) return
+    if (!modal.open || !form.isConnected) return
+    show(chooser())
+    modal.querySelector(`[data-act="new:${CSS.escape(kind)}"]`)?.focus()
+  }
 }
 
 function openEditor(k, r = {}) {
@@ -134,6 +164,7 @@ function openEditor(k, r = {}) {
   }
   if (['expense','income'].includes(k)) return openMoney(k, r, render)
   editing = { kind: k, ...r }
+  editingInstance = s.instance
   if (k === 'note') {
     if (activeNotebook()) return activeNotebook().compose()
     openNote(r, async (_, message) => {
@@ -146,7 +177,9 @@ function openEditor(k, r = {}) {
     })
     return
   }
+  const fromChooser = modal.open && modal.querySelector('.chooser')
   show(editor(k, r))
+  if (fromChooser) addChooserReturn(k)
   if (k === 'task') modal.querySelector('#editor').dataset.task = ''
   if (k === 'habit') modal.querySelector('#editor').dataset.habit = ''
 }
@@ -173,6 +206,8 @@ async function action(act,trigger) {
   const [cmd, arg] = act.split(':')
   const r = s.rows.find((x) => x.id === +arg)
   switch (cmd) {
+    case 'retry-panel':
+      return turnPage('retry')
     case 'retry-book':
       return render()
     case 'quick-money':
@@ -181,6 +216,13 @@ async function action(act,trigger) {
       if (closeHabitMenu) return closeHabitMenu(arg)
       document.body.classList.remove('open')
       return go(arg)
+    case 'unpair':
+      if (await confirmDialog({
+        title: '断开这台设备的配对？',
+        message: '断开后需重新配对才能访问电脑端。请先确认离线记录已同步。',
+        confirmText: '断开配对',
+      })) return settingsAction(cmd, arg, update)
+      break
     case 'menu':
       if (closeHabitMenu) return closeHabitMenu()
       if (document.body.classList.contains('habit-shell') && matchMedia('(max-width: 980px)').matches)
@@ -203,10 +245,20 @@ async function action(act,trigger) {
       if (!modal.querySelector('#pairing')) modal.close()
       break
     case 'remove': {
-      const original = modal.open && editing?.kind === 'habit' && editing.id === +arg ? editing : r
-      if (confirm(original.kind === 'habit' ? '确定删除此习惯？打卡历史会保留。' : '确定删除这条记录？'))
-        return update('delete', { id: original.id, taskVersion: original.taskVersion, habitVersion: original.habitVersion }, '记录已删除')
-      break
+      const form = modal.querySelector('#editor')
+      if (!modal.open || !form || editing?.id !== +arg) throw new Error('记录已变更，请重新打开。')
+      if (form.inert || form.hasAttribute('aria-busy')) return
+      const { id, kind, taskVersion, habitVersion } = editing
+      if (!confirm(kind === 'habit' ? '确定删除此习惯？打卡历史会保留。' : '确定删除这条记录？')) return
+      // 删除和保存竞争同一份记录，确认后到回执前共用表单锁。
+      form.inert = true
+      form.setAttribute('aria-busy', 'true')
+      try {
+        return await updateEditor('delete', { id, taskVersion, habitVersion }, '记录已删除')
+      } finally {
+        form.inert = false
+        form.removeAttribute('aria-busy')
+      }
     }
     case 'mark':
       return update(
@@ -250,9 +302,8 @@ async function action(act,trigger) {
     }
     case 'more':
     case 'back':
-      s.offset += cmd === 'more' ? pageSize : -pageSize
       window.scrollTo(0, 0)
-      return render()
+      return turnPage(cmd)
     case 'span':
       s.span = +arg
       return render()
@@ -274,7 +325,7 @@ async function action(act,trigger) {
       show(
         dialog(
           '今日提醒',
-          rows.map((r) => `<div class="row"><b>${r.time}</b>${esc(r.title)}</div>`).join('') ||
+          rows.map((r) => `<div class="row"><b>${esc(r.time)}</b>${esc(r.title)}</div>`).join('') ||
             empty('calendar', '今天没有待发送的事项') + `<p>新建待办、习惯、用药或倒数日时可以开启通知。</p>`,
         ),
       )
@@ -287,6 +338,25 @@ async function action(act,trigger) {
 
 async function submit(form, submitter) {
   if (financialForm(form)) return ledgerSubmit(form, submitter)
+  if (!['editor', 'goal', 'connection', 'qq-assistant', 'pairing'].includes(form.id)) return submitForm(form)
+  if (form.hasAttribute('aria-busy')) return
+  const button = form.querySelector('.primary')
+  const caption = button?.textContent
+  form.querySelector('output[data-kind]')?.remove()
+  form.setAttribute('aria-busy', 'true')
+  const status = setTimeout(() => {
+    if (button?.isConnected) button.textContent = form.id === 'pairing' ? '连接中…' : '保存中…'
+  }, 180)
+  try {
+    await submitForm(form)
+  } finally {
+    clearTimeout(status)
+    if (button) button.textContent = caption
+    form.removeAttribute('aria-busy')
+  }
+}
+
+async function submitForm(form) {
   const v = Object.fromEntries(new FormData(form))
   switch (form.id) {
     case 'jump':
@@ -314,9 +384,9 @@ async function submit(form, submitter) {
     case 'editor': {
       if (form.inert) return
       const active = () => modal.open && form.isConnected
-      if (editing.kind === 'task' || editing.kind === 'habit') form.inert = true
+      form.inert = true
       try {
-        return await saveRecord(editing, v, update, active)
+        return await saveRecord(editing, v, updateEditor, active)
       } finally {
         form.inert = false
       }
@@ -334,29 +404,39 @@ modal.addEventListener('change', (e) => {
 
 async function run(button, handle) {
   if (button?.disabled) return
+  rememberTrigger(button)
   const owner = modal.open ? modal.firstElementChild : null
   if (button) button.disabled = true
   try {
     await handle()
   } catch (err) {
-    if (modal.open && owner !== modal.firstElementChild) toast(err.message === 'PAIR' ? '配对已失效' : err.message)
-    else error(err)
+    if (modal.open && owner !== modal.firstElementChild) {
+      const { message, kind } = feedback(err)
+      toast(err.message === 'PAIR' ? '配对已失效' : message, kind)
+    } else error(err)
   } finally {
     if (button) button.disabled = false
   }
 }
 modal.addEventListener('input', edited)
 modal.addEventListener('change', edited)
+const composing = new WeakSet()
+document.addEventListener('compositionstart', e => composing.add(e.target))
+document.addEventListener('compositionend', e => composing.delete(e.target))
 document.addEventListener('submit', (e) => {
   e.preventDefault()
+  if (composing.has(document.activeElement) && document.activeElement.form === e.target) return
   run(e.submitter, () => submit(e.target, e.submitter))
 })
 document.addEventListener('click', (e) => {
   if (!e.target.closest('.book-more')) $('.book-more[open]')?.removeAttribute('open')
   const button = e.target.closest('[data-act]')
+  // 确认层本身限制重复点击，保留触发按钮的焦点供原生 dialog 返回。
+  if (button?.dataset.act === 'unpair') return run(null, () => action('unpair', button))
   if (button) run(button, () => action(button.dataset.act,button))
 })
 document.addEventListener('keydown', (e) => {
+  if (e.isComposing || composing.has(e.target) || $('.db-confirm[open]')) return
   if (s.page === 'ledger' && !modal.open && !e.isComposing && e.key === 'n' && !e.ctrlKey && !e.altKey && !e.metaKey && !e.target.matches('input,select,textarea')) {
     e.preventDefault()
     run(null, () => action('quick-money'))
@@ -389,6 +469,14 @@ window.addEventListener('hashchange', (event) => {
   navigate(location.hash.slice(1)).catch(error)
 })
 modal.addEventListener('cancel', (e) => {
+  if (composing.has(document.activeElement)) return e.preventDefault()
+  // 在途写入仍由原表单持有，Esc 可离开，迟到的回执不得关闭下一个弹窗。
+  if (modal.querySelector('#editor[aria-busy=true]:not([data-trade])')) return
+  const back = modal.querySelector('.choice-back')
+  if (back) {
+    e.preventDefault()
+    return back.click()
+  }
   if (!canLeave()) e.preventDefault()
   if (writing) {
     e.preventDefault()

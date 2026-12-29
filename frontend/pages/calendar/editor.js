@@ -29,12 +29,14 @@ async function request(path, body, controller) {
   }
 }
 
-function overlapNotice({ conflicts, checkedUntil, limited, zone, preservedExceptions }) {
+function overlapNotice({ conflicts, checkedUntil, limited, zone, preservedExceptions, reminderTimes }) {
   const rows = conflicts.map(({ title, start, end }) => {
     const span = end.length === 10 ? start + ' 至 ' + add(end, -1) + ' · 全天' : start + ' 至 ' + end
     return '<li>' + esc(title) + '<br><small>' + esc(span) + '</small></li>'
   })
-  return '<strong>' + (rows.length ? '以下日程有时间冲突' : '时间冲突检查范围有限') + '</strong>' +
+  return '<strong>' + (rows.length ? '以下日程有时间冲突' : limited ? '时间冲突检查范围有限' : '请确认日程提醒') + '</strong>' +
+    (reminderTimes?.length ? '<p>提案首个有效实例的提醒时间（含时差）<br>' + reminderTimes.map(esc).join('<br>') +
+      '<br>改期后的未来触发点可能再次提醒。</p>' : '') +
     (rows.length ? '<p>显示时区 · ' + esc(zone === 'Local' ? '服务器本地时间' : zone) + '</p><ul>' + rows.join('') + '</ul>' : '') +
     (limited ? '<p>检查至 ' + esc(checkedUntil) + '，最多展示 20 项。其他时间仍可能冲突。</p>' : '') +
     (preservedExceptions ? '<p>保留 ' + esc(preservedExceptions) + ' 个已有例外。</p>' : '') +
@@ -96,7 +98,7 @@ function eventBody(fields, event) {
   return input
 }
 
-export function calendarEditor(root, { saved, focus, relations }) {
+export function calendarEditor(root, { saved, focus, relations, reminders }) {
   const dialog = document.createElement('dialog')
   dialog.id = 'cw-editor'
   dialog.setAttribute('aria-labelledby', 'cwe-title')
@@ -196,7 +198,7 @@ export function calendarEditor(root, { saved, focus, relations }) {
       if (preview !== command || expired) return
       if (data.instance !== command.body.instance || !Array.isArray(data.conflicts))
         throw new Error('无法核对冲突，请重新读取。')
-      if (!data.conflicts.length && !data.limited) return resolvePreview(true)
+      if (!data.conflicts.length && !data.limited && !data.reminderTimes?.length) return resolvePreview(true)
       const notice = find('.cwe-preview')
       notice.innerHTML = overlapNotice(data)
       notice.hidden = false
@@ -347,6 +349,7 @@ export function calendarEditor(root, { saved, focus, relations }) {
       try {
         const next = scopedEvent(event, item.occurrenceId, scope, change)
         editEvent(next, false, !!change)
+        if (!change && event.hasReminders) message('已设提醒将随改期重算，未来触发点可能再次提醒。')
       } catch (error) {
         message(error.message)
       }
@@ -365,8 +368,9 @@ export function calendarEditor(root, { saved, focus, relations }) {
   function detail(event, item, change) {
     const selected = event.occurrence || event
     const calendar = session.calendars.find(c => c.id === selected.calendarId)
-    const canEdit = item.capabilities?.edit
-    const canDelete = item.capabilities?.delete
+    const restricted = event.hasReminders && !session.prefs.canManage
+    const canEdit = !restricted && item.capabilities?.edit
+    const canDelete = !restricted && item.capabilities?.delete
     const stale = event.version !== item.version
     if (change && !stale && canEdit && (item.capabilities.move || item.capabilities.resize))
       return chooseScope(event, item, false, change)
@@ -378,9 +382,12 @@ export function calendarEditor(root, { saved, focus, relations }) {
       ${selected.description ? '<p>' + esc(selected.description) + '</p>' : ''}
       <small>创建于 ${auditTime(event.createdAt)}<br>修改于 ${auditTime(event.updatedAt)} · 版本 ${event.version}</small></div>
       <div class="cw-day-actions">${item.capabilities?.focus ? button('focus','开始专注','soft','timer') : ''}
+        ${session.prefs.canManage ? button('reminders',event.hasReminders?'管理提醒':'设置提醒') : ''}
+        ${restricted?'<small>已设外发提醒，仅可在本机修改或删除日程。</small>':''}
         ${button('relations','关联内容','line','link-2')}</div>
       <div class="actions">${canDelete ? button('remove', '删除', 'danger', 'trash-2') : ''}
       ${button('copy', '复制', 'line', 'copy')}${canEdit ? button('edit', '编辑', 'primary', 'pencil-line') : ''}</div>`, {
+      reminders: () => { close(); reminders({id:item.sourceId,occurrenceId:item.occurrenceId,version:event.version}) },
       relations: () => {
         const day=session.day
         close()
@@ -400,8 +407,8 @@ export function calendarEditor(root, { saved, focus, relations }) {
         ${dot(c.color)}<span>${esc(c.name)}</span><small>${c.archived ? '已归档' : c.id === defaultCalendarId ? '默认' : ''}</small>
         ${icon('chevron-right', 16)}</button>`).join('')
       render('管理日历', '<div class="cwe-list">' + list + '</div><div class="cwe-tools">' +
-        button('zone', '显示时区') + button('create', '新建日历', 'primary', 'plus') + '</div>', {
-        zone: editZone,
+        button('zone', '显示时区') + button('work', '工作时间') + button('create', '新建日历', 'primary', 'plus') + '</div>', {
+        zone: editZone, work: editWork,
         create: () => editCalendar({}),
         calendar: el => editCalendar(calendars.find(c => c.id === el.dataset.id), defaultCalendarId),
       })
@@ -410,6 +417,21 @@ export function calendarEditor(root, { saved, focus, relations }) {
   function savePreferences(changes) {
     const { version, timezone, workWeek, workStart, workEnd, defaultMinutes, defaultCalendarId } = session.prefs
     write('preferences', { version, timezone, workWeek, workStart, workEnd, defaultMinutes, defaultCalendarId, ...changes })
+  }
+  function editWork() {
+    const p = session.prefs
+    render('工作时间', '<small>按日历显示时区计算工作日空档。默认时长用于新建定时日程。</small>' +
+      '<div class="cw-weekdays">' + [...'一二三四五六日'].map((label,i) =>
+        check('weekday'+i,'周'+label,Boolean(p.workWeek & (1<<i)))).join('') + '</div>' +
+      field('workStart','上班',p.workStart,'time','required') +
+      field('workEnd','下班',p.workEnd,'time','required') +
+      field('defaultMinutes','默认时长（分钟）',p.defaultMinutes,'number','required min="1" max="1440"'), {}, () => {
+      let workWeek = 0
+      for (let i=0;i<7;i++) if (fields['weekday'+i].checked) workWeek |= 1<<i
+      const workStart = fields.workStart.value, workEnd = fields.workEnd.value
+      if (!workWeek || workEnd<=workStart) return message('请至少选一个工作日，下班时间须晚于上班时间。')
+      savePreferences({workWeek,workStart,workEnd,defaultMinutes:Number(fields.defaultMinutes.value)})
+    })
   }
   function editZone() {
     const deviceZone = Intl.DateTimeFormat().resolvedOptions().timeZone

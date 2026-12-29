@@ -27,13 +27,13 @@ function previous() {
   return {tab:'overview',range:'seven'}
 }
 
-export function createInsights(host,{store,signal}) {
+export function createInsights(host,{store,signal,initial}) {
   host.classList.add('ir')
   host.innerHTML = controls
   const find = q=>host.querySelector(q)
   const select = find('.ir-picker select'), form = find('form'), status = find('.ir-status')
   const main = find('.ir-report'), detail = find('.ir-drill'), caption = find('.ir-caption')
-  let {tab,range,from,to} = previous()
+  let {tab,range,from,to} = initial || previous()
   let response, rows, keys, month, drill, ctl, retry, scroll, origin, historyOffset=0
   select.value = range
   form.hidden = range!=='custom'

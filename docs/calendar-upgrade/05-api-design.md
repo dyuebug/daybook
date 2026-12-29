@@ -1,6 +1,8 @@
 # 05 · 日历 API 与集成示例
 
-## Phase 1–6 已注册接口
+## Phase 1–7 已注册接口
+
+Phase 7 的正式契约见[高级接口](#高级接口)。早期规划中的独立订阅凭据端点未注册。
 
 单程序和分离版共用 `/api/calendar/` 前缀。下表为相对路径。所有请求都带 `X-Daybook: 1`，浏览器使用同源请求，配对入口另带 `Authorization: Bearer <配对码>`。沿用 Protect、webapi.Guard 和 [App.api](../../backend/routes.go)。旧 `/calendar/{token}` 继续提供原订阅内容，不发布新日程。
 
@@ -234,8 +236,48 @@ GET 可附 `instance` 核对原库，拒绝未知或重复参数。POST 使用 a
 
 | 候选接口 | 输入与结果 | 权限与阶段 |
 |---|---|---|
-| POST `/api/calendar/search`、GET `/api/calendar/analysis` | 范围筛选、稳定游标或日/周统计与完整性。关键词放请求体，搜索无写入 | P7，敏感层不读不搜。知识库单独查询合并 |
-| POST `/api/calendar/ics/{preview,confirm,export}`、`/api/calendar/feeds/{create,revoke}` | 文件预览、选择导入、按日历导出或撤销。export 返回 text/calendar，使用现有认证头的专用下载封装 | P7 建议仅本机。GET `/calendar/events/{token}` 独立发布 |
+| POST `/api/calendar/search`、GET `/api/calendar/analysis` | 范围筛选、稳定游标或日/周统计与完整性。关键词放请求体，搜索无写入 | P7 已实现。仅显式来源，知识库须通过实例校验，金额和正文不参与匹配 |
+| POST `/api/calendar/ics/{preview,confirm,export}`、`/api/calendar/feeds/{create,revoke}` | 文件预览、选择导入、按日历导出或撤销。export 返回 text/calendar，使用现有认证头的专用下载封装 | 仅本机的三个 ics 接口已实现。feeds 与独立发布未实施 |
 | POST `/api/calendar/ai/{preview,confirm}` | 输入意图和必要时间上下文，预览结构化草稿。确认核对草稿、当前版本、模型配置和冲突后派发正式命令 | P9 仅本机，无直接模型写入口 |
 
 扩展来源须先按原域权限、可见性和就绪状态裁剪。键保留来源和角色，例如 task:42:deadline 与 task:42:block。日期点不补造结束时刻，timeKind 区分 planned、deadline、actual、target、business、preview。知识库保留自己的 scope 和独立请求。搜索游标应绑定条件及实例，正文、敏感金额和健康明细不得进入未授权摘要。例外、拆分与回执已原子提交。后续关联变化需纳入同一事务边界。旧业务写入仍走各自服务。
+
+## 高级接口
+
+以下路径相对 `/api/calendar/`。示例中的 `INSTANCE`、日历和日程 ID、版本、渠道、UID 及预览摘要应换成当前服务的真实值。写入成功后重新读取日程或范围。遇到回执未知时按相同请求号和相同请求体重试。版本过期或已有 UID 冲突时重新核对，禁止自动覆盖。
+
+### 提醒与工作时间
+
+`GET reminders?instance=INSTANCE&id=12&occurrenceId=single`，重复实例用原业务日期替换 single。配对端只读 `{instance,version,hasReminders}`。本机增加 `title,series,allDay,timezone,rules,times,channels,history`。times 与规则同序，history 为本次最近 16 条投递，字段为 channel、fireAt、state、attempts。日程详情有规则时带 hasReminders。配对端无权改删启用外发的日程，也不能预览其修改。原 `POST preview` 本机可返回 `reminderTimes`，为预览窗口内首个有效拟议实例按新时间换算的规则触发点，不承诺一定发送。
+
+`POST reminders` 仅本机，沿用父日程版本和 calendar_requests。整组覆盖，`rules:[]` 清除，省略数组会拒绝。最多八条，minute / hour / day 分别最多 43200 / 720 / 30，零代表准时，全天当地钟点默认 09:00。
+
+```json
+{"instance":"INSTANCE","requestId":"rules-12-v3","id":"12","occurrenceId":"single","version":3,"rules":[{"value":10,"unit":"minute","clock":"09:00","channel":"email"},{"value":1,"unit":"day","clock":"08:15","channel":"email"}]}
+```
+
+成功回执形如 `{"instance":"INSTANCE","id":"12","version":4,"replayed":false}`。`POST preferences` 继续提交完整偏好和版本。workWeek 位 0–6 对应周一至周日，1–127。workStart 与 workEnd 为同日 HH:mm，结束须晚于开始，defaultMinutes 为 1–1440。
+
+### 搜索与时间分析
+
+`POST search` 是只读查询。当前窗口和翻页都重建授权投影，按日期、全天优先、起点和唯一键排序。范围 1–42 个显示日，until 排他。来源必填，逗号分隔，可选 event、task、habit、focus、count、note、health、financeSummary、knowledge。知识库沿用 X-KB-Instance 和原权限守卫。禁止使用旧 finance 明细名或请求显示金额。仅检索投影标题，关键词至多 200 字符。可组合 status、color、priority（0–3）、allDay、recurring。calendarIds 不传表示全部活动日历，空串表示不显示原生日程。
+
+```json
+{"instance":"INSTANCE","from":"2028-02-28","until":"2028-03-06","zone":"Asia/Shanghai","sources":"event,task","calendarIds":"1,2","keyword":"评审","allDay":false,"limit":30}
+```
+
+返回 `{instance,complete,layers,results:[{key,day,title,source,timeKind,start,clock,status}],next}`。limit 默认 30、上限 100。next 非空时作为 after 续页，游标条目已消失返回 409。分页不冻结数据库，排序发生变化时重新搜索。
+
+`GET analysis?instance=INSTANCE&from=2028-02-28&until=2028-03-06&zone=Asia%2FShanghai&sources=event,task,focus,habit&calendarIds=1,2`。源默认 event,task，只接受这四类，必须选择计划来源。返回范围元信息、任务时区的 reviewToday、days、totals、byCalendar、taskSeconds、taskCount、doneCount、habits、habitDone。每天及 totals 均含 plannedSeconds、busySeconds、conflictSeconds、workSeconds、freeSeconds、focusSeconds。每天另有 date、free 和 conflicts，区间字段 start/end 为带偏移 RFC3339 字符串。未开启专注时前端标明未启用。口径见 [07](07-module-integration.md)。
+
+### 本机文件交换
+
+`POST ics/preview` 不写库。示例采用 UTF-8 文本与排他结束日期。
+
+```json
+{"instance":"INSTANCE","calendarId":"1","version":1,"content":"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:review-2028\r\nSUMMARY:评审\r\nDTSTART;VALUE=DATE:20280229\r\nDTEND;VALUE=DATE:20280301\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"}
+```
+
+返回 `{digest,rows:[{uid,title,date,timing,keys,status,reason?}]}`。status 为 new、duplicate、conflict 或 unsupported。`POST ics/confirm` 向原样请求体加入 `{"digest":"预览返回值","requestId":"ics-2028-1","selected":["review-2028"]}` 的三个字段。确认时重新比较目标日历版本、摘要、所选完整系列与 UID，全部成功才提交，返回 `{digest,imported,replayed?}`。
+
+`POST ics/export` 提交 `{"instance":"INSTANCE","calendarIds":["1"],"location":false,"description":false}`，返回 text/calendar，最多 100 个活动日历，默认不含地点、描述、提醒与关联内容。文件上限、规则和拒绝条件见 [验收报告](11-acceptance.md)。原订阅令牌与路由不变。

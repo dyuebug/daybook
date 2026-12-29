@@ -54,6 +54,17 @@ func TestCalendarHealthProjection(t *testing.T) {
 	read := func(value, count float64) {
 		t.Helper()
 		before := changes()
+		search := calendarJSON{"from": date, "until": "2024-03-01", "sources": "health"}
+		hits := paired.request("search", search, 200)
+		calendarRows(t, hits, "results", 3)
+		rawHits, _ := json.Marshal(hits)
+		for _, secret := range []string{"私密", "体重", "weight", "measuredAt", "mL"} {
+			if strings.Contains(string(rawHits), secret) {
+				t.Fatal("健康搜索暴露详情", secret)
+			}
+		}
+		search["keyword"] = "私密"
+		calendarRows(t, local.request("search", search, 200), "results", 0)
 		page := paired.request(query, nil, 200)
 		days := local.request(density, nil, 200)["days"].(calendarJSON)
 		if len(days) != 1 || days[date] != 3.0 || changes() != before {

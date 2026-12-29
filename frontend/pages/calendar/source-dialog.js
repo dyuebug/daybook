@@ -18,7 +18,7 @@ export function sourceDialog(root,{signal,valid}) {
   }
   function leave() {
     if (session?.writing || (session?.uncertain && !confirm('保存结果未确认。离开后请先核对原记录，仍要关闭吗？'))) return false
-    if (session?.dirty?.() && !confirm('会议记录标题还未保存，确定放弃更改？')) return false
+    if (session?.dirty?.() && !confirm('更改还未保存，确定放弃更改？')) return false
     close()
     return true
   }

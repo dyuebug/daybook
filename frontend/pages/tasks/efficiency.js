@@ -65,7 +65,8 @@ export function mountEfficiency(view,page,id,day) {
         if (!component) {
           const { createInsights } = await import('../stats/insights.js')
           if (signal.aborted) return
-          component = createInsights(host,{store,signal})
+          component = createInsights(host,{store,signal,
+            initial:id && day ? {tab:'overview',range:'custom',from:id,to:day} : undefined})
           status.hidden = true
           host.hidden = false
         }

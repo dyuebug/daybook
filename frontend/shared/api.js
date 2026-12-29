@@ -23,6 +23,7 @@ function needsKnowledge(path,body) {
   if (path.startsWith('knowledge/')) return true
   if (!path.startsWith('calendar/')) return false
   const [route,params]=path.split('?')
+  if (route==='calendar/search') return body?.sources?.split(',').includes('knowledge')
   if (route.startsWith('calendar/relations/')) return body?.kind==='knowledge'
   const query=new URLSearchParams(params)
   if (route==='calendar/relations') return query.get('knowledge')==='1'
@@ -106,8 +107,8 @@ async function readGeneration(body, onDelta, session) {
   }
 }
 
-export async function download(path, filename, signal) {
-  const res = await request(path, null, { pair: token, signal })
+export async function download(path, filename, signal, body = null) {
+  const res = await request(path, body, { pair: token, signal })
   if (res.status === 401) throw new Error('PAIR')
   if (!res.ok) throw new Error((await res.json()).error || '下载失败')
   const link = document.createElement('a')

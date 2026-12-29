@@ -24,7 +24,7 @@ func Version(db reader) (int, error) {
 	err = db.QueryRow(`SELECT coalesce(max(version),0),
 		coalesce(min(version)=1 AND count(*)=max(version) AND count(DISTINCT version)=count(*),0)
 		FROM calendar_migrations`).Scan(&version, &valid)
-	if err != nil || !valid || version > 4 {
+	if err != nil || !valid || version > 5 {
 		return 0, errors.New("日历数据库版本未知、缺失或不连续")
 	}
 	if version == 1 {
@@ -46,6 +46,14 @@ func Version(db reader) (int, error) {
 		if err = db.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE lower(name) IN
 		 ('calendar_event_relations','calendar_relation_target'))`).Scan(&partial); err != nil || partial {
 			return 0, errors.New("日历数据库版本与内容关联表不符")
+		}
+	}
+	if version < 5 {
+		var partial bool
+		if err = db.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE lower(name) IN
+		 ('calendar_event_reminders','calendar_reminders_event','calendar_deliveries','calendar_delivery_queue',
+		  'calendar_channel_delete','calendar_channel_replace'))`).Scan(&partial); err != nil || partial {
+			return 0, errors.New("日历数据库版本与提醒表不符")
 		}
 	}
 	return version, nil
@@ -133,6 +141,39 @@ func Validate(db reader) error {
 		 ='target_kind,target_instance,target_id'`).Scan(&valid)
 	if err != nil || !valid {
 		return errors.New("日历数据库结构缺少内容关联、外键或索引")
+	}
+	if version < 5 {
+		return nil
+	}
+	err = db.QueryRow(`SELECT
+		EXISTS(SELECT 1 FROM calendar_migrations WHERE version=5 AND applied_at IS NOT NULL)
+		AND (SELECT count(*) FROM sqlite_schema WHERE type='trigger' AND tbl_name='channels'
+		 AND name IN ('calendar_channel_delete','calendar_channel_replace'))=2
+		AND EXISTS(SELECT 1 FROM pragma_table_info('calendar_event_reminders') WHERE name='id' AND pk=1 AND type='INTEGER')
+		AND (SELECT count(*) FROM pragma_table_info('calendar_event_reminders') WHERE "notnull"=1 AND pk=0 AND
+		 ((type='INTEGER' AND name IN ('event_id','offset_value','enabled','active_from'))
+		 OR (type='TEXT' AND name IN ('offset_unit','local_clock','channel'))))=7
+		AND (SELECT count(*) FROM pragma_foreign_key_list('calendar_event_reminders'))=1
+		AND EXISTS(SELECT 1 FROM pragma_foreign_key_list('calendar_event_reminders')
+		 WHERE "from"='event_id' AND "table"='calendar_events' AND "to"='id' AND on_delete='NO ACTION')
+		AND EXISTS(SELECT 1 FROM pragma_index_list('calendar_event_reminders') WHERE name='calendar_reminders_event' AND partial=0 AND "unique"=1)
+		AND (SELECT group_concat(name,',' ORDER BY seqno) FROM pragma_index_info('calendar_reminders_event'))
+		 ='event_id,offset_value,offset_unit,local_clock,channel'
+		AND (SELECT group_concat(name,',' ORDER BY pk) FROM pragma_table_info('calendar_deliveries')
+		 WHERE pk>0 AND "notnull"=1 AND type=CASE WHEN pk IN (2,4) THEN 'TEXT' ELSE 'INTEGER' END)
+		 ='event_id,original_key,rule_id,channel,fire_at'
+		AND (SELECT count(*) FROM pragma_table_info('calendar_deliveries') WHERE "notnull"=1 AND pk=0 AND
+		 ((type='INTEGER' AND name IN ('event_version','attempts','next_at','lease_until'))
+		 OR (type='TEXT' AND name IN ('state','lease_id'))))=6
+		AND (SELECT count(*) FROM pragma_foreign_key_list('calendar_deliveries'))=2
+		AND EXISTS(SELECT 1 FROM pragma_foreign_key_list('calendar_deliveries')
+		 WHERE "from"='event_id' AND "table"='calendar_events' AND "to"='id' AND on_delete='NO ACTION')
+		AND EXISTS(SELECT 1 FROM pragma_foreign_key_list('calendar_deliveries')
+		 WHERE "from"='rule_id' AND "table"='calendar_event_reminders' AND "to"='id' AND on_delete='NO ACTION')
+		AND EXISTS(SELECT 1 FROM pragma_index_list('calendar_deliveries') WHERE name='calendar_delivery_queue' AND partial=0 AND "unique"=0)
+		AND (SELECT group_concat(name,',' ORDER BY seqno) FROM pragma_index_info('calendar_delivery_queue'))='state,next_at'`).Scan(&valid)
+	if err != nil || !valid {
+		return errors.New("日历数据库结构缺少提醒、投递、渠道触发器、外键或索引")
 	}
 	return nil
 }

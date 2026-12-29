@@ -13,6 +13,9 @@ import { focusDetail, startFocus } from './focus.js'
 import { habitDetail } from './habit-detail.js'
 import { taskDetail } from './task-detail.js'
 import { createTimeBlock, blockFromWall, blockDay } from '../tasks/time-block.js'
+import { exchange } from './exchange.js'
+import { reminders } from './reminders.js'
+import { searchCalendar, analyzeCalendar } from './planning.js'
 import { calendarEditor } from './editor.js'
 import { calendarGestures } from './gestures.js'
 import { renderView } from './views.js'
@@ -69,7 +72,7 @@ export function mountCalendar(view, path) {
   const sources=sourceDialog(root,{signal,valid})
   const focus=event=>startFocus(sources,m,event)
   const content=calendarContent(sources,m,{valid,refresh,get})
-  const editor = calendarEditor(root,{focus,relations:content.relations,saved:({day,calendarId})=>{
+  const editor = calendarEditor(root,{focus,reminders:event=>reminders(sources,m,event,refresh),relations:content.relations,saved:({day,calendarId})=>{
     if (!valid()) return
     if (calendarId) m.hidden = m.hidden.filter(id=>id !== calendarId)
     return move(m.mode,day,{metadata:true})
@@ -399,6 +402,22 @@ export function mountCalendar(view, path) {
     if (cwMode) return move(cwMode,cwDate)
     if (cw==='note' && !busy()) return content.compose(m.day)
     if (cw==='focus' && !busy()) return focus()
+    if (['search','analysis','exchange'].includes(cw)) {
+      if (pending || !m.prefs.defaultCalendarId) return toast('请等日历读取完成')
+      if (overlay) dismiss()
+      if (cw==='analysis') return analyzeCalendar(sources,m,get)
+      if (cw==='exchange') return m.prefs.canManage && exchange(sources,m,refresh)
+      return searchCalendar(sources,m,async ({day,key})=>{
+        if (!validDay(day)) return
+        const loaded=move('day',day)
+        const current=request
+        await loaded
+        if (!valid() || request!==current || m.day!==day || busy()) return
+        const item=m.itemsByKey.get(key)
+        if (!item) return toast('条目已变化，请重新搜索')
+        await openItem(item,day)
+      })
+    }
     if (cw==='queue') return queue.toggle(true)
     if (cw==='manage') return editor.open(m,{manage:true})
     if (cw==='left' || cw==='right') return toggle(cw)

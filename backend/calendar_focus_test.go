@@ -40,6 +40,11 @@ func TestCalendarFocusProjection(t *testing.T) {
 		return n
 	}
 	before := changes()
+	report := paired.request("analysis?from=2023-12-31&until=2024-01-02"+zone+",event", nil, 200)
+	checkCalendarFields(t, report["totals"].(calendarJSON), calendarJSON{"focusSeconds": 180.0, "plannedSeconds": 0.0, "busySeconds": 0.0})
+	slices := calendarRows(t, report, "days", 2)
+	checkCalendarFields(t, slices[0], calendarJSON{"focusSeconds": 60.0})
+	checkCalendarFields(t, slices[1], calendarJSON{"focusSeconds": 120.0})
 	rows := calendarRows(t, paired.request(path, nil, 200), "items", 3)
 	for _, row := range rows {
 		checkCalendarFields(t, row, calendarJSON{"timeKind": "actual", "allDay": false, "source": "focus"})

@@ -18,6 +18,25 @@ const calendarFocusFixture = `
  VALUES(63,'fixture-private-session','countup',0,60,100,160,'finished');
  INSERT INTO focus_segments(session_id,started_at,ended_at) VALUES(63,100,160);`
 
+const calendarRelationFixture = `
+ INSERT INTO calendar_event_relations VALUES(1,'2024-02-29','knowledge','fixture-private-instance','doc-1');`
+
+const calendarReminderFixture = `
+ INSERT INTO channels VALUES('fixture-private-channel','{}');
+ INSERT INTO calendar_event_reminders(id,event_id,offset_value,offset_unit,local_clock,channel,enabled,active_from)
+ VALUES(17,1,1,'day','09:00','fixture-private-channel',1,123);
+ INSERT INTO calendar_deliveries(event_id,original_key,rule_id,channel,fire_at,event_version,state,attempts)
+ VALUES(1,'2024-02-29',17,'fixture-private-channel',1709110800,1,'sent',1);`
+
+func checkCalendarReminderFixture(t *testing.T, db *sql.DB) {
+	t.Helper()
+	taskCount(t, db, "SELECT count(*) FROM channels WHERE kind='fixture-private-channel' AND config='{}'", 1)
+	taskCount(t, db, `SELECT count(*) FROM calendar_event_reminders WHERE id=17 AND event_id=1 AND offset_value=1
+	 AND offset_unit='day' AND local_clock='09:00' AND channel='fixture-private-channel' AND enabled=1 AND active_from=123`, 1)
+	taskCount(t, db, `SELECT count(*) FROM calendar_deliveries WHERE event_id=1 AND original_key='2024-02-29'
+	 AND rule_id=17 AND channel='fixture-private-channel' AND fire_at=1709110800 AND event_version=1 AND state='sent' AND attempts=1`, 1)
+}
+
 // 直接运行历史脚本构造临时旧库，避免从新库反向删表漏掉版本差异。
 func oldCalendarDB(t *testing.T, path string, version int) *sql.DB {
 	t.Helper()
@@ -41,6 +60,9 @@ func oldCalendarDB(t *testing.T, path string, version int) *sql.DB {
 		taskSQL(t, db, calendarFocus+`INSERT INTO calendar_migrations VALUES(3,125);
 		 INSERT INTO focus_event_links VALUES(63,1,'2024-02-29');`)
 	}
+	if version >= 4 {
+		taskSQL(t, db, calendarRelations+`INSERT INTO calendar_migrations VALUES(4,126);`+calendarRelationFixture)
+	}
 	return db
 }
 
@@ -53,7 +75,7 @@ func TestCalendarInitialization(t *testing.T) {
 		}
 		t.Cleanup(func() { db.Close() })
 		taskCount(t, db, "SELECT count(*) FROM calendar_migrations WHERE version=1 AND applied_at>0", 1)
-		taskCount(t, db, "SELECT count(*) FROM calendar_migrations WHERE applied_at>0", 4)
+		taskCount(t, db, "SELECT count(*) FROM calendar_migrations WHERE applied_at>0", 5)
 		taskCount(t, db, "SELECT count(*) FROM task_migrations", 10)
 		if i == 0 {
 			taskCount(t, db, "SELECT count(*) FROM calendars WHERE id=1 AND name='个人' AND archived_at IS NULL", 1)
@@ -106,7 +128,7 @@ func TestCalendarV1Upgrade(t *testing.T) {
 		if err := initCalendar(db); err != nil {
 			t.Fatal(err)
 		}
-		taskCount(t, db, "SELECT count(*) FROM calendar_migrations", 4)
+		taskCount(t, db, "SELECT count(*) FROM calendar_migrations", 5)
 		taskCount(t, db, "SELECT count(*) FROM calendar_events WHERE uid='fixture-uid' AND version=1", 1)
 		taskCount(t, db, "SELECT count(*) FROM calendar_requests WHERE request_id='fixture-command'", 1)
 		taskCount(t, db, "SELECT count(*) FROM calendar_event_exceptions", 0)
@@ -133,7 +155,7 @@ func TestCalendarV2FocusUpgrade(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { current.Close() })
-		taskCount(t, current, "SELECT count(*) FROM calendar_migrations", 4)
+		taskCount(t, current, "SELECT count(*) FROM calendar_migrations", 5)
 		taskCount(t, current, "SELECT count(*) FROM focus_sessions WHERE id=63 AND elapsed=60", 1)
 		taskCount(t, current, "SELECT count(*) FROM focus_segments WHERE session_id=63 AND ended_at=160", 1)
 		taskCount(t, current, "SELECT count(*) FROM calendar_event_exceptions WHERE original_key='2024-03-03'", 1)
@@ -182,7 +204,7 @@ func TestCalendarV3RelationsUpgrade(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { current.Close() })
-		taskCount(t, current, "SELECT count(*) FROM calendar_migrations", 4)
+		taskCount(t, current, "SELECT count(*) FROM calendar_migrations", 5)
 		taskCount(t, current, "SELECT count(*) FROM calendar_events WHERE uid='fixture-uid' AND version=1", 1)
 		taskCount(t, current, "SELECT count(*) FROM calendar_requests WHERE request_id='fixture-command'", 1)
 		taskCount(t, current, "SELECT count(*) FROM calendar_event_exceptions WHERE original_key='2024-03-03'", 1)
@@ -213,6 +235,84 @@ func TestCalendarV3RelationsUpgrade(t *testing.T) {
 		if err = current.Close(); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestCalendarV4RemindersUpgrade(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "daybook.db")
+	db := oldCalendarDB(t, path, 4)
+	taskSQL(t, db, "DROP INDEX calendar_relation_target")
+	if err := initCalendar(db); err == nil {
+		t.Fatal("缺少内容关联索引不应继续升级")
+	}
+	taskCount(t, db, "SELECT count(*) FROM calendar_migrations", 4)
+	taskCount(t, db, `SELECT count(*) FROM sqlite_schema WHERE name IN ('calendar_event_reminders','calendar_deliveries')
+	 OR name GLOB 'calendar_channel_*'`, 0)
+	taskSQL(t, db, "CREATE INDEX calendar_relation_target ON calendar_event_relations(target_kind,target_instance,target_id)")
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 2 {
+		current, err := Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { current.Close() })
+		taskCount(t, current, "SELECT count(*) FROM calendar_migrations", 5)
+		taskCount(t, current, "SELECT count(*) FROM calendar_events WHERE uid='fixture-uid' AND version=1", 1)
+		taskCount(t, current, "SELECT count(*) FROM calendar_requests WHERE request_id='fixture-command'", 1)
+		taskCount(t, current, "SELECT count(*) FROM calendar_event_exceptions WHERE original_key='2024-03-03'", 1)
+		taskCount(t, current, "SELECT count(*) FROM focus_event_links WHERE session_id=63 AND original_key='2024-02-29'", 1)
+		taskCount(t, current, "SELECT count(*) FROM calendar_event_relations WHERE event_id=1 AND target_id='doc-1'", 1)
+		taskCount(t, current, "SELECT count(*) FROM calendar_event_reminders", i)
+		taskCount(t, current, "SELECT count(*) FROM calendar_deliveries", i)
+		if i == 0 {
+			taskSQL(t, current, calendarReminderFixture)
+			for _, invalid := range []string{
+				"INSERT INTO calendar_event_reminders VALUES(18,1,1,'day','09:00','fixture-private-channel',1,123)",
+				"INSERT INTO calendar_deliveries SELECT * FROM calendar_deliveries",
+				"UPDATE calendar_event_reminders SET offset_value=-1",
+				"UPDATE calendar_event_reminders SET event_id=777",
+				"UPDATE calendar_deliveries SET rule_id=777",
+				"UPDATE calendar_deliveries SET event_id=777",
+				"UPDATE calendar_deliveries SET state='invalid'",
+			} {
+				if _, err = current.Exec(invalid); err == nil {
+					t.Fatalf("未拒绝 %s", invalid)
+				}
+			}
+		}
+		checkCalendarReminderFixture(t, current)
+		taskCount(t, current, "SELECT count(*) FROM pragma_foreign_key_check", 0)
+		if err = current.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestCalendarChannelChange(t *testing.T) {
+	for _, change := range []string{
+		`INSERT OR REPLACE INTO channels VALUES('fixture-private-channel','{"target":"new"}')`,
+		"DELETE FROM channels WHERE kind='fixture-private-channel'",
+	} {
+		t.Run(change, func(t *testing.T) {
+			db, err := Open(filepath.Join(t.TempDir(), "daybook.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			taskSQL(t, db, calendarFixture+calendarReminderFixture+`
+			 INSERT INTO calendar_deliveries(event_id,original_key,rule_id,channel,fire_at,event_version,state)
+			 VALUES(1,'2024-03-01',17,'fixture-private-channel',1709197200,1,'queued');
+			 INSERT INTO channels VALUES('other','{}');`)
+			checkCalendarReminderFixture(t, db)
+			taskCount(t, db, "SELECT count(*) FROM calendar_events WHERE version=1", 1)
+			taskSQL(t, db, change)
+			taskCount(t, db, "SELECT count(*) FROM calendar_events WHERE version=2", 1)
+			taskCount(t, db, "SELECT count(*) FROM calendar_event_reminders WHERE id=17 AND enabled=0", 1)
+			taskCount(t, db, "SELECT count(*) FROM calendar_deliveries WHERE original_key='2024-02-29' AND state='sent'", 1)
+			taskCount(t, db, "SELECT count(*) FROM calendar_deliveries WHERE original_key='2024-03-01' AND state='cancelled'", 1)
+		})
 	}
 }
 
@@ -262,7 +362,18 @@ func TestCalendarEventCountPlan(t *testing.T) {
 
 func TestCalendarRejectsDamagedSchema(t *testing.T) {
 	for _, damage := range []string{
-		"INSERT INTO calendar_migrations VALUES(5,1)",
+		"INSERT INTO calendar_migrations VALUES(6,1)",
+		"DELETE FROM calendar_migrations WHERE version=5",
+		"DROP TRIGGER calendar_channel_delete",
+		"DROP TRIGGER calendar_channel_replace",
+		"DROP TABLE calendar_event_reminders",
+		"DROP TABLE calendar_deliveries",
+		"ALTER TABLE calendar_event_reminders RENAME COLUMN active_from TO lost_at",
+		"ALTER TABLE calendar_deliveries RENAME COLUMN lease_id TO lost_id",
+		"DROP INDEX calendar_reminders_event",
+		"DROP INDEX calendar_reminders_event; CREATE INDEX calendar_reminders_event ON calendar_event_reminders(event_id,offset_value,offset_unit,local_clock,channel)",
+		"DROP INDEX calendar_delivery_queue",
+		"DROP INDEX calendar_delivery_queue; CREATE INDEX calendar_delivery_queue ON calendar_deliveries(next_at,state)",
 		"DELETE FROM calendar_migrations WHERE version=4",
 		"DROP TABLE calendar_event_relations",
 		"ALTER TABLE calendar_event_relations RENAME COLUMN original_key TO lost_key",

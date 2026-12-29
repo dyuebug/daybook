@@ -18,15 +18,16 @@ type conflict struct {
 }
 
 type previewResult struct {
-	visible      map[string]bool
-	Instance     string     `json:"instance"`
-	Conflicts    []conflict `json:"conflicts"`
-	CheckedUntil string     `json:"checkedUntil"`
-	Limited      bool       `json:"limited"`
-	Scope        string     `json:"scope"`
-	Split        bool       `json:"split"`
-	Preserved    int        `json:"preservedExceptions"`
-	Zone         string     `json:"zone"`
+	ReminderTimes []string `json:"reminderTimes,omitempty"`
+	visible       map[string]bool
+	Instance      string     `json:"instance"`
+	Conflicts     []conflict `json:"conflicts"`
+	CheckedUntil  string     `json:"checkedUntil"`
+	Limited       bool       `json:"limited"`
+	Scope         string     `json:"scope"`
+	Split         bool       `json:"split"`
+	Preserved     int        `json:"preservedExceptions"`
+	Zone          string     `json:"zone"`
 }
 
 // Preview 只读取原生日程，不预占请求号。正式提交仍由 Write 重新校验。
@@ -109,6 +110,31 @@ func Preview(ctx context.Context, db *sql.DB, local bool, raw []byte) (previewRe
 				return out, ErrInvalid
 			}
 			out.visible[id] = true
+		}
+	}
+	if e.ID != "" {
+		rules, err := ActiveReminders(tx, e.ID)
+		if err != nil {
+			return out, err
+		}
+		if len(rules) > 0 {
+			if !local {
+				return out, ErrForbidden
+			}
+			// 只展示本次提案的首个有效实例，既有例外不按新母项的时间推算。
+			matches, err := proposed.Occurrences(ctx, w, 10000)
+			if err != nil {
+				return out, err
+			}
+			if len(matches) > 0 {
+				for _, rule := range rules {
+					at, err := rule.Fire(matches[0].Timing, prefs.Timezone)
+					if err != nil {
+						return out, err
+					}
+					out.ReminderTimes = append(out.ReminderTimes, at.Format("2006-01-02 15:04 -07:00"))
+				}
+			}
 		}
 	}
 	if !e.Busy {

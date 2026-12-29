@@ -122,6 +122,16 @@ func TestCalendarFinanceReadOnly(t *testing.T) {
 			}
 		}
 	}
+	search := calendarJSON{"from": date, "until": "2024-03-01", "sources": "financeSummary"}
+	for _, client := range []calendarClient{local, paired} {
+		hits := client.request("search", search, 200)
+		calendarRows(t, hits, "results", 6)
+		checkPrivacy(hits, false)
+	}
+	search["keyword"] = "私密"
+	calendarRows(t, local.request("search", search, 200), "results", 0)
+	search["showAmounts"] = true
+	local.request("search", search, 400)
 	amounts := map[string]string{"daily": "", "schedule": "654.32", "subscription": "654.32", "repay": "783.41", "collect": "783.41", "goal": "8765.43"}
 	for _, tc := range []struct {
 		c       calendarClient

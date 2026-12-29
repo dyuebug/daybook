@@ -1,0 +1,15 @@
+#cw-source .cw-rule {
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  align-items:end;
+  gap:10px;
+  margin-top:12px;
+  padding:12px;
+  border-radius:12px;
+  background:var(--canvas);
+}
+#cw-source .cw-rule label { margin:0; }
+#cw-source .cw-rule small { grid-column:1/-1; }
+#cw-source .cw-rule button { justify-self:end; min-height:40px; }
+#cw-source .cw-rule input { max-width:100%; }
+#cw-source .cw-deliveries { padding-inline-start:18px; font-size:14px; line-height:1.6; }

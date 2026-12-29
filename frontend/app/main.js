@@ -340,7 +340,7 @@ document.addEventListener('keydown', (e) => {
   }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
     e.preventDefault()
-    if (!modal.open && !document.querySelector('#cw-editor[open],#th-dialog[open],#hp-dialog[open],.habit-shell dialog[open]')) show(search())
+    if (!modal.open && !document.querySelector('#cw dialog[open],#th-dialog[open],#hp-dialog[open],.habit-shell dialog[open]')) show(search())
   }
   if (e.key === 'Escape' && !e.isComposing) {
     if (closeHabitMenu && !modal.open) return closeHabitMenu()

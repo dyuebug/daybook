@@ -210,6 +210,13 @@ func readNativeCalendar(ctx context.Context, tx *sql.Tx, f calendarFilter) (cale
 	if err != nil {
 		return nil, err
 	}
+	var restricted map[string]bool
+	if !f.local && f.density == nil && len(events) > 0 {
+		restricted, err = calendar.RestrictedEvents(ctx, tx, events)
+		if err != nil {
+			return nil, err
+		}
+	}
 	return func(ctx context.Context, limit int) ([]calendarItem, error) {
 		var items []calendarItem
 		var days []calendar.Window
@@ -228,7 +235,12 @@ func readNativeCalendar(ctx context.Context, tx *sql.Tx, f calendarFilter) (cale
 					countCalendarSpan(f.density, days, o)
 					continue
 				}
-				items = append(items, nativeCalendarItem(e, o, f.window))
+				item := nativeCalendarItem(e, o, f.window)
+				if restricted[e.ID] {
+					item.Capabilities.Edit, item.Capabilities.Delete = false, false
+					item.Capabilities.Move, item.Capabilities.Resize = false, false
+				}
+				items = append(items, item)
 			}
 		}
 		return items, nil

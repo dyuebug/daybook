@@ -61,6 +61,13 @@ const candidateSelect = `SELECT e.id,e.calendar_id,e.title,coalesce(nullif(e.col
  e.all_day,e.start_date,e.end_date,e.start_time,e.end_time,e.tzid,e.start_offset,e.end_offset,e.start_at,e.end_at,e.rule
  FROM calendars c JOIN calendar_events e `
 
+func candidateFilter(w Window, ids []string) string {
+	if w.remindersOnly {
+		return " AND EXISTS (SELECT 1 FROM calendar_event_reminders r WHERE r.event_id=e.id AND r.enabled=1) "
+	}
+	return calendarIDFilter(ids)
+}
+
 func candidateQuery(w Window, ids []string) (string, []any, error) {
 	args := []any{w.Until, w.From, w.End, w.Start}
 	filter := " ON c.id=e.calendar_id WHERE c.archived_at IS NULL AND e.deleted_at IS NULL "
@@ -70,7 +77,7 @@ func candidateQuery(w Window, ids []string) (string, []any, error) {
 		}
 		args = append(args, id)
 	}
-	filter += calendarIDFilter(ids)
+	filter += candidateFilter(w, ids)
 	columns := candidateSelect
 	if w.summary {
 		columns = strings.Replace(columns, "e.title", "''", 1)
@@ -119,7 +126,7 @@ func Candidates(ctx context.Context, tx *sql.Tx, w Window, ids []string) ([]Cand
 	if err = rows.Err(); err != nil {
 		return nil, err
 	}
-	return withExceptions(ctx, tx, w, events, calendarIDFilter(ids), args)
+	return withExceptions(ctx, tx, w, events, candidateFilter(w, ids), args)
 }
 
 // 分别按母项日历和实际日历过滤。原键命中即隐藏原时间，例外可独立移入窗口。

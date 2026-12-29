@@ -1,0 +1,26 @@
+#cw .cw-planning, #cw-source .cw-pair {
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:8px;
+}
+#cw .cw-planning button { font-size:13px; padding:6px 3px; gap:4px; }
+#cw-editor .cw-weekdays { display:flex; gap:6px 12px; flex-wrap:wrap; }
+#cw-source .cw-search summary { cursor:pointer; }
+#cw-source .cw-search button { margin:12px 0; width:100%; }
+#cw-source .cw-pair label { margin:4px 0; }
+#cw-source .cw-pair input { padding-inline:4px; font-size:13px; }
+#cw-source .cw-hits button, #cw-source .cw-slots {
+  display:grid;
+  gap:4px;
+  width:100%;
+  text-align:left;
+  white-space:normal;
+  overflow-wrap:anywhere;
+  padding:12px 4px;
+  border-bottom:1px solid var(--line);
+  font-size:14px;
+}
+#cw-source .cw-report small { display:block; margin:12px 0; line-height:1.6; }
+@media(max-width:400px) {
+  #cw-source .cw-pair { grid-template-columns:minmax(0,1fr); }
+}

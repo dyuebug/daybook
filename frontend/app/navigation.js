@@ -53,7 +53,7 @@ export async function render() {
     shell()
     s.rows = []
     const [,itemId,day] = efficiencyRoute.split('/')
-    efficiency = mountEfficiency($('#view'),page,Number(itemId) || 0,day)
+    efficiency = mountEfficiency($('#view'),page,page==='insights' ? itemId : Number(itemId) || 0,day)
     return efficiency.refresh()
   }
   if (page === 'task') {
@@ -248,7 +248,9 @@ export async function navigate(page) {
     page = 'health'
   }
   if (page.startsWith('knowledge/')) page = 'knowledge'
-  if (/^(?:insights|habit(?:\/[1-9]\d*(?:\/\d{4}-\d{2}-\d{2})?)?|focus(?:\/[1-9]\d*)?)$/.test(page)) {
+  const [kind,from,to,...extra] = page.split('/')
+  const review = kind==='insights' && validDay(from) && validDay(to) && from<=to && !extra.length
+  if (review || /^(?:insights|habit(?:\/[1-9]\d*(?:\/\d{4}-\d{2}-\d{2})?)?|focus(?:\/[1-9]\d*)?)$/.test(page)) {
     efficiencyRoute = page
     page = page.split('/')[0]
   }

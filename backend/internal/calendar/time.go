@@ -23,11 +23,12 @@ type Timing struct {
 }
 
 type Window struct {
-	From, Until string
-	Start, End  int64
-	Zone        string
-	Location    *time.Location
-	summary     bool
+	From, Until   string
+	Start, End    int64
+	Zone          string
+	Location      *time.Location
+	summary       bool
+	remindersOnly bool
 }
 
 const lastBoundary = "9999-01-01"
@@ -197,4 +198,22 @@ func (t *Timing) Validate() error {
 		return errors.New("重复日程的结束钟面时间必须晚于开始时间")
 	}
 	return t.resolve(loc)
+}
+
+// WorkInterval 在显示区按民用日构造工作窗口。缺口顺延至第一个有效瞬间，回拨取第一次。
+func (w Window) WorkInterval(p Preferences) (int64, int64) {
+	day, _ := civilDay(w.From, false)
+	weekday := (int(day.Weekday()) + 6) % 7
+	if p.WorkWeek&(1<<weekday) == 0 || w.Start >= w.End {
+		return 0, 0
+	}
+	wall := func(clock string) int64 {
+		value := w.From + " " + clock
+		t, _ := time.ParseInLocation(wallLayout, value, w.Location)
+		if t.Format(wallLayout) != value {
+			return afterGap(t, value).Unix()
+		}
+		return firstWall(t).Unix()
+	}
+	return max(w.Start, wall(p.WorkStart)), min(w.End, wall(p.WorkEnd))
 }

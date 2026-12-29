@@ -63,6 +63,10 @@ export function layers(m) {
     choice('layer',k,labels[k],m.layers.includes(k),icon(glyph[k] || meta[k][1],16))).join('')
   return `<div class="cw-mobile-head"><b>日历与图层</b>${tool('dismiss','收起图层','x')}</div>
     <button type="button" class="cw-plan-link soft" data-cw="queue">${icon('circle-check-big',16)}待安排任务${icon('chevron-right',14)}</button>
+    <div class="cw-planning">
+      <button type="button" class="line" data-cw="search">${icon('search',15)}搜索</button>
+      <button type="button" class="line" data-cw="analysis">${icon('chart-no-axes-combined',15)}时间分析</button>
+    </div>
     ${mini(m)}
     <div class="cw-heading"><b>我的日历</b>${m.prefs.canManage?tool('manage','管理日历','settings'):''}</div>
     ${calendars || '<small>没有可用日历</small>'}
@@ -71,6 +75,7 @@ export function layers(m) {
       <input type="checkbox" data-cw-amounts ${m.showAmounts?'checked':''}><span>本次显示金额</span></label>` : ''}
     <small class="cw-note">金额默认隐藏，遵循账本隐私设置</small>
     <small class="cw-note">显示时区 · ${esc(m.zone === 'Local' ? '服务器本地时间' : m.zone)}</small>
+    ${m.prefs.canManage ? '<button type="button" class="cw-plan-link line" data-cw="exchange">ICS 导入与导出</button>' : ''}
     <a href="#calendar/classic" class="cw-classic">${icon('calendar-days',16)}经典月历${icon('chevron-right',14)}</a>`
 }
 

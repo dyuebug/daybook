@@ -21,6 +21,14 @@ import (
 func (a *App) calendarHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	path := strings.TrimPrefix(r.URL.Path, "/api/calendar/")
+	if strings.HasPrefix(path, "ics/") {
+		a.calendarICS(w, r, path)
+		return
+	}
+	if path == "search" {
+		a.calendarSearch(w, r)
+		return
+	}
 	if r.Method == http.MethodPost {
 		var raw json.RawMessage
 		if r.URL.RawQuery != "" || webapi.Decode(w, r, &raw) != nil {
@@ -110,8 +118,10 @@ func calendarParams(path, raw string) (url.Values, error) {
 		"calendars":     {"includeArchived"},
 		"preferences":   {},
 		"events/detail": {"id", "occurrenceId"},
+		"reminders":     {"id", "occurrenceId"},
 		"relations":     {"id", "occurrenceId", "knowledge"},
 		"range":         {"from", "until", "zone", "sources", "calendarIds", "showAmounts"},
+		"analysis":      {"from", "until", "zone", "sources", "calendarIds"},
 		"density":       {"year", "zone", "sources", "calendarIds"},
 		"day":           {"date", "sources"},
 	}[path]
@@ -152,6 +162,9 @@ func (a *App) calendarRead(ctx context.Context, path string, q url.Values) (any,
 	}
 	if path == "events/detail" {
 		return calendarDetail(ctx, tx, q, instance)
+	}
+	if path == "reminders" {
+		return calendarReminders(ctx, tx, q, instance, a.local)
 	}
 	if path == "relations" {
 		return calendarRelations(ctx, tx, q, instance)
@@ -203,6 +216,9 @@ func (a *App) calendarRead(ctx context.Context, path string, q url.Values) (any,
 		if err != nil {
 			return nil, fmt.Errorf("%w：%s", calendar.ErrInvalid, err)
 		}
+		if path == "analysis" {
+			return a.calendarAnalysis(ctx, tx, window, q, instance, prefs)
+		}
 		page, err := calendarRange(ctx, tx, window, q, instance, a.local, calendarSources)
 		if path == "density" {
 			return struct {
@@ -219,12 +235,17 @@ func calendarDetail(ctx context.Context, tx *sql.Tx, q url.Values, instance stri
 	if err != nil {
 		return nil, err
 	}
+	hasReminders, err := calendar.HasReminders(tx, event.ID)
+	if err != nil {
+		return nil, err
+	}
 	result := struct {
 		calendar.Event
-		Instance   string                `json:"instance"`
-		Occurrence *calendar.EventFields `json:"occurrence,omitempty"`
-		Ordinal    int                   `json:"ordinal,omitempty"`
-	}{Event: event, Instance: instance}
+		HasReminders bool                  `json:"hasReminders,omitempty"`
+		Instance     string                `json:"instance"`
+		Occurrence   *calendar.EventFields `json:"occurrence,omitempty"`
+		Ordinal      int                   `json:"ordinal,omitempty"`
+	}{Event: event, Instance: instance, HasReminders: hasReminders}
 	if key := q.Get("occurrenceId"); key != "" {
 		fields, ordinal, err := calendar.Selected(ctx, tx, event, key)
 		if err != nil {

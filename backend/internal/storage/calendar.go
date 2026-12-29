@@ -20,6 +20,9 @@ var calendarFocus string
 //go:embed migrations/004_calendar_relations.sql
 var calendarRelations string
 
+//go:embed migrations/005_calendar_reminders.sql
+var calendarReminders string
+
 // 日历脚本、默认数据和版本记录共用一个事务，独立于任务及知识库的版本链。
 func initCalendar(db *sql.DB) error {
 	tx, err := db.Begin()
@@ -31,7 +34,7 @@ func initCalendar(db *sql.DB) error {
 	if err != nil {
 		return err
 	}
-	scripts := [...]string{calendarBase, calendarRecurrence, calendarFocus, calendarRelations}
+	scripts := [...]string{calendarBase, calendarRecurrence, calendarFocus, calendarRelations, calendarReminders}
 	for i := version; i < len(scripts); i++ {
 		if _, err = tx.Exec(scripts[i]); err != nil {
 			return fmt.Errorf("日历数据库升级到版本 %d 失败: %w", i+1, err)

@@ -84,6 +84,8 @@ func parseCommand(ctx context.Context, local bool, op string, raw []byte) (mutat
 		m = &restoreCalendar{}
 	case "preferences":
 		m = &savePreferences{}
+	case "reminders":
+		m = &saveReminders{ctx: ctx}
 	default:
 		return nil, ErrNotFound
 	}
@@ -153,9 +155,19 @@ func Write(ctx context.Context, db *sql.DB, local bool, op string, raw []byte) (
 	if err != sql.ErrNoRows {
 		return out, err
 	}
+	if !local && (op == "events/update" || op == "events/delete") {
+		if active, err := HasReminders(tx, c.ID); err != nil {
+			return out, err
+		} else if active {
+			return out, fmt.Errorf("%w，含外发提醒的日程仅允许在本机修改或删除", ErrForbidden)
+		}
+	}
 	now := time.Now().Unix()
 	id, err := m.apply(tx, op, now)
 	if err != nil {
+		return out, err
+	}
+	if err = reconcileReminders(ctx, tx, op, c.ID, id, now); err != nil {
 		return out, err
 	}
 	out = Receipt{Instance: c.Instance, ID: id, Version: c.Version + 1}
@@ -190,7 +202,7 @@ func replay(tx *sql.Tx, op, stored string) (Receipt, error) {
 	if op == "preferences" {
 		query = "SELECT version FROM calendar_preferences WHERE id=?"
 	}
-	if eventOperation(op) {
+	if eventOperation(op) || op == "reminders" {
 		query = `SELECT e.version FROM calendar_events e JOIN calendars c ON c.id=e.calendar_id WHERE e.id=? AND c.archived_at IS NULL`
 	}
 	var version int64

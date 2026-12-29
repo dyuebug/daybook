@@ -45,6 +45,12 @@ func TestCalendarKnowledgeRelations(t *testing.T) {
 		"targetInstance": instance, "targetId": doc["id"], "targetVersion": doc["revision"]}
 	testutil.Request(t, paired.handler, "/api/calendar/"+path, "", 401, "X-KB-Instance", instance)
 	noHeader.request(path, nil, 409)
+	search := calendarJSON{"from": "2028-02-28", "until": "2028-03-01", "sources": "knowledge,event", "keyword": "仅原业务可读"}
+	noHeader.request("search", search, 409)
+	staleClient := noHeader
+	staleClient.headers = []string{"X-KB-Instance", "stale"}
+	staleClient.request("search", search, 409)
+	calendarRows(t, paired.request("search", search, 200), "results", 0)
 	noHeader.request("relations/link", link, 409)
 	for _, tc := range []struct {
 		key    string

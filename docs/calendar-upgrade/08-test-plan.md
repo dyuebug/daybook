@@ -214,3 +214,31 @@ records 全包、日历及备份定向 Go、storage 的 Calendar 竞态、calend
 - 单程序 `node tools/smoke.cjs <app.exe>` 退出 0。原写作器、桌面及手机 CRUD、账本、任务、专注与效率复盘、习惯、旧日历和导航通过。通知渠道和模型使用原脚本的测试替身，不代表真实投递。
 - `node tools/habit-upgrade-smoke.cjs <app.exe> <9736dae 的 frontend> --bad-manifest` 通过。从 v6 直接升级至 v9，错误资源不替换旧缓存，离线队列保留、重连重放后健康与习惯仍各显示 500 mL。
 - 数据库和服务只使用隔离目录及随机回环端口。未运行真实用户库升级、生产发布、真实网络配对或大规模压力测试。未引入新的业务离线队列。
+
+## Phase 7 和 Phase 8 实际执行
+
+[最终报告](11-acceptance.md)列出两种部署的实际覆盖、脚本分组、初次失败、修复和未执行项。前文 P7/P8 表格保留为原验收计划，独立新凭据测试未实施。复现使用从当前工作树独立构建的三个程序，避免运行仓库根目录旧程序。所有浏览器脚本自行创建随机回环端口与隔离目录。
+
+```powershell
+$out = Join-Path ([IO.Path]::GetTempPath()) ('daybook-check-' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $out | Out-Null
+go build -buildvcs=false -o "$out/app.exe" .
+go build -buildvcs=false -o "$out/api.exe" ./cmd/backend
+go build -buildvcs=false -o "$out/ui.exe" ./cmd/frontend
+go test -count=1 -timeout=300s ./...
+go vet ./...
+go test -race -count=1 -timeout=300s ./backend ./backend/internal/calendar ./backend/internal/ical ./backend/internal/reminders ./backend/internal/storage -run 'Calendar|ICS|Feed|Reminder|Dispatch|DaybookBackupCLI|PairedHTTPS|ManagementAccess'
+node --test (Get-ChildItem tools/*.test.mjs).FullName
+node tools/smoke.cjs "$out/app.exe"
+node tools/smoke.cjs "$out/api.exe" "$out/ui.exe"
+foreach ($case in 'workspace','interactions','tasks','habit','focus','health','count','finance','note','knowledge','planning','exchange','reminders','mobile') {
+    $flag = @()
+    if ($case -ne 'workspace') { $flag += "--$case" }
+    node tools/calendar-workspace-smoke.cjs "$out/app.exe" "--shots=$out/$case" @flag
+    if ($LASTEXITCODE) { throw "单程序失败 $case" }
+    node tools/calendar-workspace-smoke.cjs "$out/api.exe" "$out/ui.exe" "--shots=$out/split-$case" @flag
+    if ($LASTEXITCODE) { throw "分离版失败 $case" }
+}
+```
+
+`--mobile` 先在修复前复现 Ctrl+K 抢焦点。修复后连续进出三次，验证对话框只有一份、一次搜索一个请求、转为横屏后能定位条目、拒绝放弃时草稿仍在、转回竖屏保存一次、刷新回读、旧订阅不含测试日程、全局搜索仍能找到任务且无控制台错误。`--reminders` 在远期事件使用 localhost 测试配置，改期前后回读真实规则，无网络外发。`--exchange` 验证预览无写、确认重放、重载去重和下载隐私。`--planning` 检查跨时区、中文长标题、过期响应、工作时段校验、计算及复盘跳转。

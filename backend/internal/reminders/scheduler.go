@@ -53,10 +53,23 @@ var eligibleReminder = `r.done=0 AND ((` + ordinaryDue + `) OR (` + milestoneLab
 
 // Run 启动时立即补发，之后每 20 秒检查一次。服务关闭后停止轮询。
 func (a *Service) Run(ctx context.Context, send sender) {
+	// 两条队列沿用同样的调度节奏，慢渠道不挤占另一条队列的时间。
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		a.poll(ctx, send, func(now time.Time, send sender) error {
+			return a.dispatchCalendar(ctx, now, send)
+		})
+	}()
+	a.poll(ctx, send, a.dispatchRecords)
+	<-done
+}
+
+func (a *Service) poll(ctx context.Context, send sender, dispatch func(time.Time, sender) error) {
 	ticker := time.NewTicker(20 * time.Second)
 	defer ticker.Stop()
-	for {
-		if e := a.Dispatch(time.Now(), send); e != nil {
+	for ctx.Err() == nil {
+		if e := dispatch(time.Now(), send); e != nil {
 			log.Println("提醒队列处理失败", e)
 		}
 		select {
@@ -97,6 +110,10 @@ func (a *Service) retireReminders(now time.Time, taskLoc *time.Location) error {
 
 // 同一条提醒按日期、时间和渠道去重。停机后补发最近 10 分钟内的提醒。
 func (a *Service) Dispatch(now time.Time, send sender) error {
+	return errors.Join(a.dispatchRecords(now, send), a.dispatchCalendar(context.Background(), now, send))
+}
+
+func (a *Service) dispatchRecords(now time.Time, send sender) error {
 	// 站内通知独立于旧的外部渠道。局部数据库错误留待下一轮重试。
 	if err := tasks.DispatchFocus(a.DB, now); err != nil {
 		log.Println("专注结算失败", err)

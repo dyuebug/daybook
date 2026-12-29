@@ -19,7 +19,8 @@ export const habitIcon = (t) =>
           : /学/.test(t)
             ? 'brain'
             : 'sprout'
-export function row(r, compact = false) {
+// action 只接收由共享按钮生成的可信操作模板。
+export function row(r, compact = false, action = '') {
   const k = r.kind,
     check = k === 'task' || k === 'med'
   const detail = [
@@ -45,5 +46,5 @@ export function row(r, compact = false) {
  ${amount ? `<strong aria-label="${k === 'income' ? '收入' : r.amount < 0 ? '退款' : '支出'} ${amount}">${sign}${amount}</strong>` : ''}
  ${k === 'habit' ? btn((r.habitManaged ? 'edit:' : 'mark:') + r.id, icon(r.done ? 'check' : 'plus', 15) + (r.done ? '已打卡' : r.habitManaged ? '记录' : '打卡'), r.done ? 'muted' : 'soft') : ''}
  ${k === 'count' ? `<strong>${remain(r)}</strong>` : ''}
- ${k === 'task' && r.tag === '重要' ? icon('flag', 16) : ''}${compact ? '' : btn('edit:' + r.id, icon('square-pen', 16), 'plain', '编辑记录')}</div>`
+ ${k === 'task' && r.tag === '重要' ? icon('flag', 16) : ''}${action}${compact ? '' : btn('edit:' + r.id, icon('square-pen', 16), 'plain', '编辑记录')}</div>`
 }

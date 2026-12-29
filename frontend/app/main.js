@@ -1,3 +1,4 @@
+import { openRecordDetail, detailOpen, leaveDetail, restoreDetail } from './detail.js'
 import { $, empty, esc, icon } from '../shared/ui.js'
 import { s, selectDay } from '../shared/state.js'
 import { add, monthStart } from '../shared/dates.js'
@@ -30,39 +31,73 @@ function updateEditor(path, body, msg) {
   return update(path, body, msg, editing.kind)
 }
 
-// 复用主导航。选择目的地时替换临时项，避免返回时多退一次。
-let closeHabitMenu
-function openHabitMenu(trigger) {
+// 移动菜单使用同地址的临时历史项。选择目的地时替换它，返回时不再经过空菜单。
+let closeMenu
+const narrow = matchMedia('(max-width: 980px)')
+const touchTablet = matchMedia('(pointer: coarse) and (max-width: 1280px)')
+const menuScreen = () => narrow.matches || (s.page === 'knowledge' && touchTablet.matches)
+function openMenu(trigger, restore = false) {
+  if (closeMenu || !menuScreen()) return
   const side = $('#side'), url = location.href
-  const mobile = matchMedia('(max-width: 980px)')
   const owner = new AbortController()
-  const {signal} = owner
-  history.pushState({...history.state,habitMenu:true},'',url)
+  const { signal } = owner
+  if (!restore) history.pushState({ ...history.state, daybookMenu: true }, '', url)
   document.body.classList.add('open')
   const behind = [...document.querySelectorAll('main:not([inert]),#bottom:not([inert])')]
-  behind.forEach(el=>{ el.inert=true })
-  side.setAttribute('role','dialog')
-  side.setAttribute('aria-modal','true')
-  side.setAttribute('aria-label','导航')
-  side.querySelector('.selected')?.focus()
-  closeHabitMenu = destination => {
+  behind.forEach(el => { el.inert = true })
+  side.setAttribute('role', 'dialog')
+  side.setAttribute('aria-modal', 'true')
+  const selected = side.querySelector('.selected')
+  const focus = selected?.getClientRects().length ? selected : side.querySelector('.brand')
+  focus?.focus()
+  closeMenu = (destination, popped = false) => {
     owner.abort()
-    closeHabitMenu = null
+    closeMenu = null
     document.body.classList.remove('open')
-    behind.forEach(el=>{ el.inert=false })
-    for (const key of ['role','aria-modal','aria-label']) side.removeAttribute(key)
-    if (location.href!==url) return
-    trigger?.focus({preventScroll:true})
-    if (destination && location.hash!=='#'+destination) location.replace('#'+destination)
-    else if (history.state?.habitMenu) history.back()
+    behind.forEach(el => { el.inert = false })
+    side.removeAttribute('role')
+    side.removeAttribute('aria-modal')
+    if (location.href !== url) return
+    const fallback = $('#bottom [data-act=menu]')
+    ;(trigger?.isConnected ? trigger : fallback)?.focus({ preventScroll: true })
+    if (popped) return
+    if (destination && location.hash !== '#' + destination) location.replace('#' + destination)
+    else if (history.state?.daybookMenu) history.back()
   }
-  side.querySelector('.brand').addEventListener('click',e=>{
+  side.addEventListener('click', e => {
+    if (!e.target.closest('.brand')) return
     e.preventDefault()
-    closeHabitMenu('home')
-  },{signal})
-  window.addEventListener('popstate',()=>closeHabitMenu(),{signal})
-  mobile.addEventListener('change',()=>closeHabitMenu(),{signal})
+    closeMenu('home')
+  }, { signal })
+  side.addEventListener('keydown', e => {
+    if (e.key !== 'Tab') return
+    const controls = [...side.querySelectorAll('a,button:enabled')].filter(el => el.getClientRects().length)
+    const first = controls[0], last = controls.at(-1)
+    if (e.target === (e.shiftKey ? first : last)) {
+      e.preventDefault()
+      ;(e.shiftKey ? last : first).focus()
+    }
+  }, { signal })
+  const resized = () => { if (!menuScreen()) closeMenu() }
+  narrow.addEventListener('change', resized, { signal })
+  touchTablet.addEventListener('change', resized, { signal })
 }
+
+window.addEventListener('popstate', event => {
+  if (closeMenu) closeMenu(null, true)
+  else if (event.state?.daybookMenu && !modal.open) openMenu($('#bottom [data-act=menu]'), true)
+})
+
+// 软键盘会压缩可视视口。只在编辑时收起快捷栏，避免地址栏伸缩或捏合缩放误触。
+function syncKeyboard() {
+  const viewport = window.visualViewport
+  const editing = document.activeElement?.matches('textarea,input:not([type=radio],[type=checkbox]),[contenteditable=true]')
+  document.body.classList.toggle('nav-keyboard', !!(editing && viewport?.scale === 1 &&
+    window.innerHeight - viewport.height > 120))
+}
+window.visualViewport?.addEventListener('resize', syncKeyboard)
+document.addEventListener('focusin', syncKeyboard)
+document.addEventListener('focusout', syncKeyboard)
 
 async function init(code,reconnecting=false) {
   let info
@@ -74,15 +109,26 @@ async function init(code,reconnecting=false) {
   Object.assign(s,info)
   connectRecords(info)
   modal.close()
-  try { await navigate(location.hash.slice(1)) }
+  try {
+    await navigate(location.hash.slice(1))
+    // 菜单是临时浮层。重载只恢复业务页，避免遮住首个可见操作。
+    if (history.state?.daybookMenu) history.back()
+  }
   finally { syncRecords() }
   startNotices()
 }
+
+// 同名待办也可能是下一条输入。回执只能清空提交时的那一版。
+const quickEdits = new WeakMap()
+document.addEventListener('input', ({ target }) => {
+  if (target.matches?.('#quick input')) quickEdits.set(target, (quickEdits.get(target) || 0) + 1)
+})
 
 async function update(path, body, msg, recordKind) {
   const page = currentPage(), instance = s.instance
   const owner = modal.open ? modal.firstElementChild : null
   const quick = $('#quick input')
+  const revision = quickEdits.get(quick)
   const initialTitle = owner ? editing?.title : body.title
   const kind = recordKind || body.kind || s.rows.find(r=>r.id===body.id)?.kind
   if (path==='health' && body.action==='drink') {
@@ -102,10 +148,14 @@ async function update(path, body, msg, recordKind) {
   }
   const current = owner && modal.open && owner === modal.firstElementChild
   if (current) modal.close()
-  if (page !== currentPage() || instance !== s.instance) return toast(msg, 'success')
+  if (path === 'save' && !body.id && body.kind === 'task' && quick &&
+      quickEdits.get(quick) === revision && quick.value === initialTitle) quick.value = ''
+  // 切走又返回时，首页可能已重新挂载同一份快速输入。只刷新这份表单的列表。
+  const resumedQuick = !owner && quick && quick.form === currentPage().quick?.form &&
+    currentPage().quick.day === s.day && path === 'save' && !body.id && body.kind === 'task'
+  if (instance !== s.instance || (page !== currentPage() && !resumedQuick)) return toast(msg, 'success')
   if (path === 'save' && !body.id) {
     if (current && body.date && s.page === 'calendar') selectDay(body.date)
-    if (body.kind === 'task' && quick && quick.value === initialTitle) quick.value = ''
   }
   if (s.page === 'ledger' && path === 'save' && ['expense', 'income'].includes(body.kind)) {
     selectDay(body.date)
@@ -206,6 +256,8 @@ async function action(act,trigger) {
   const [cmd, arg] = act.split(':')
   const r = s.rows.find((x) => x.id === +arg)
   switch (cmd) {
+    case 'detail':
+      return openRecordDetail(r, trigger, render)
     case 'retry-panel':
       return turnPage('retry')
     case 'retry-book':
@@ -213,7 +265,7 @@ async function action(act,trigger) {
     case 'quick-money':
       return openMoney('', null, render)
     case 'go':
-      if (closeHabitMenu) return closeHabitMenu(arg)
+      if (closeMenu) return closeMenu(arg)
       document.body.classList.remove('open')
       return go(arg)
     case 'unpair':
@@ -224,11 +276,8 @@ async function action(act,trigger) {
       })) return settingsAction(cmd, arg, update)
       break
     case 'menu':
-      if (closeHabitMenu) return closeHabitMenu()
-      if (document.body.classList.contains('habit-shell') && matchMedia('(max-width: 980px)').matches)
-        return openHabitMenu(trigger)
-      document.body.classList.toggle('open')
-      break
+      if (closeMenu) return closeMenu()
+      return openMenu(trigger)
     case 'new':
       if (arg === 'choose') return show(chooser())
       if (arg === 'task' && $('#quick[aria-busy]')) return toast('待办正在保存，请稍候')
@@ -321,7 +370,7 @@ async function action(act,trigger) {
       const [day, events, { todayReminders }] = result
       const rows = day.filter(r => r.kind !== 'count' && r.remind && !r.done)
         .concat(todayReminders(events)).sort((a, b) => a.time.localeCompare(b.time))
-      if (modal.open) return
+      if (closeMenu || document.querySelector('dialog[open]')) return
       show(
         dialog(
           '今日提醒',
@@ -433,9 +482,16 @@ document.addEventListener('click', (e) => {
   const button = e.target.closest('[data-act]')
   // 确认层本身限制重复点击，保留触发按钮的焦点供原生 dialog 返回。
   if (button?.dataset.act === 'unpair') return run(null, () => action('unpair', button))
-  if (button) run(button, () => action(button.dataset.act,button))
+  // 路由按钮不执行写入。临时禁用会夺走键盘焦点，外壳重绘时无法还焦。
+  const navigation = button?.dataset.act?.startsWith('go:') && button.closest('#side,#bottom')
+  if (button) run(navigation ? null : button, () => action(button.dataset.act,button))
 })
 document.addEventListener('keydown', (e) => {
+  if (detailOpen() || document.querySelector('#nav-editor[open]')) return
+  if (closeMenu) {
+    if (e.key === 'Escape' && !e.isComposing) closeMenu()
+    return
+  }
   if (e.isComposing || composing.has(e.target) || $('.db-confirm[open]')) return
   if (s.page === 'ledger' && !modal.open && !e.isComposing && e.key === 'n' && !e.ctrlKey && !e.altKey && !e.metaKey && !e.target.matches('input,select,textarea')) {
     e.preventDefault()
@@ -456,13 +512,16 @@ document.addEventListener('keydown', (e) => {
     if (!modal.open && !document.querySelector('#cw dialog[open],#th-dialog[open],#hp-dialog[open],.habit-shell dialog[open]')) show(search())
   }
   if (e.key === 'Escape' && !e.isComposing) {
-    if (closeHabitMenu && !modal.open) return closeHabitMenu()
     if (!modal.open && !document.body.classList.contains('open') && e.target.type !== 'search') activeNotebook()?.escape()
     document.body.classList.remove('open')
     $('.book-more[open]')?.removeAttribute('open')
   }
 })
+window.addEventListener('popstate', () => {
+  if (location.hash === '#water' && !detailOpen() && history.state?.daybookDetail) restoreDetail(render)
+})
 window.addEventListener('hashchange', (event) => {
+  if (!leaveDetail(event)) return
   if (writing || !canLeave()) return history.replaceState(null, '', event.oldURL)
   if (modal.open && financialForm(modal.querySelector('form'))) modal.close()
   closeBinding()
@@ -495,6 +554,7 @@ document.addEventListener('visibilitychange', () => {
 })
 
 async function refresh() {
+  if (detailOpen() || document.body.classList.contains('open') || document.querySelector('#nav-editor[open]')) return
   if ($('#assistant-models[aria-busy], #model-service')) return
   if (document.hidden || modal.open || !s.today || $('input:focus, textarea:focus, select:focus, .book input:checked, .book form[data-dirty]') || $('#quick input')?.value) return
   const counts = activeCounts()
@@ -504,7 +564,7 @@ async function refresh() {
   if (page.info.busy) return
   return page.info.run(async ({ signal, current }) => {
     const info = await api('info', null, undefined, signal)
-    if (!current() || version !== page.view.version) return
+    if (detailOpen() || !current() || version !== page.view.version) return
     if (counts !== activeCounts() || workspace !== activeCalendar() || workspace?.busy() || modal.open || $('#quick input')?.value) return
     if (workspace && info.instance !== s.instance) return workspace.lock()
     if (!workspace && s.day === s.today && info.today !== s.today) selectDay(info.today)

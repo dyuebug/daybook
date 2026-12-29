@@ -22,15 +22,11 @@ const setHTML = (el, html) => {
   el._html = html
 }
 
-export function mountTasks(view) {
+export function mountTasks(view, inbox = false, onInboxChange) {
   const controller = new AbortController()
   const {signal} = controller
   const listen = (el, event, fn) => el.addEventListener(event, fn, {signal})
   document.body.classList.add('tk-page')
-  for (const btn of document.querySelectorAll('#side button,#side .brand')) {
-    btn.title = btn.textContent.trim()
-    btn.setAttribute('aria-label',btn.title)
-  }
   view.innerHTML = workspace
   const root = view.querySelector('#tasks')
   const find = q => root.querySelector(q)
@@ -41,6 +37,19 @@ export function mountTasks(view) {
     document.activeElement.matches('input,textarea,select') &&
     (+document.activeElement.closest('.tk-child')?.dataset.id || true))
   const {model:m} = store
+  // 手机清单先退出自己的临时历史项，再更新底层地址，避免 back 引发工作区重挂。
+  // 筛选器也可能把清单范围缩小到收集箱，仅显式选择才进入独立地址。
+  let inboxSelected = inbox
+  function syncInbox() {
+    if (m.view !== 'inbox') inboxSelected = false
+    const state = history.state
+    if (state?.taskLayer || state?.taskFilter || state?.taskMenu || inbox === inboxSelected) return
+    inbox = inboxSelected
+    onInboxChange?.(inbox)
+  }
+  // 收集箱只切换清单，保留持久化的列表、看板、日历或四象限布局。
+  if (inbox) m.view = 'inbox'
+  listen(window, 'popstate', syncInbox)
   let showDone = preference('completed') === 'true'
   let toastTimer, undo, menuId, menuOwner, menuScroll, listBusy = false, lastLists
   const layer = layers(root, signal, name => {
@@ -261,6 +270,7 @@ export function mountTasks(view) {
     if (!ready) return
     const scope = viewScope(m.view)
     if (m.selected && (!selected() || scopeOf(selected()) !== scope)) closeDetail()
+    syncInbox()
     const current = m.views.find(v => v[0] === m.view)
     const trash = scope === 'trash', history = scope !== 'active'
     find('.tb-switch').hidden = history || !!m.selecting
@@ -470,6 +480,7 @@ export function mountTasks(view) {
       preference('layout','list')
     }
     m.view = view
+    inboxSelected = view === 'inbox'
     limit = 100
     m.keyword = find('#task-keyword').value = ''
     find('.tk-filter').hidden = true

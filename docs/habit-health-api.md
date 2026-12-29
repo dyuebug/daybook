@@ -139,6 +139,7 @@ Go 在事务内先核对请求回执，再校验新请求的版本。相同原�
 ```
 
 - `create/update` 保存完整测量，更新带原 ID 和版本。可用带偏移、秒精度的 measuredAt，或个人时区 date 和 time。跳过的本地时刻拒绝，重复小时须明确偏移。仅修改数值时省略时间可保留原时刻。除用药计划外拒绝未来测量。
+- 饮水详情仅改备注时发送 `POST /api/health`，携带 `action=update`、`metric=water`、`bodyOnly=true`、`id`、`version`、`instance`、`requestId` 和 `body`。正文最多 60000 UTF-8 字节，空正文可清除。勿混传数值或时间，非零额外修改会被拒绝。原件在同一事务中更新，保留提醒、数值、标题、标签和原始时间。旧完整更新省略此标记，旧请求指纹不变。版本、实例或同号异包冲突均不覆盖原件。同号同包按原机制重放。旧服务不支持该请求，升级或回退须配套，先核对未同步请求。详见[审查记录](daybook-3-upgrade/reviews/Phase-03-测试执行报告.md)。
 - `sleep` 需给出 endAt 或 endDate 与 endTime，按实际时差计算整分钟，归醒来日，拒绝时段重叠。未提供 measuredAt 时 date 和 time 表示起点。血压同时传 amount 和 secondary。用药使用 title、tag、time、done、remind，服用与提醒互斥。
 - `drink` 仅需实例、请求号、date 和正 amount。当天由服务端记时，历史保留日期。`delete` 使用 ID 和版本软删除。`read` 用同样的定位字段标读到期用药提醒，不增加原件版本。
 - `metric` 传完整 definition，含 code、name、unit、aggregation、hidden、minimum、maximum、trend、sortOrder。自定义支持 sum 或 measurement。新建不带版本，更新带顶层 version，单位和汇总方式不可原地改写。趋势可选 observe（默认）、higher、lower、range，range 需上下界。

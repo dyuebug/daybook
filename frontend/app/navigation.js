@@ -15,6 +15,8 @@ import { appearance } from '../pages/settings/appearance.js'
 import { skeleton, errorState } from '../shared/controls.js'
 import { renderSettings } from '../pages/settings/channels.js'
 import { shell } from './shell.js'
+import { enterPosition, showPosition } from './positions.js'
+import { restoreDetail } from './detail.js'
 import { validDay } from '../pages/calendar/range.js'
 import { setFilters as setLedgerFilters } from '../pages/ledger/transactions.js'
 import { ledger, setLedgerPage } from '../pages/ledger/ledger.js'
@@ -22,6 +24,35 @@ import { ledger, setLedgerPage } from '../pages/ledger/ledger.js'
 let closeAssistant, knowledge, models, notes, counts, tasks
 let efficiency, efficiencyRoute, health, healthRoute, report
 let workspace, calendarRoute
+// 快速输入只在当前标签页内暂存。跨日、跨实例不能把旧标题提交给新记录。
+const quickDrafts = new Map()
+window.addEventListener('daybook:unpair', () => {
+  quickDrafts.clear()
+  // 保持当前 DOM 可复制，但不再把失效会话的表单转交给下一次挂载。
+  pageReads.quick = undefined
+})
+
+function keepQuickDraft(quick) {
+  if (!quick) return
+  if (quick.form.elements.title.value && quick.instance === s.instance) quickDrafts.set(quick.day, quick)
+  else quickDrafts.delete(quick.day)
+}
+
+function settingsChanged() {
+  const goal = $('#goal input')
+  if (goal && goal.value !== goal.defaultValue) return true
+  return models?.changed()
+}
+
+// Hash 切换会保留原表单，整页退出则会清空当前标签中所有日期的未提交输入。
+window.addEventListener('beforeunload', event => {
+  const unsaved = quick => quick?.instance === s.instance && quick?.form.elements.title.value
+  if (!(s.page === 'settings' && s.local && settingsChanged()) &&
+      !unsaved(pageReads.quick) && !Array.from(quickDrafts.values()).some(unsaved)) return
+  event.preventDefault()
+  event.returnValue = true
+})
+
 export const activeCalendar = () => workspace
 export const activeCounts = () => counts
 export const activeNotebook = () => notes
@@ -100,7 +131,14 @@ async function renderPage({ signal, current }, offset = s.offset) {
     if (!current()) return
     shell()
     s.rows = []
-    tasks = mountTasks($('#view'))
+    const owner = pageReads
+    tasks = mountTasks($('#view'), owner.route === 'task/inbox', inbox => {
+      // 只同步地址、标题和选中项，保留当前工作区和输入。
+      if (owner !== pageReads || location.hash !== '#' + owner.route) return
+      owner.route = inbox ? 'task/inbox' : 'task'
+      history.replaceState(history.state, '', '#' + owner.route)
+      shell()
+    })
     return tasks.refresh()
   }
   if (page === 'count') {
@@ -184,6 +222,13 @@ async function renderPage({ signal, current }, offset = s.offset) {
       throw e
     }
   } else if (page === 'settings') {
+    // 换实例或权限时先清除旧表单和密钥。读取失败也不能再操作旧实例的设置。
+    if (pageReads.rendered && (pageReads.goalInstance !== s.instance || pageReads.goalLocal !== s.local)) {
+      models?.close()
+      models = null
+      appearance.destroy()
+      pageReads.rendered = false
+    }
     const config = s.local ? await loadPanel(current, () => api('settings', null, undefined, signal)) : {}
     view = () => renderSettings(config)
   } else {
@@ -208,14 +253,18 @@ async function renderPage({ signal, current }, offset = s.offset) {
   s.rows = rows
   shell()
   // 同页同日刷新沿用原表单，连同提交锁、光标和等待回执时键入的下一条待办。
-  const quick = pageReads.quick
+  if (page === 'home' && pageReads.quick?.day !== s.day) keepQuickDraft(pageReads.quick)
+  const quick = pageReads.quick?.day === s.day ? pageReads.quick : page === 'home' ? quickDrafts.get(s.day) : undefined
   const focused = quick?.form.contains(document.activeElement) && document.activeElement
+  const modelFocused = models?.panel.contains(document.activeElement) && document.activeElement
   const goal = page === 'settings' && s.local && pageReads.goalInstance === s.instance && $('#goal')
   const goalFocused = goal && goal.contains(document.activeElement) && document.activeElement
   $('#view').innerHTML = view()
   pageReads.rendered = true
   if (page === 'home') {
+    quickDrafts.delete(s.day)
     if (quick && quick.day === s.day && quick.instance === s.instance) {
+      pageReads.quick = quick
       $('#quick').replaceWith(quick.form)
       if (focused && !document.querySelector('dialog[open]')) focused.focus({ preventScroll: true })
     } else {
@@ -231,21 +280,35 @@ async function renderPage({ signal, current }, offset = s.offset) {
       if (goalFocused && !document.querySelector('dialog[open]')) goalFocused.focus({ preventScroll: true })
     }
     pageReads.goalInstance = s.instance
+    pageReads.goalLocal = s.local
     appearance.destroy()
     appearance.mount($('#appearance'))
   }
   if (page === 'settings' && s.local) {
     // 其他设置保存后会重绘页面，保留正在编辑的模型及尚未结束的测试。
     const slot = $('#assistant-models')
-    if (models?.editing()) slot.replaceWith(models.panel)
-    else {
+    if (models?.editing()) {
+      slot.replaceWith(models.panel)
+      if (modelFocused && !document.querySelector('dialog[open]')) modelFocused.focus({ preventScroll: true })
+    } else {
       models?.close()
       models = mountModels(slot)
     }
   }
+  showPosition(s, pageReads.position)
+  pageReads.position = undefined
+  if (page === 'water') restoreDetail(render)
 }
 
 export async function navigate(page) {
+  if (s.page === 'settings' && s.local && pageReads.goalInstance === s.instance) {
+    if (page === 'settings') return render()
+    if (settingsChanged() && !confirm('设置中还有未保存的修改，确定放弃并离开？')) {
+      history.replaceState(null, '', '#settings')
+      return
+    }
+  }
+  const route = page
   const calendar = page === 'calendar' || page.startsWith('calendar/')
   if (workspace) {
     document.body.classList.remove('open')
@@ -282,29 +345,32 @@ export async function navigate(page) {
     efficiency.destroy()
     efficiency = null
   }
-  if (tasks) {
-    if (page === 'task') return tasks.refresh()
-    const current = tasks
-    const leave = await current.leave()
-    if (current !== tasks) return
-    if (!leave) {
-      history.replaceState(null, '', '#task')
-      return
+  if (tasks || notes) {
+    // 保存期间多次切换只询问一次离页，并由最后一次导航消费结果。
+    const owner = pageReads
+    if (!owner.leaving && route === owner.route) return (tasks || notes).refresh()
+    const intent = {}
+    owner.intent = intent
+    owner.leaving ??= (tasks || notes).leave()
+    let leave
+    try {
+      leave = await owner.leaving
+    } finally {
+      if (owner.intent === intent) owner.leaving = null
     }
-    current.destroy()
-    tasks = null
-  }
-  if (notes) {
-    const current = notes
-    const leave = await current.leave()
-    if (current !== notes) return
+    if (owner !== pageReads || owner.intent !== intent) return
     if (!leave) {
-      history.replaceState(null, '', '#note')
+      history.replaceState(null, '', '#' + owner.route)
       document.body.classList.remove('open')
       return
     }
-    notes = null
-    $('#view').replaceChildren()
+    if (tasks) {
+      tasks.destroy()
+      tasks = null
+    } else {
+      notes = null
+      $('#view').replaceChildren()
+    }
   }
   if (knowledge && !knowledge.canLeave()) {
     history.replaceState(null, '', knowledge.hash)
@@ -323,6 +389,7 @@ export async function navigate(page) {
     page = 'health'
   }
   if (page.startsWith('knowledge/')) page = 'knowledge'
+  if (page === 'task/inbox') page = 'task'
   const [kind,from,to,...extra] = page.split('/')
   const review = kind==='insights' && validDay(from) && validDay(to) && from<=to && !extra.length
   if (review || /^(?:insights|habit(?:\/[1-9]\d*(?:\/\d{4}-\d{2}-\d{2})?)?|focus(?:\/[1-9]\d*)?)$/.test(page)) {
@@ -343,9 +410,12 @@ export async function navigate(page) {
     $('#view').innerHTML = '<section class="empty" role="status">正在读取账本…</section>'
   }
   for (const scope of [pageReads.view, pageReads.info, pageReads.alerts, pageReads.countEditor]) scope.cancel()
+  keepQuickDraft(pageReads.quick)
   pageReads = createPage()
+  pageReads.route = route
   s.page = Object.hasOwn(meta, page) && (page !== 'assistant' || s.local) ? page : 'home'
-  s.offset = 0
+  pageReads.position = enterPosition(s)
+  s.offset = pageReads.position?.offset ?? 0
   if (validDay(ledgerDay)) {
     setLedgerFilters({from:ledgerDay,to:ledgerDay})
     selectDay(ledgerDay)

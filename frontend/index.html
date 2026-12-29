@@ -44,16 +44,18 @@
     <link rel="stylesheet" href="/shared/controls.css" />
     <link rel="stylesheet" href="/app/design.css" />
     <link rel="stylesheet" href="/app/dialog.css" />
+    <link rel="stylesheet" href="/app/navigation.css" />
+    <link rel="stylesheet" href="/app/detail.css" />
     <script type="module" src="/app/main.js"></script>
   </head>
   <body>
-    <aside id="side"></aside>
+    <aside id="side" aria-label="应用导航"></aside>
     <div class="shade" data-act="menu"></div>
     <main>
       <header id="top"></header>
       <div id="view"></div>
     </main>
-    <nav id="bottom"></nav>
+    <nav id="bottom" aria-label="快捷导航"></nav>
     <dialog id="modal"></dialog>
     <div id="toast" role="status"></div>
   </body>

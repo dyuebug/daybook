@@ -8,27 +8,21 @@ export const compactScreen =
 export function mobileNav(mobile, route, signal, click) {
   const bar = document.getElementById('bottom')
   if (!bar) return
-  const before = bar.innerHTML
+  const restore = () => bar.dispatchEvent(new Event('daybook:restore-bottom'))
   const item = (key, glyph, label, active) => button(key, glyph, label, '', true, active ? 'active' : '')
   const draw = () => {
-    bar.innerHTML = mobile.matches
-      ? item('mobile-home', 'library', '知识库', !route) +
-        item('mobile-notes', 'sticky-note', '笔记', route === 'notes') +
-        item('mobile-add', 'plus', '新建') +
-        item('mobile-offline', 'smartphone', '离线', route === 'offline') +
-        btn('menu', icon('menu', 19) + '导航', '', '打开日序导航')
-      : before
-    if (mobile.matches) bar.querySelector('button.active')?.setAttribute('aria-current', 'page')
+    if (!mobile.matches) return restore()
+    bar.innerHTML =
+      item('mobile-home', 'library', '知识库', !route) +
+      item('mobile-notes', 'sticky-note', '笔记', route === 'notes') +
+      item('mobile-add', 'plus', '新建') +
+      item('mobile-offline', 'smartphone', '离线', route === 'offline') +
+      btn('menu', icon('menu', 19) + '导航', '', '打开日序导航')
+    bar.querySelector('button.active')?.setAttribute('aria-current', 'page')
   }
   bar.addEventListener('click', click, { signal })
   mobile.addEventListener('change', draw, { signal })
-  signal.addEventListener(
-    'abort',
-    () => {
-      bar.innerHTML = before
-    },
-    { once: true },
-  )
+  signal.addEventListener('abort', restore, { once: true })
   draw()
 }
 

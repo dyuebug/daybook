@@ -12,10 +12,6 @@ export function mountEfficiency(view,page,id,day) {
   const focus = page === 'focus'
   const insights = page === 'insights'
   document.body.classList.add('tk-page')
-  for (const btn of document.querySelectorAll('#side button,#side .brand')) {
-    btn.title = btn.textContent.trim()
-    btn.setAttribute('aria-label',btn.title)
-  }
   view.innerHTML = `<section id="tasks" class="te-page">
     <div class="tk-list">
       <div class="te-heading">

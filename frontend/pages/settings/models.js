@@ -275,10 +275,23 @@ export function mountModels(panel) {
     request('load', undefined, panel)
   }
 
+  function changed() {
+    const form = panel.querySelector('#model-service')
+    if (!form) return false
+    return [...form.querySelectorAll('input, select[name=provider]')].some(field => {
+      if (field.type === 'checkbox') return field.checked !== field.defaultChecked
+      if (field.tagName === 'SELECT') return field.value !== (field.querySelector('[selected]') || field.options[0]).value
+      return field.value !== field.defaultValue
+    })
+  }
+
   function handle(action, element) {
     if (action === 'cancel') return active?.abort()
     if (active) return
-    if (action === 'reload') return load()
+    if (action === 'reload') {
+      if (changed() && !confirm('重新加载会放弃尚未保存的模型参数，确定继续？')) return
+      return load()
+    }
     if (action === 'new') return edit()
     if (action === 'close') return render()
     const box = element.closest('form, .am-model') || panel
@@ -310,6 +323,7 @@ export function mountModels(panel) {
   load()
   return {
     panel,
+    changed,
     editing: () => !!(editing || active),
     close() {
       dispose.abort()

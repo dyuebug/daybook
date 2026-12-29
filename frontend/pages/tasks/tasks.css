@@ -20,20 +20,10 @@
 @import './habit-links.css';
 @import './ai.css';
 
-/* 只在待办工作区收窄全局导航。其他页面继续使用日序原有外壳。 */
 .tk-page { overflow: hidden; }
 .tk-page main { padding: 0; }
 .tk-page #top { display: none; }
 .tk-page #view { max-width: none; }
-@media (min-width:981px) {
-  .tk-page { --side: 68px; }
-  .tk-page #side { padding: 0 10px 12px; }
-  .tk-page .brand { height: 76px; justify-content: center; padding: 0; font-size: 0; gap: 0; }
-  .tk-page .brand span, .tk-page #side small { display: none; }
-  .tk-page .brand img { width: 34px; }
-  .tk-page #side button { font-size: 0; height: 42px; justify-content: center; padding: 0; gap: 0; }
-  .tk-page #side .group + .group { border-top: 1px solid var(--line); padding-top: 12px; margin-top: 10px; }
-}
 #tasks {
   --tk-gap: clamp(18px, 2.6vw, 48px);
   --tk-dim: #687972;

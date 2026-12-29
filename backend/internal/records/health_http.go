@@ -59,6 +59,7 @@ type healthRequest struct {
 	Remind   bool    `json:"remind"`
 	Distance float64 `json:"distance"`
 	Kcal     float64 `json:"kcal"`
+	BodyOnly bool    `json:"bodyOnly,omitempty"`
 }
 type healthEffects struct {
 	AffectedHabits []int64  `json:"affectedHabits"`
@@ -270,6 +271,11 @@ func (q healthRequest) save(tx *sql.Tx, now time.Time, local bool) (healthResult
 }
 
 func (q healthRequest) apply(tx *sql.Tx, now time.Time, local bool, out *healthResult) error {
+	// 只接受饮水备注更新。禁止把混入的数值、时刻等修改静默忽略。
+	if q.BodyOnly && q != (healthRequest{Instance: q.Instance, RequestID: q.RequestID, Action: "update",
+		ID: q.ID, Version: q.Version, Metric: "water", Body: q.Body, BodyOnly: true}) {
+		return tasks.ErrInvalid
+	}
 	if q.EndDate != nil || q.EndTime != nil {
 		if q.Action != "create" && q.Action != "update" || q.EndDate == nil || q.EndTime == nil || q.EndAt != nil ||
 			q.MeasuredAt == nil && (q.Date == "" || q.Time == "") {
@@ -341,6 +347,18 @@ func (q healthRequest) apply(tx *sql.Tx, now time.Time, local bool, out *healthR
 		}
 		if q.Metric != "" && q.Metric != old.Metric {
 			return tasks.ErrInvalid
+		}
+		if q.BodyOnly {
+			// 旧接口允许饮水带提醒等附加字段。只改正文，保留原始时刻、时区和扩展值。
+			if len(q.Body) > 60000 {
+				return tasks.ErrInvalid
+			}
+			x := old
+			x.Body = q.Body
+			out.AffectedDates = []string{x.Date}
+			out.AffectedHabits, err = storeMeasurement(tx, &x, old, now)
+			out.ID, out.Version = x.ID, x.Version
+			return err
 		}
 		if q.Action == "read" {
 			if old.Metric != "med" || q != (healthRequest{Action: "read", Instance: q.Instance, RequestID: q.RequestID, ID: q.ID, Version: q.Version}) {

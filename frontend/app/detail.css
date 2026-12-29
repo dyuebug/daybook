@@ -1,0 +1,38 @@
+body:has(#db-detail[open]) { overflow: hidden; }
+#db-detail {
+  width: min(100vw, 440px);
+  max-height: 100dvh;
+  padding: max(20px, env(safe-area-inset-top)) var(--space-6) max(20px, env(safe-area-inset-bottom));
+  color: var(--ink);
+  background: var(--paper);
+}
+#db-detail.detail-wide { width: min(100vw, 640px); }
+#db-detail::backdrop { background: var(--veil); }
+#db-detail .section-title {
+  gap: var(--space-3);
+  border-bottom: 1px solid var(--line);
+  padding-bottom: var(--space-3);
+}
+#db-detail h2 { flex: 1; font-size: var(--font-heading); }
+#db-detail [data-drawer-close] { min-width: 44px; min-height: 44px; margin: 0; }
+#db-detail .detail-amount {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--green);
+}
+#db-detail .detail-amount strong { font-size: 2rem; font-variant-numeric: tabular-nums; }
+#db-detail p { margin: 0 0 var(--space-6); color: var(--sub); }
+#db-detail output { color: var(--sub); }
+#db-detail output[role=alert] { color: var(--danger); }
+#db-detail .actions { margin-top: var(--space-4); gap: var(--space-2); }
+@media (max-width: 600px) {
+  #db-detail, #db-detail.detail-wide {
+    width: 100vw;
+    border: 0;
+    padding-inline: max(var(--space-4),env(safe-area-inset-left)) max(var(--space-4),env(safe-area-inset-right));
+  }
+  #db-detail .detail-width { display: none; }
+  #db-detail textarea { font-size: max(16px, var(--font-control)); }
+  #db-detail .actions button { flex: 1; min-height: 44px; }
+}

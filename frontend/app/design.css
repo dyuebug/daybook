@@ -145,7 +145,7 @@ button:disabled { cursor: not-allowed; }
 @media (max-width:380px) {
   #top { gap: 4px; }
   #top > .primary { padding-inline: 9px; }
-  #top > .primary svg { display: none; }
+  #top > .primary:not([data-act='new:count']) svg { display: none; }
   #top :is(.mobile,.plain,.search) { padding-inline: 0; }
 }
 

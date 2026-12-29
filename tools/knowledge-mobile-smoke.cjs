@@ -272,7 +272,16 @@ async function keyboard(page, doc, fallback) {
   const source = page.locator('.kb-source')
   await editor(page, 'edit').tap()
   await source.focus()
-  const initial = await source.boundingBox()
+  // 高度断点会触发字号与内边距过渡，在相同的稳定布局下比较键盘前后尺寸。
+  const settledBox = async () => {
+    await page.waitForFunction(() =>
+      document.getAnimations().every((animation) =>
+        animation.playState !== 'running' || animation.effect?.getTiming().iterations === Infinity,
+      ),
+    )
+    return source.boundingBox()
+  }
+  const initial = await settledBox()
   await source.evaluate((el) => el.setSelectionRange(el.value.length, el.value.length))
   for (const height of fallback ? [420, 740] : [380, 210, 740]) {
     if (fallback) await resize(page, 360, height)
@@ -304,7 +313,7 @@ async function keyboard(page, doc, fallback) {
     )
     await snapshot(page, (fallback ? 'fallback-' : 'keyboard-') + height)
   }
-  assert.ok(Math.abs((await source.boundingBox()).height - initial.height) < 2, '键盘收起后没有恢复初始尺寸')
+  assert.ok(Math.abs((await settledBox()).height - initial.height) < 2, '键盘收起后没有恢复初始尺寸')
   assert.equal(await source.inputValue(), doc.body)
 }
 

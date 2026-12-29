@@ -45,7 +45,7 @@
 | DatePicker | field 的 date 类型 | 记录日期，保留日期上下限与允许无日期待办的逻辑 |
 | TimePicker | field 的 time 类型 | 提醒时间，选择器由浏览器提供 |
 | Dialog | forms.dialog + dialog.show | 普通编辑、配对、查找。进入首个字段，关闭运行清理并尝试回焦 |
-| Drawer | controls.drawer | 独立验证，原生 dialog 和 data-drawer 触发器，Esc、关闭、还焦 |
+| Drawer | controls.drawer | 原生 dialog，Esc、关闭、还焦。Phase 03 由 [openDetail](../../frontend/app/detail.js) 接入饮水详情，业务自行管理历史与未保存拦截 |
 | Dropdown | controls.dropdown | 独立验证，details/summary，外点、Esc、边界对齐 |
 | Tooltip | controls.tooltip | 设置说明，悬停、焦点、aria-describedby、Esc |
 | Tabs | controls.tabs | 独立验证，方向键、Home、End、焦点和关联面板联动 |
@@ -91,7 +91,7 @@
 
 待分批接入的有专业编辑器、日历画布、任务详情、财务高级表单和各模块内部菜单。Drawer、Dropdown、Tabs 已独立测试，既有工作区没有被批量替换。局部硬编码颜色、私有图表和第三方渲染仍需随模块逐页验收。现有失败反馈并非所有接口都有同一结构。
 
-外壳 v14 开始缓存启动脚本，本轮修复版本为 v15，样式与模块依原清单发现。发布或回退需使用经过验证的整套程序、前端、worker 和资源清单。保留相应 v13 或 v14 旧资源以便失败回退，不清理浏览器数据，不删除待同步包。旧程序忽略新偏好键。无数据库迁移、API 或离线队列结构变更。
+外壳 v14 开始缓存启动脚本，Phase 02 修复版本为 v15，[Phase 03 导航](10-全局导航与工作区外壳.md)初版为 v16，独立复审为 v17，样式与模块依原清单发现。发布或回退需使用经过验证的整套程序、前端、worker 和资源清单。保留相应 v13 或 v14 旧资源以便失败回退，不清理浏览器数据，不删除待同步包。旧程序忽略新偏好键。无数据库迁移、API 或离线队列结构变更。
 
 ## 独立复审后的交互约定
 

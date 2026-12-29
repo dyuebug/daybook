@@ -187,7 +187,7 @@ module.exports = async function insights(browser,url,shots) {
     assert.equal(await p.inputValue('.tk-detail-title [name=title]'),pending.title)
     await api('/batch',{instance,requestId:'report-archive',action:'archive',items:[{id:done.id,version:done.version}]})
     await p.goto(url+'/#stats')
-    await p.click('[data-act="go:insights"]')
+    await p.click('#view [data-act="go:insights"]')
     await ready()
     await tab('tasks')
     await p.click('.ir-report [data-task="'+done.id+'"][data-archived=true]')

@@ -44,11 +44,11 @@ function remember(key, value) {
 const defaults = { q: '', categoryId: '', eventType: '', status: 'all' }
 
 // 从概览、日历和搜索打开时也从扩展接口读取，防止通用记录覆盖高级设置。
-export async function editCount(id, render) {
+export async function editCount(id, render, current = () => true) {
   const page = s.page
   const previous = modal.firstElementChild
   const data = await loadCounts()
-  if (page !== s.page || previous !== modal.firstElementChild) return
+  if (!current() || page !== s.page || previous !== modal.firstElementChild) return
   const event = data.events.find((e) => e.id === id)
   if (id && !event) throw new Error('找不到该倒数日，请刷新后重试')
   const ctx = {

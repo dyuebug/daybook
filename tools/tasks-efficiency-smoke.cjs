@@ -45,7 +45,7 @@ module.exports = async function efficiencySmoke(browser,url) {
     assert.equal((await post('delete',{id:a.id,habitVersion:checked.version})).status(),200)
     assert.equal(await latest(),undefined)
     const h=await api('/habits',{instance,action:'create',requestId:'audit-create',habit:{...habit,name:'每周目标',goal:{kind:'weekly',target:3}}})
-    await p.goto(url+'/#calendar')
+    await p.goto(url+'/#calendar/classic')
     await p.click('[data-act=jump]')
     await p.fill('#jump [name=date]',date)
     await p.click('#jump .primary')

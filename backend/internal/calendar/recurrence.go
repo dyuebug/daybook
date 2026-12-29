@@ -48,7 +48,8 @@ func (r *Rule) UnmarshalJSON(data []byte) error {
 
 type Occurrence struct {
 	Timing
-	Key string
+	Key      string
+	Override *EventFields
 }
 
 var ErrLimit = errors.New("日历候选或结果过多，请缩小查询范围")
@@ -197,26 +198,56 @@ func (t Timing) Occurrences(ctx context.Context, w Window, limit int) ([]Occurre
 		}
 		return []Occurrence{{Timing: t, Key: "single"}}, nil
 	}
-	anchor, err := civilDay(t.StartDate, false)
+	var out []Occurrence
+	err := t.walk(ctx, &w, func(value Timing, _ int) bool {
+		if value.overlaps(w) {
+			out = append(out, Occurrence{Timing: value, Key: value.StartDate})
+		}
+		return len(out) <= limit
+	})
 	if err != nil {
 		return nil, err
+	}
+	if len(out) > limit {
+		return nil, ErrLimit
+	}
+	return out, nil
+}
+
+// walk 在窗口查询、实例定位和例外迁移间共享有效实例判定。
+// w 为空时从锚点计序，取消和改期不影响原始序号，遇到目标即可停止。
+func (t Timing) walk(ctx context.Context, w *Window, visit func(Timing, int) bool) error {
+	anchor, err := civilDay(t.StartDate, false)
+	if err != nil {
+		return err
 	}
 	end, err := civilDay(t.EndDate, true)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if err = t.Rule.normalize(anchor); err != nil {
-		return nil, err
+		return err
+	}
+	if t.Rule.Frequency == "none" {
+		return ErrInvalid
 	}
 	span := civilDays(anchor, end)
-	from, _ := civilDay(w.From, false)
-	until, _ := civilDay(w.Until, true)
+	from := anchor
+	until, _ := civilDay(lastBoundary, true)
+	budget := 65536
 	var loc *time.Location
 	if !t.AllDay {
 		loc, err = Zone(t.Timezone)
 		if err != nil {
-			return nil, err
+			return err
 		}
+	}
+	if w != nil {
+		budget = 8192
+		from, _ = civilDay(w.From, false)
+		until, _ = civilDay(w.Until, true)
+	}
+	if w != nil && !t.AllDay {
 		// 用事件时区定位候选，额外各取一天覆盖日期线跳变，最终按实际秒数裁剪。
 		from, _ = time.Parse(time.DateOnly, time.Unix(w.Start, 0).In(loc).Format(time.DateOnly))
 		until, _ = time.Parse(time.DateOnly, time.Unix(w.End, 0).In(loc).Format(time.DateOnly))
@@ -231,7 +262,7 @@ func (t Timing) Occurrences(ctx context.Context, w Window, limit int) ([]Occurre
 		}
 	}
 	if !from.Before(until) {
-		return nil, nil
+		return nil
 	}
 	if t.Rule.Count > 0 || from.Before(anchor) {
 		from = anchor
@@ -241,15 +272,14 @@ func (t Timing) Occurrences(ctx context.Context, w Window, limit int) ([]Occurre
 		lastEnd = lastEnd.AddDate(0, 0, -1)
 	}
 	lastStart := lastEnd.AddDate(0, 0, -span)
-	var out []Occurrence
 	checked, valid := 0, 0
 	for day := range t.Rule.candidates(anchor, from, until) {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return err
 		}
 		checked++
-		if checked > 8192 {
-			return nil, ErrLimit
+		if checked > budget {
+			return ErrLimit
 		}
 		if day.Year() > 9998 || day.After(lastStart) {
 			break
@@ -259,18 +289,12 @@ func (t Timing) Occurrences(ctx context.Context, w Window, limit int) ([]Occurre
 			continue
 		}
 		if err != nil {
-			return nil, err
-		}
-		if value.overlaps(w) {
-			if len(out) >= limit {
-				return nil, ErrLimit
-			}
-			out = append(out, Occurrence{Timing: value, Key: value.StartDate})
+			return err
 		}
 		valid++
-		if valid == t.Rule.Count {
+		if !visit(value, valid) || valid == t.Rule.Count {
 			break
 		}
 	}
-	return out, nil
+	return nil
 }

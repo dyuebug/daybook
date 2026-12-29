@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -14,6 +15,44 @@ type Candidate struct {
 	ID, CalendarID, Title, Color string
 	Busy                         bool
 	Version                      int64
+	suppressed                   map[string]bool
+	overrides                    []Occurrence
+	onlyOverrides                bool
+}
+
+func (e Candidate) Occurrences(ctx context.Context, w Window, limit int) ([]Occurrence, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	var out []Occurrence
+	if !e.onlyOverrides {
+		var err error
+		out, err = e.Timing.Occurrences(ctx, w, limit+len(e.suppressed))
+		if err != nil {
+			return nil, err
+		}
+		out = slices.DeleteFunc(out, func(o Occurrence) bool { return e.suppressed[o.Key] })
+	}
+	for _, o := range e.overrides {
+		if o.overlaps(w) {
+			out = append(out, o)
+		}
+	}
+	if len(out) > limit {
+		return nil, ErrLimit
+	}
+	return out, nil
+}
+
+func calendarIDFilter(ids []string) string {
+	if len(ids) == 0 {
+		return ""
+	}
+	marks := make([]string, len(ids))
+	for i := range ids {
+		marks[i] = fmt.Sprintf("?%d", i+5)
+	}
+	return " AND c.id IN (" + strings.Join(marks, ",") + ") "
 }
 
 // 分开查全天、定时和系列，使每条分支可使用对应的部分索引。
@@ -25,21 +64,20 @@ const candidateSelect = `SELECT e.id,e.calendar_id,e.title,coalesce(nullif(e.col
 func candidateQuery(w Window, ids []string) (string, []any, error) {
 	args := []any{w.Until, w.From, w.End, w.Start}
 	filter := " ON c.id=e.calendar_id WHERE c.archived_at IS NULL AND e.deleted_at IS NULL "
-	if len(ids) > 0 {
-		marks := make([]string, len(ids))
-		for i, id := range ids {
-			if !ValidID(id) {
-				return "", nil, ErrInvalid
-			}
-			marks[i] = fmt.Sprintf("?%d", i+5)
-			args = append(args, id)
+	for _, id := range ids {
+		if !ValidID(id) {
+			return "", nil, ErrInvalid
 		}
-		// 复用带编号的参数，使三段 SQL 使用同一过滤条件。
-		filter += " AND c.id IN (" + strings.Join(marks, ",") + ") "
+		args = append(args, id)
 	}
-	base := candidateSelect + filter
+	filter += calendarIDFilter(ids)
+	columns := candidateSelect
+	if w.summary {
+		columns = strings.Replace(columns, "e.title", "''", 1)
+	}
+	base := columns + filter
 	// 通用计数索引也能按 calendar_id 查找，但会遍历该日历的每个单次日程。
-	series := candidateSelect + " INDEXED BY calendar_events_series " + filter
+	series := columns + " INDEXED BY calendar_events_series " + filter
 	const once = ` AND json_extract(e.rule,'$.frequency')='none' `
 	query := base + ` AND e.all_day=1 AND e.start_date<?1 AND e.end_date>?2 ` + once +
 		" UNION ALL " + base + ` AND e.all_day=0 AND e.start_at<?3 AND e.end_at>?4 ` + once +
@@ -78,5 +116,97 @@ func Candidates(ctx context.Context, tx *sql.Tx, w Window, ids []string) ([]Cand
 		}
 		events = append(events, e)
 	}
+	if err = rows.Err(); err != nil {
+		return nil, err
+	}
+	return withExceptions(ctx, tx, w, events, calendarIDFilter(ids), args)
+}
+
+// 分别按母项日历和实际日历过滤。原键命中即隐藏原时间，例外可独立移入窗口。
+func withExceptions(ctx context.Context, tx *sql.Tx, w Window, events []Candidate, filter string, args []any) ([]Candidate, error) {
+	byID := map[string]int{}
+	for i, e := range events {
+		if e.Rule.Frequency != "none" {
+			byID[e.ID] = i
+		}
+	}
+	if len(byID) > 0 {
+		if err := suppressOriginals(ctx, tx, events, byID, filter, args); err != nil {
+			return nil, err
+		}
+	}
+	title := "json_extract(x.override_fields,'$.title')"
+	if w.summary {
+		title = "''"
+	}
+	columns := `SELECT e.id,e.version,x.original_key,c.id,` + title + `,
+ coalesce(nullif(json_extract(x.override_fields,'$.color'),''),c.color),json_extract(x.override_fields,'$.busy'),
+ x.actual_start_at,x.actual_end_at,x.actual_start_date,x.actual_end_date,
+ coalesce(json_extract(x.override_fields,'$.startTime'),''),coalesce(json_extract(x.override_fields,'$.endTime'),''),
+ coalesce(json_extract(x.override_fields,'$.timezone'),''),json_extract(x.override_fields,'$.startOffset'),json_extract(x.override_fields,'$.endOffset')
+ FROM calendar_event_exceptions x JOIN calendar_events e ON x.event_id=e.id
+ JOIN calendars parent ON parent.id=e.calendar_id JOIN calendars c ON c.id=json_extract(x.override_fields,'$.calendarId')
+ WHERE parent.archived_at IS NULL AND c.archived_at IS NULL AND e.deleted_at IS NULL AND x.action='override' ` + filter
+	query := columns + ` AND x.actual_start_at IS NULL AND x.actual_start_date<?1 AND x.actual_end_date>?2
+ UNION ALL ` + columns + ` AND x.actual_start_at IS NOT NULL AND x.actual_start_at<?3 AND x.actual_end_at>?4 LIMIT 10001`
+	rows, err := tx.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for n := 0; rows.Next(); n++ {
+		if n >= 10000 {
+			return nil, ErrLimit
+		}
+		var f EventFields
+		var id, key string
+		var version int64
+		if err = rows.Scan(&id, &version, &key, &f.CalendarID, &f.Title, &f.Color, &f.Busy,
+			&f.StartAt, &f.EndAt, &f.StartDate, &f.EndDate, &f.StartTime, &f.EndTime, &f.Timezone, &f.StartOffset, &f.EndOffset); err != nil {
+			return nil, err
+		}
+		f.AllDay = f.StartAt == nil
+		f.Rule = Rule{Frequency: "none"}
+		i, ok := byID[id]
+		if !ok {
+			if len(events) >= 10000 {
+				return nil, ErrLimit
+			}
+			i = len(events)
+			byID[id] = i
+			events = append(events, Candidate{ID: id, Version: version, onlyOverrides: true})
+		}
+		events[i].overrides = append(events[i].overrides, Occurrence{Key: key, Timing: f.Timing, Override: &f})
+	}
 	return events, rows.Err()
+}
+
+func suppressOriginals(ctx context.Context, tx *sql.Tx, events []Candidate, byID map[string]int, filter string, args []any) error {
+	// 按母项跨度回溯。原时区与显示时区的日期最多相差两日。
+	query := `SELECT x.event_id,x.original_key FROM calendar_event_exceptions x
+ JOIN calendar_events e ON e.id=x.event_id JOIN calendars c ON c.id=e.calendar_id
+ WHERE e.deleted_at IS NULL AND c.archived_at IS NULL
+ AND x.original_key<date(?1,'+2 days') AND x.original_key>=date(julianday(?2)-2-(julianday(e.end_date)-julianday(e.start_date)))
+ AND ((e.all_day=1 AND e.start_date<?1) OR (e.all_day=0 AND e.start_at<?3 AND ?4<?3)) ` + filter + ` LIMIT 10001`
+	rows, err := tx.QueryContext(ctx, query, args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for n := 0; rows.Next(); n++ {
+		if n >= 10000 {
+			return ErrLimit
+		}
+		var id, key string
+		if err = rows.Scan(&id, &key); err != nil {
+			return err
+		}
+		if i, ok := byID[id]; ok {
+			if events[i].suppressed == nil {
+				events[i].suppressed = map[string]bool{}
+			}
+			events[i].suppressed[key] = true
+		}
+	}
+	return rows.Err()
 }

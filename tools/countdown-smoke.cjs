@@ -255,7 +255,7 @@ async function smoke(browser, url) {
     assert.equal(await el('dialog[open]').count(), 0)
     await verifyMilestone(birthday, 364, '27周岁', '累计9863天', '2028-01-01')
     console.log('birthday, anniversary and midnight rollover passed')
-    await page.goto(url + '/#calendar')
+    await page.goto(url + '/#calendar/classic')
     await el('[data-act=jump]').first().click()
     await edit('date').fill('2027-02-28')
     await el('#jump .primary').click()
@@ -435,7 +435,13 @@ async function lifecycle(browser, url) {
   const errors = []
   const requests = []
   page.on('pageerror', (e) => errors.push(e.message))
-  page.on('request', (r) => requests.push(new URL(r.url()).pathname))
+  let unreadPolls = 0
+  page.on('request', (r) => {
+    const { pathname, search } = new URL(r.url())
+    if (r.method() === 'GET' && pathname === '/api/tasks/alerts' && search === '?unread=1') {
+      unreadPolls++
+    } else requests.push(pathname)
+  })
   const el = (selector) => page.locator(selector)
   const go = async (name, ready) => {
     await page.goto(url + '/#' + name)
@@ -500,7 +506,10 @@ async function lifecycle(browser, url) {
   }
   await go('count', '.cd-card')
   requests.length = 0
+  unreadPolls = 0
   await page.clock.fastForward(125000)
+  // fastForward 对每个到期计时器只触发一次，包括全局未读提醒轮询。
+  assert.ok(unreadPolls <= 1, '全局未读提醒轮询重复绑定')
   assert.deepEqual(
     requests.filter((s) => s.startsWith('/api/') && !s.endsWith('/image')),
     [],

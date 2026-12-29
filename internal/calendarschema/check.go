@@ -24,8 +24,15 @@ func Version(db reader) (int, error) {
 	err = db.QueryRow(`SELECT coalesce(max(version),0),
 		coalesce(min(version)=1 AND count(*)=max(version) AND count(DISTINCT version)=count(*),0)
 		FROM calendar_migrations`).Scan(&version, &valid)
-	if err != nil || !valid || version > 1 {
+	if err != nil || !valid || version > 2 {
 		return 0, errors.New("日历数据库版本未知、缺失或不连续")
+	}
+	if version == 1 {
+		var partial bool
+		if err = db.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE lower(name) IN
+		 ('calendar_event_exceptions','calendar_occurrence_map'))`).Scan(&partial); err != nil || partial {
+			return 0, errors.New("日历数据库版本与例外表不符")
+		}
 	}
 	return version, nil
 }
@@ -59,6 +66,25 @@ func Validate(db reader) error {
 	}
 	if !valid {
 		return errors.New("日历数据库结构或默认日历不完整")
+	}
+	version, err := Version(db)
+	if err != nil || version < 2 {
+		return err
+	}
+	err = db.QueryRow(`SELECT
+		EXISTS(SELECT 1 FROM calendar_migrations WHERE version=2 AND applied_at IS NOT NULL)
+		AND (SELECT count(*) FROM pragma_table_info('calendar_event_exceptions') WHERE name IN
+		 ('event_id','original_key','action','override_fields','actual_start_at','actual_end_at',
+		  'actual_start_date','actual_end_date','version'))=9
+		AND (SELECT count(*) FROM pragma_table_info('calendar_occurrence_map') WHERE name IN
+		 ('old_event_id','old_key','new_event_id','new_key'))=4
+		AND (SELECT count(*) FROM pragma_index_list('calendar_occurrence_map') WHERE "unique"=1)=2
+		AND EXISTS(SELECT 1 FROM pragma_index_list('calendar_event_exceptions') WHERE origin='pk')
+		AND EXISTS(SELECT 1 FROM pragma_index_list('calendar_event_exceptions') WHERE name='calendar_exception_keys')
+		AND (SELECT count(*) FROM pragma_index_list('calendar_event_exceptions') WHERE partial=1 AND name IN
+		 ('calendar_exception_dates','calendar_exception_times'))=2`).Scan(&valid)
+	if err != nil || !valid {
+		return errors.New("日历数据库结构缺少重复例外或映射")
 	}
 	return nil
 }

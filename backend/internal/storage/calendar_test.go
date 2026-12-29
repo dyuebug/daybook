@@ -60,6 +60,33 @@ func TestCalendarInitialization(t *testing.T) {
 	}
 }
 
+func TestCalendarV1Upgrade(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "daybook.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	taskSQL(t, db, schema+`INSERT INTO prefs VALUES('tasks.instance','fixture');`+calendarBase+
+		`INSERT INTO calendar_migrations VALUES(1,123);`+calendarFixture+
+		`CREATE INDEX calendar_exception_keys ON calendar_events(uid);`)
+	if err = initCalendar(db); err == nil {
+		t.Fatal("索引冲突应阻止迁移")
+	}
+	taskCount(t, db, "SELECT count(*) FROM calendar_migrations", 1)
+	taskCount(t, db, "SELECT count(*) FROM sqlite_schema WHERE name='calendar_event_exceptions'", 0)
+	taskSQL(t, db, "DROP INDEX calendar_exception_keys")
+	for range 2 {
+		if err = initCalendar(db); err != nil {
+			t.Fatal(err)
+		}
+		taskCount(t, db, "SELECT count(*) FROM calendar_migrations", 2)
+		taskCount(t, db, "SELECT count(*) FROM calendar_events WHERE uid='fixture-uid' AND version=1", 1)
+		taskCount(t, db, "SELECT count(*) FROM calendar_requests WHERE request_id='fixture-command'", 1)
+		taskCount(t, db, "SELECT count(*) FROM calendar_event_exceptions", 0)
+	}
+}
+
 func TestCalendarMigrationRollback(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "daybook.db")
 	db, err := sql.Open("sqlite", path)
@@ -106,7 +133,10 @@ func TestCalendarEventCountPlan(t *testing.T) {
 
 func TestCalendarRejectsDamagedSchema(t *testing.T) {
 	for _, damage := range []string{
-		"INSERT INTO calendar_migrations VALUES(2,1)",
+		"INSERT INTO calendar_migrations VALUES(3,1)",
+		"DELETE FROM calendar_migrations WHERE version=2",
+		"DROP INDEX calendar_exception_times",
+		"DROP TABLE calendar_occurrence_map",
 		"DELETE FROM calendar_migrations",
 		"DROP TABLE calendar_migrations",
 		"DROP TABLE calendar_requests",

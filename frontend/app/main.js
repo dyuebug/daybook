@@ -9,7 +9,7 @@ import { search } from '../pages/records/list.js'
 import { writer, writingSession } from '../pages/notebook/writer.js'
 import { saveSettings, settingsAction, tests } from '../pages/settings/channels.js'
 import { closeBinding, error, modal, show, toast } from './dialog.js'
-import { activeCounts, activeNotebook, go, navigate, render } from './navigation.js'
+import { activeCalendar, activeCounts, activeNotebook, go, navigate, render } from './navigation.js'
 import { countEvents } from '../pages/countdown/api.js'
 import { announceHealth } from '../shared/health-sync.js'
 import { connectRecords, syncRecords, writeRecord } from '../shared/habit-data.js'
@@ -347,7 +347,7 @@ document.addEventListener('keydown', (e) => {
   }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
     e.preventDefault()
-    if (!modal.open && !document.querySelector('#th-dialog[open],#hp-dialog[open],.habit-shell dialog[open]')) show(search())
+    if (!modal.open && !document.querySelector('#cw-editor[open],#th-dialog[open],#hp-dialog[open],.habit-shell dialog[open]')) show(search())
   }
   if (e.key === 'Escape' && !e.isComposing) {
     if (closeHabitMenu && !modal.open) return closeHabitMenu()
@@ -385,12 +385,15 @@ async function refresh() {
   if ($('#assistant-models[aria-busy], #model-service')) return
   if (document.hidden || modal.open || !s.today || $('input:focus, textarea:focus, select:focus, .book input:checked, .book form[data-dirty]') || $('#quick input')?.value) return
   const counts = activeCounts()
+  const workspace = activeCalendar()
+  if (workspace?.busy()) return
   if (counts && refreshingCounts === counts) return
   if (counts) refreshingCounts = counts
   try {
     const info = await api('info')
-    if (counts !== activeCounts() || modal.open || $('#quick input')?.value) return
-    if (s.day === s.today && info.today !== s.today) selectDay(info.today)
+    if (counts !== activeCounts() || workspace !== activeCalendar() || workspace?.busy() || modal.open || $('#quick input')?.value) return
+    if (workspace && info.instance !== s.instance) return workspace.lock()
+    if (!workspace && s.day === s.today && info.today !== s.today) selectDay(info.today)
     Object.assign(s, info)
     await refreshRecords()
   } finally {
@@ -399,7 +402,7 @@ async function refresh() {
 }
 window.addEventListener('focus', () => refresh().catch(error))
 window.addEventListener('daybook:health-change',({detail})=>{
-  if (s.page==='home' && detail.instance===s.instance && !modal.open) refreshRecords().catch(error)
+  if ((s.page==='home' || activeCalendar()?.valid()) && detail.instance===s.instance && !modal.open) refreshRecords().catch(error)
 })
 setInterval(() => {
   if (!activeCounts()) refresh().catch(error)

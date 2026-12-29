@@ -27,6 +27,7 @@ type Window struct {
 	Start, End  int64
 	Zone        string
 	Location    *time.Location
+	summary     bool
 }
 
 const lastBoundary = "9999-01-01"
@@ -60,6 +61,34 @@ func NewWindow(from, until, zone string) (Window, error) {
 		return Window{}, errors.New("日历查询范围必须为 1 至 42 个自然日")
 	}
 	return Window{From: from, Until: until, Start: midnight(a, loc), End: midnight(b, loc), Zone: zone, Location: loc}, nil
+}
+
+// NewYearWindow 只用于年度计数，不放宽明细接口的 42 日限制。
+func NewYearWindow(year, zone string) (Window, error) {
+	loc, err := Zone(zone)
+	if err != nil {
+		return Window{}, err
+	}
+	a, err := civilDay(year+"-01-01", false)
+	if err != nil {
+		return Window{}, err
+	}
+	b := a.AddDate(1, 0, 0)
+	return Window{From: a.Format(time.DateOnly), Until: b.Format(time.DateOnly), Start: midnight(a, loc), End: midnight(b, loc), Zone: zone, Location: loc, summary: true}, nil
+}
+
+// Days 在民用日期上步进，跳时日、回拨日和被跳过的整日分别按实际长度裁剪。
+func (w Window) Days() []Window {
+	a, _ := civilDay(w.From, false)
+	end, _ := civilDay(w.Until, true)
+	var result []Window
+	for start := w.Start; a.Before(end); {
+		b := a.AddDate(0, 0, 1)
+		next := midnight(b, w.Location)
+		result = append(result, Window{From: a.Format(time.DateOnly), Until: b.Format(time.DateOnly), Start: start, End: next, Zone: w.Zone, Location: w.Location})
+		a, start = b, next
+	}
+	return result
 }
 
 // 回拨产生两个相同的钟面时刻时，默认使用第一次。

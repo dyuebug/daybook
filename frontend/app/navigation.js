@@ -16,6 +16,8 @@ import { ledger, setLedgerPage } from '../pages/ledger/ledger.js'
 
 let closeAssistant, knowledge, models, notes, counts, tasks, sequence = 0
 let efficiency, efficiencyRoute, health, healthRoute, report
+let workspace, calendarRoute
+export const activeCalendar = () => workspace
 export const activeCounts = () => counts
 export const activeNotebook = () => notes
 
@@ -97,6 +99,15 @@ export async function render() {
     return
   }
   if (page === 'calendar') {
+    if (calendarRoute !== 'calendar/classic') {
+      if (workspace) return workspace.refresh()
+      const { mountCalendar } = await import('../pages/calendar/workspace.js')
+      if (id !== sequence) return
+      shell()
+      s.rows = []
+      workspace = mountCalendar($('#view'), calendarRoute)
+      return workspace.refresh()
+    }
     const start = add(s.month, -((date(s.month).getUTCDay() + 6) % 7))
     const end = add(start, 41)
     const [day, summary, { calendar }, events] = await Promise.all([
@@ -158,6 +169,17 @@ export async function render() {
 }
 
 export async function navigate(page) {
+  const calendar = page === 'calendar' || page.startsWith('calendar/')
+  if (workspace) {
+    document.body.classList.remove('open')
+    if (!workspace.leave()) {
+      history.replaceState(null, '', workspace.hash())
+      return
+    }
+    if (calendar && page !== 'calendar/classic' && workspace.valid()) return workspace.navigate(page)
+    workspace.destroy()
+    workspace = null
+  }
   if (report) {
     if (page === s.page) return report.refresh()
     report.destroy()
@@ -215,6 +237,10 @@ export async function navigate(page) {
   knowledge = null
   counts?.close()
   counts = null
+  if (calendar) {
+    calendarRoute = page
+    page = 'calendar'
+  }
   if (/^health(?:\/[A-Za-z][A-Za-z0-9_]{0,47})?$/.test(page)) {
     healthRoute = page
     page = 'health'

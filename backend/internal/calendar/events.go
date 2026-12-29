@@ -1,6 +1,7 @@
 package calendar
 
 import (
+	"context"
 	"crypto/rand"
 	"database/sql"
 	"encoding/json"
@@ -49,57 +50,87 @@ func Detail(tx *sql.Tx, id string) (Event, error) {
 	return e, err
 }
 
-// 系列只允许明确的整组操作，不能把实例编辑悄悄扩大到整组。
-func checkTarget(tx *sql.Tx, c command, scope string) error {
-	var version int64
-	var frequency string
-	err := tx.QueryRow(`SELECT e.version,json_extract(e.rule,'$.frequency') FROM calendar_events e
- JOIN calendars c ON c.id=e.calendar_id WHERE e.id=? AND e.deleted_at IS NULL AND c.archived_at IS NULL`, c.ID).Scan(&version, &frequency)
-	if err == sql.ErrNoRows {
-		return ErrNotFound
-	}
+// 对旧客户端保留无实例键的整组操作。单次和后段必须明确定位原键。
+func target(ctx context.Context, tx *sql.Tx, c command, scope, key string) (Event, int, error) {
+	event, err := Detail(tx, c.ID)
 	if err != nil {
-		return err
+		return event, 0, err
 	}
-	if version != c.Version {
-		return ErrVersion
+	if event.Version != c.Version {
+		return event, 0, ErrVersion
 	}
-	if (frequency != "none" && scope != "series") || (frequency == "none" && scope != "" && scope != "one") {
-		return invalid("重复日程仅支持明确的整组操作，单次日程仅支持本次")
+	if event.Rule.Frequency == "none" {
+		if scope != "" && scope != "one" || key != "" && key != "single" {
+			return event, 0, ErrInvalid
+		}
+		return event, 1, nil
 	}
-	return nil
+	if scope == "series" && key == "" {
+		return event, 1, nil
+	}
+	if key == "" || scope != "series" && scope != "following" && scope != "one" {
+		return event, 0, invalid("请选择重复日程实例和修改范围")
+	}
+	_, n, err := Selected(ctx, tx, event, key)
+	return event, n, err
 }
 
 type saveEvent struct {
 	command
 	EventFields
-	Scope string `json:"scope"`
+	Scope        string `json:"scope"`
+	OccurrenceID string `json:"occurrenceId,omitempty"`
+	ctx          context.Context
 }
 
-func (e *saveEvent) apply(tx *sql.Tx, op string, now int64) (string, error) {
-	if op == "events/update" {
-		if err := checkTarget(tx, e.command, e.Scope); err != nil {
-			return "", err
-		}
-	} else if e.Scope != "" {
-		return "", ErrInvalid
-	}
+func (e *EventFields) Validate(tx *sql.Tx) error {
 	if err := activeCalendar(tx, e.CalendarID); err != nil {
-		return "", err
+		return err
 	}
 	e.Title = strings.TrimSpace(e.Title)
 	if e.Title == "" || !textOK(e.Title, 240) || !textOK(e.Location, 500) || !descriptionOK(e.Description) || e.Color != "" && !colorCode.MatchString(e.Color) {
-		return "", invalid("请检查标题、地点、描述和颜色")
+		return invalid("请检查标题、地点、描述和颜色")
 	}
 	if err := e.Timing.Validate(); err != nil {
-		return "", invalid(err.Error())
+		return invalid(err.Error())
 	}
+	return nil
+}
+
+func (e *saveEvent) apply(tx *sql.Tx, op string, now int64) (string, error) {
+	var old Event
+	var ordinal int
+	if op == "events/update" {
+		var err error
+		old, ordinal, err = target(e.ctx, tx, e.command, e.Scope, e.OccurrenceID)
+		if err != nil {
+			return "", err
+		}
+	} else if e.Scope != "" || e.OccurrenceID != "" {
+		return "", ErrInvalid
+	}
+	if err := e.EventFields.Validate(tx); err != nil {
+		return "", err
+	}
+	if op == "events/create" || old.Rule.Frequency == "none" {
+		return e.save(tx, op == "events/create", now)
+	}
+	if e.Scope == "one" {
+		if e.Rule.Frequency != "none" {
+			return "", invalid("单次例外不能设置重复规则")
+		}
+		return old.ID, old.changeOne(tx, e.OccurrenceID, &e.EventFields, now)
+	}
+	return e.replaceSeries(tx, old, ordinal, now)
+}
+
+func (e *saveEvent) save(tx *sql.Tx, create bool, now int64) (string, error) {
 	rule, err := json.Marshal(e.Rule)
 	if err != nil {
 		return "", err
 	}
 	args := []any{e.CalendarID, e.Title, e.Description, e.Location, e.Color, e.Busy, e.AllDay, e.StartDate, e.EndDate, e.StartTime, e.EndTime, e.Timezone, e.StartOffset, e.EndOffset, e.StartAt, e.EndAt, string(rule), now}
-	if op == "events/create" {
+	if create {
 		return inserted(tx.Exec(`INSERT INTO calendar_events(calendar_id,title,description,location,color,busy,all_day,
  start_date,end_date,start_time,end_time,tzid,start_offset,end_offset,start_at,end_at,rule,updated_at,created_at,uid,version)
  VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1)`, append(args, now, rand.Text()+"@daybook.local")...))
@@ -111,12 +142,28 @@ func (e *saveEvent) apply(tx *sql.Tx, op string, now int64) (string, error) {
 
 type deleteEvent struct {
 	command
-	Scope string `json:"scope"`
+	Scope        string `json:"scope"`
+	OccurrenceID string `json:"occurrenceId,omitempty"`
+	ctx          context.Context
 }
 
 func (e *deleteEvent) apply(tx *sql.Tx, _ string, now int64) (string, error) {
-	if err := checkTarget(tx, e.command, e.Scope); err != nil {
+	old, n, err := target(e.ctx, tx, e.command, e.Scope, e.OccurrenceID)
+	if err != nil {
 		return "", err
+	}
+	if old.Rule.Frequency != "none" && e.Scope == "one" {
+		return e.ID, old.changeOne(tx, e.OccurrenceID, nil, now)
+	}
+	if e.Scope == "following" && n > 1 {
+		if err = old.truncate(tx, e.OccurrenceID, n, now); err != nil {
+			return "", err
+		}
+		if _, err = tx.Exec("DELETE FROM calendar_event_exceptions WHERE event_id=? AND original_key>=?", e.ID, e.OccurrenceID); err != nil {
+			return "", err
+		}
+		_, err = tx.Exec("DELETE FROM calendar_occurrence_map WHERE new_event_id=? AND new_key>=?", e.ID, e.OccurrenceID)
+		return e.ID, err
 	}
 	return e.ID, updated(tx.Exec(`UPDATE calendar_events SET deleted_at=?,updated_at=?,version=version+1
  WHERE id=? AND version=? AND deleted_at IS NULL`, now, now, e.ID, e.Version))

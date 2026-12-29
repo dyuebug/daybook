@@ -102,6 +102,8 @@ module.exports = async function ledgerSmoke(page, snap) {
   await click('chart:income')
   await page.waitForSelector('h2:text("收入趋势 · 元")')
   await click('go:calendar')
+  await page.waitForSelector('#cw [data-cw-layer="finance"]:not(:checked)', {state:'attached'})
+  await page.evaluate(() => { location.hash = 'calendar/classic' })
   await page.waitForSelector('.agenda .row.income')
   await page.locator('.agenda .row.income .rowbody').filter({ hasText: '奖金' }).click()
   assert.equal(await page.inputValue('dialog[open] #editor [name=amount]'), '0.01')

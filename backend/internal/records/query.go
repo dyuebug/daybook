@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"strconv"
+	"strings"
 	"time"
 
 	"daybook/backend/internal/finance"
@@ -11,15 +12,16 @@ import (
 	"daybook/backend/internal/tasks"
 )
 
-// 共用投影让旧首页和搜索读取新账库。手续费、利息和退款只按其收支影响展示。
-func recordSource(db *sql.DB) string {
-	const visible = "(kind!='task' OR " + tasks.VisibleRecordsSQL + `) AND kind!='health'
+const visibleRecords = "(kind!='task' OR " + tasks.VisibleRecordsSQL + `) AND kind!='health'
  AND (kind!='habit' OR NOT EXISTS(SELECT 1 FROM habit_meta hm WHERE hm.record_id=records.id AND hm.deleted_at IS NOT NULL))
  AND (kind NOT IN ('water','weight','med','sport') OR NOT EXISTS(SELECT 1 FROM health_details hd WHERE hd.record_id=records.id AND hd.deleted_at IS NOT NULL))`
+
+// 共用投影让旧首页和搜索读取新账库。手续费、利息和退款只按其收支影响展示。
+func recordSource(db *sql.DB) string {
 	if !finance.Ready(db) {
-		return "(SELECT *,0 AS financeID,CAST(round(amount*100) AS INTEGER) AS minor FROM records WHERE " + visible + ")"
+		return "(SELECT *,0 AS financeID,CAST(round(amount*100) AS INTEGER) AS minor FROM records WHERE " + visibleRecords + ")"
 	}
-	return `(SELECT *,0 AS financeID,0 AS minor FROM records WHERE kind NOT IN ('expense','income') AND ` + visible + `
+	return `(SELECT *,0 AS financeID,0 AS minor FROM records WHERE kind NOT IN ('expense','income') AND ` + visibleRecords + `
  UNION ALL SELECT ` + strconv.FormatInt(finance.RecordOffset, 10) + `+t.id,
  CASE WHEN t.kind IN ('income','collect') THEN 'income' ELSE 'expense' END,
  json_extract(t.info,'$.title'),t.day,t.clock,json_extract(t.info,'$.note'),
@@ -50,8 +52,44 @@ func list(db *sql.DB, f Filter, direction, tag string) ([]Record, error) {
 	if f.Kind != "note" {
 		source = recordSource(db)
 	}
-	args := []any{f.Day}
 	withHabits := f.Kind == "" || f.Kind == "habit" || f.Kind == "all"
+	return listRecords(db, f, direction, tag, source, withHabits)
+}
+
+// CalendarDay 只为已启用的可编辑来源读取原记录，不读财务、提醒和倒数日正文。
+func CalendarDay(tx *sql.Tx, date string, sources []string) ([]Record, error) {
+	if !ValidDate(date) {
+		return nil, errors.New("日期无效")
+	}
+	var selected []string
+	withHabits := false
+	for _, name := range sources {
+		switch name {
+		case "task":
+			selected = append(selected, "'task'")
+		case "habit":
+			selected = append(selected, "'habit'")
+			withHabits = true
+		case "note":
+			selected = append(selected, "'note'")
+		case "health":
+			selected = append(selected, "'water','weight','med','sport'")
+		}
+	}
+	if len(selected) == 0 {
+		return []Record{}, nil
+	}
+	source := "(SELECT *,0 AS financeID FROM records WHERE kind IN (" + strings.Join(selected, ",") + ") AND " + visibleRecords + ")"
+	return listRecords(tx, Filter{Day: date}, "", "", source, withHabits)
+}
+
+type recordReader interface {
+	storage.Queryer
+	QueryRow(string, ...any) *sql.Row
+}
+
+func listRecords(db recordReader, f Filter, direction, tag, source string, withHabits bool) ([]Record, error) {
+	args := []any{f.Day}
 	habitDone := "0"
 	if withHabits {
 		loc, err := tasks.Location(db)

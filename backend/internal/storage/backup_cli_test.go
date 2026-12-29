@@ -30,7 +30,11 @@ func backupWALFixture(t *testing.T, dir string) {
         INSERT INTO habit_achievements(record_id,code,rule_version,name,condition,earned_date,created_at,read_at)
            VALUES(42,'first',1,'首次打卡','第一次','2025-12-31',42,54);
         INSERT INTO habit_pending_reads VALUES(42,'2025-12-31',60);
-        UPDATE prefs SET value='fixture-private-pair-value' WHERE key='pair';`+calendarFixture)
+        UPDATE prefs SET value='fixture-private-pair-value' WHERE key='pair';`+calendarFixture+`
+        UPDATE calendar_events SET rule='{"frequency":"daily","interval":1}' WHERE id=1;
+        INSERT INTO calendar_event_exceptions(event_id,original_key,action,override_fields,version)
+        VALUES(1,'2024-03-03','cancel','{}',1);
+        INSERT INTO calendar_occurrence_map VALUES(1,'2024-03-02',1,'2024-03-03');`)
 	// 特意不关闭连接，进程退出后保留 WAL。
 }
 
@@ -111,7 +115,9 @@ func TestDaybookBackupCLI(t *testing.T) {
 			t.Fatal(err)
 		}
 		taskCount(t, db, "SELECT count(*) FROM task_migrations", 9)
-		taskCount(t, db, "SELECT count(*) FROM calendar_migrations", 1)
+		taskCount(t, db, "SELECT count(*) FROM calendar_migrations", 2)
+		taskCount(t, db, "SELECT count(*) FROM calendar_event_exceptions WHERE action='cancel' AND event_id=1", 1)
+		taskCount(t, db, "SELECT count(*) FROM calendar_occurrence_map WHERE old_key='2024-03-02'", 1)
 		taskCount(t, db, "SELECT count(*) FROM calendar_events WHERE uid='fixture-uid' AND title='fixture-private-event' AND end_date='2024-03-02'", 1)
 		taskCount(t, db, "SELECT count(*) FROM calendar_requests WHERE request_id='fixture-command' AND result_id=1 AND result_version=1", 1)
 		taskCount(t, db, "SELECT count(*) FROM habit_events WHERE record_id=42 AND amount=1000", 1)
@@ -177,7 +183,8 @@ func TestDaybookBackupCLI(t *testing.T) {
 	for _, tc := range []struct{ sql, reason string }{
 		{"DELETE FROM task_migrations WHERE version=5", "迁移序列"},
 		{"INSERT INTO task_migrations VALUES(10,1)", "迁移序列"},
-		{"INSERT INTO calendar_migrations VALUES(2,1)", "日历数据库版本"},
+		{"INSERT INTO calendar_migrations VALUES(3,1)", "日历数据库版本"},
+		{"DROP INDEX calendar_exception_dates", "日历数据库结构"},
 		{"DROP TABLE calendar_migrations", "日历数据库版本"},
 		{"DROP INDEX calendar_events_start", "日历数据库结构"},
 		{"PRAGMA foreign_keys=off; INSERT INTO habit_entries(record_id,date,amount) VALUES(990,'2025-10-01',1)", "外键校验失败"},
@@ -243,7 +250,7 @@ func TestDaybookBackupCLI(t *testing.T) {
 			}
 			t.Cleanup(func() { db.Close() })
 			taskCount(t, db, "SELECT count(*) FROM task_migrations", 9)
-			taskCount(t, db, "SELECT count(*) FROM calendar_migrations", 1)
+			taskCount(t, db, "SELECT count(*) FROM calendar_migrations", 2)
 			taskCount(t, db, "SELECT count(*) FROM calendars", 1)
 			if version == 9 {
 				taskCount(t, db, "SELECT count(*) FROM prefs WHERE key='tasks.timezone'", 0)

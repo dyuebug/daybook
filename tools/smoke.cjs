@@ -619,6 +619,8 @@ async function main() {
     await wait('运动趋势 · 分钟')
     await snap('stats')
     await go('calendar')
+    await page.locator('#cw .cv-month').waitFor()
+    await page.goto(url + '/#calendar/classic')
     await page.locator('.grid button').first().waitFor()
     await wait('今日运势')
     await wait('仅供娱乐')
@@ -716,6 +718,9 @@ async function main() {
         await page.setViewportSize({ width: 390, height: 844 })
       }
       if (k === 'calendar') {
+        await page.locator('#cw .cv-month').waitFor()
+        await page.goto(url + '/#calendar/classic')
+        await page.locator('.grid button').first().waitFor()
         await jump('2027-02-05')
         await wait('农历腊月廿九 · 丙午马年')
         await snap('mobile-spring')

@@ -13,15 +13,24 @@ import (
 	"time"
 
 	"daybook/backend/internal/calendar"
+	"daybook/backend/internal/records"
 	"daybook/backend/internal/webapi"
 )
 
 func (a *App) calendarHTTP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	path := strings.TrimPrefix(r.URL.Path, "/api/calendar/")
 	if r.Method == http.MethodPost {
 		var raw json.RawMessage
 		if r.URL.RawQuery != "" || webapi.Decode(w, r, &raw) != nil {
 			webapi.Fail(w, 400, "提交格式或内容长度有误")
+			return
+		}
+		if path == "preview" {
+			ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+			defer cancel()
+			result, err := calendar.Preview(ctx, a.db, a.local, raw)
+			calendarReply(w, result, err)
 			return
 		}
 		result, err := calendar.Write(r.Context(), a.db, a.local, path, raw)
@@ -75,6 +84,8 @@ func (a *App) calendarRead(ctx context.Context, path, raw string) (any, error) {
 		"preferences":   {},
 		"events/detail": {"id", "occurrenceId"},
 		"range":         {"from", "until", "zone", "sources", "calendarIds"},
+		"density":       {"year", "zone", "sources", "calendarIds"},
+		"day":           {"date", "sources"},
 	}[path]
 	if !ok {
 		return nil, calendar.ErrNotFound
@@ -99,6 +110,18 @@ func (a *App) calendarRead(ctx context.Context, path, raw string) (any, error) {
 	}
 	if path == "events/detail" {
 		return calendarDetail(ctx, tx, q, instance)
+	}
+	if path == "day" {
+		date := q.Get("date")
+		names, err := calendarSelection(q, "sources", nil, func(name string) bool { return calendarSources[name] != nil })
+		if err != nil || !records.ValidDate(date) {
+			return nil, calendar.ErrInvalid
+		}
+		rows, err := records.CalendarDay(tx, date, names)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"instance": instance, "rows": rows}, tx.Commit()
 	}
 	prefs, err := calendar.GetPreferences(tx)
 	if err != nil {
@@ -126,11 +149,23 @@ func (a *App) calendarRead(ctx context.Context, path, raw string) (any, error) {
 		if zone == "" {
 			zone = prefs.Timezone
 		}
-		window, err := calendar.NewWindow(q.Get("from"), q.Get("until"), zone)
+		var window calendar.Window
+		if path == "density" {
+			window, err = calendar.NewYearWindow(q.Get("year"), zone)
+		} else {
+			window, err = calendar.NewWindow(q.Get("from"), q.Get("until"), zone)
+		}
 		if err != nil {
 			return nil, fmt.Errorf("%w：%s", calendar.ErrInvalid, err)
 		}
-		return calendarRange(ctx, tx, window, q, instance, a.local, calendarSources)
+		page, err := calendarRange(ctx, tx, window, q, instance, a.local, calendarSources)
+		if path == "density" {
+			return struct {
+				calendarMeta
+				Days map[string]int `json:"days"`
+			}{page.calendarMeta, page.days}, err
+		}
+		return page, err
 	}
 }
 
@@ -139,48 +174,18 @@ func calendarDetail(ctx context.Context, tx *sql.Tx, q url.Values, instance stri
 	if err != nil {
 		return nil, err
 	}
-	// 详情已读入内存，展开系列时不再占用唯一连接。
-	if err = tx.Commit(); err != nil {
-		return nil, err
-	}
 	result := struct {
 		calendar.Event
-		Instance   string           `json:"instance"`
-		Occurrence *calendar.Timing `json:"occurrence,omitempty"`
+		Instance   string                `json:"instance"`
+		Occurrence *calendar.EventFields `json:"occurrence,omitempty"`
+		Ordinal    int                   `json:"ordinal,omitempty"`
 	}{Event: event, Instance: instance}
-	key := q.Get("occurrenceId")
-	if key == "" {
-		return result, nil
-	}
-	if event.Rule.Frequency == "none" {
-		if key != "single" {
-			return nil, calendar.ErrNotFound
+	if key := q.Get("occurrenceId"); key != "" {
+		fields, ordinal, err := calendar.Selected(ctx, tx, event, key)
+		if err != nil {
+			return nil, err
 		}
-		result.Occurrence = &event.Timing
-		return result, nil
+		result.Occurrence, result.Ordinal = &fields, ordinal
 	}
-	// 原实例键为事件所在时区的开始日期，不以客户端显示日期定位。
-	day, err := time.Parse(time.DateOnly, key)
-	if err != nil {
-		return nil, calendar.ErrInvalid
-	}
-	zone := event.Timezone
-	if event.AllDay {
-		zone = "UTC"
-	}
-	window, err := calendar.NewWindow(key, day.AddDate(0, 0, 1).Format(time.DateOnly), zone)
-	if err != nil {
-		return nil, calendar.ErrInvalid
-	}
-	instances, err := event.Occurrences(ctx, window, 10000)
-	if err != nil {
-		return nil, err
-	}
-	for _, occ := range instances {
-		if occ.Key == key {
-			result.Occurrence = &occ.Timing
-			return result, nil
-		}
-	}
-	return nil, calendar.ErrNotFound
+	return result, tx.Commit()
 }

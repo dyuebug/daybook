@@ -128,6 +128,13 @@ func businessDigest(db *sql.DB, version int) (string, error) {
 			`SELECT json_array(instance,request_id,operation,fingerprint,result_id,result_version,receipt,created_at)
 			 FROM calendar_requests ORDER BY instance,request_id`)
 	}
+	if calendarVersion >= 2 {
+		queries = append(queries,
+			`SELECT json_array(event_id,original_key,action,override_fields,actual_start_at,actual_end_at,
+			 actual_start_date,actual_end_date,version) FROM calendar_event_exceptions ORDER BY event_id,original_key`,
+			`SELECT json_array(old_event_id,old_key,new_event_id,new_key)
+			 FROM calendar_occurrence_map ORDER BY old_event_id,old_key`)
+	}
 	h := sha256.New()
 	for i, query := range queries {
 		fmt.Fprintln(h, i)

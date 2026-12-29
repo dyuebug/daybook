@@ -1,6 +1,6 @@
 # 05 · 日历 API 与集成示例
 
-## Phase 1 已注册接口
+## Phase 1–3 已注册接口
 
 单程序和分离版共用 `/api/calendar/` 前缀。下表为相对路径。所有请求都带 `X-Daybook: 1`，浏览器使用同源请求，配对入口另带 `Authorization: Bearer <配对码>`。沿用 Protect、webapi.Guard 和 [App.api](../../backend/routes.go)。旧 `/calendar/{token}` 继续提供原订阅内容，不发布新日程。
 
@@ -12,15 +12,18 @@
 | POST `calendars/archive`、`calendars/restore` | id、version，归档另带列表中的 eventCount | 仅本机。默认不可归档。归档保留日程，恢复后重新可见 |
 | POST `preferences` | version 和完整偏好，不带 id 或 canManage | 仅本机，默认 ID 必须指向活动日历 |
 | GET `events/detail` | id，可选 occurrenceId | 本机和配对。取母项和指定实例，归档或软删后不可见 |
-| POST `events/create`、`events/update` | 完整可写字段，更新加 id、version 和适用的 scope | 本机和配对。可改期、转换全天或移到另一活动日历，保留 uid |
-| POST `events/delete` | id、version 和适用的 scope | 本机和配对。软删并递增版本 |
-| GET `range` | 必填 from、until，可选 zone、sources、calendarIds | 本机和配对。当前生产仅注册 event |
+| POST `events/create`、`events/update` | 完整可写字段，更新加 id、version 和适用的 scope | 本机和配对。可改期、转换全天或更换日历，拆出的新后段另发 uid |
+| POST `events/delete` | id、version 和适用的 scope | 本机和配对。取消本次、截断后续或软删，递增母项版本 |
+| POST `preview` | operation 与完整 command | 本机和配对。只读验证创建或更新，返回冲突和范围摘要 |
+| GET `range` | 必填 from、until，可选 zone、sources、calendarIds | 本机和配对。默认 event，可选多个来源 |
+| GET `density` | 必填 year，可选 zone、sources、calendarIds | 本机和配对。仅返回年度按日计数和元数据 |
+| GET `day` | 必填 date，可选 sources | 本机和配对。按来源回读原记录，省略 sources 返回空数组 |
 
 GET 可附 `instance` 核对原库，拒绝未知或重复参数。POST 使用 application/json，不接受查询参数或未知字段，最多 128 KiB。写入必带 `instance` 和 `requestId`，前者取自 `GET /api/info` 或日历 GET，后者为 1–128 个英文字母、数字、下划线、点、冒号或连字符。示例中的库实例、请求号、ID、时间和版本请换成实际值。ID 为不带前导零的正十进制字符串，version 为正整数。
 
 ### 日历与偏好
 
-`GET /api/calendar/calendars` 在新库本机的响应如下。eventCount 统计未软删母项，一个系列计一条。列表按活动优先、sortOrder、id 排列。
+`GET /api/calendar/calendars` 在新库本机的响应如下。eventCount 统计未软删母项，一个系列计一条。从其他日历移入的单次例外不计入该数字，归档也会隐藏这些例外。列表按活动优先、sortOrder、id 排列。
 
 ~~~json
 {"instance":"example-instance","canManage":true,"defaultCalendarId":"1","calendars":[
@@ -64,7 +67,7 @@ GET 可附 `instance` 核对原库，拒绝未知或重复参数。POST 使用 a
 {"instance":"example-instance","id":"1","version":1,"replayed":false,"refreshRequired":false}
 ~~~
 
-`GET /api/calendar/events/detail?id=1` 返回母项。createdAt 和 updatedAt 为 Unix 秒。追加 `&occurrenceId=single` 则另有 occurrence 对象，含该次的 allDay、起止日期、定时字段和 rule。重复项用原时区起始日期查询，如 `occurrenceId=2026-07-22`。不存在的实例返回 404。
+`GET /api/calendar/events/detail?id=1` 返回母项。createdAt 和 updatedAt 为 Unix 秒。追加 `&occurrenceId=single` 则另有 occurrence 对象，含该次实际日历、标题、颜色、忙闲、地点、描述和时间规则，顶层 ordinal 从 1 起。顶层事件字段始终属于母项。重复项用原时区起始日期查询，如 `occurrenceId=2026-07-22`。不存在的实例返回 404。
 
 ~~~json
 {
@@ -87,19 +90,49 @@ GET 可附 `instance` 核对原库，拒绝未知或重复参数。POST 使用 a
 }
 ~~~
 
-按修改前的对象确定 scope。单次可省略或传 one。重复项修改或删除必须显式 series，暂不接收 following 或实例级修改。复制请向 create 发送可写字段和新请求号，生成独立 ID 和 UID。下例向 `POST /api/calendar/events/delete` 删除刚才的整组。
+按修改前的对象确定 scope。单次可省略或传 one。重复项改删必须显式指定范围。`one` 与 `following` 需传原键 occurrenceId，`series` 可省略原键。仅改本次须传单次规则，修改后续从所选实例重新定锚，修改整组从首项定锚。例外移动后仍按原键定位。复制请向 create 发送可写字段和新请求号，生成独立 ID 和 UID。下例向 `POST /api/calendar/events/delete` 删除刚才的整组。
 
 ~~~json
 {"instance":"example-instance","requestId":"event-3","id":"1","version":2,"scope":"series"}
 ~~~
 
-### 范围与统一展示结构
+### P3 冲突预览与作用范围
 
-在上例创建后、更新前请求 `GET /api/calendar/range?from=2026-07-13&until=2026-07-20&zone=Asia%2FShanghai&sources=event&calendarIds=1`。范围左闭右开 1–42 个自然日。省略 zone 用偏好。省略 sources 取 event，显式 `sources=` 关闭全部来源。省略 calendarIds 查活动日历，显式 `calendarIds=` 不查原生日程。列表用英文逗号分隔，最多 256 项，不可重复。当前不接受 task、hideAmounts 或其他未注册筛选。
+以前述四次系列更新成功、尚未整组删除为例。将第二次改到周五，先向 `POST /api/calendar/preview` 发送下例。创建场景使用 `events/create` 并移除 id、version、scope 和 occurrenceId。
 
 ~~~json
 {
-  "instance":"example-instance","zone":"Asia/Shanghai","now":"2026-07-14T09:00:00+08:00",
+  "operation":"events/update","visibleCalendarIds":["1"],
+  "command":{
+    "instance":"example-instance","requestId":"move-2","id":"1","version":2,
+    "scope":"one","occurrenceId":"2026-07-22","calendarId":"1","title":"评审改期",
+    "busy":true,"allDay":true,"startDate":"2026-07-24","endDate":"2026-07-25",
+    "rule":{"frequency":"none"}
+  }
+}
+~~~
+
+假设显示区为上海，另有忙碌的单次会议，响应示例如下。定时冲突以显示区钟面返回，全天冲突以纯日期返回且结束排他。
+
+~~~json
+{
+  "instance":"example-instance","zone":"Asia/Shanghai","scope":"one","split":false,
+  "preservedExceptions":0,"checkedUntil":"2026-09-03","limited":false,
+  "conflicts":[{"id":"8","occurrenceId":"single","title":"会议","start":"2026-07-24 09:00","end":"2026-07-24 10:00"}]
+}
+~~~
+
+- 预览不写库、不登记回执、不锁定时段。检查活动日历中的忙碌原生日程，包含被隐藏图层的日程，工作区传 visibleCalendarIds，仅返回这些日历的真实冲突标题，其他标题显示为“隐藏日历中的忙碌时段”。此参数只用于预览展示，省略时按已有设备权限返回标题。检查时排除替换的旧区间，保留同系列其余实例及已有改期。相邻区间不冲突。空闲候选跳过冲突检查。
+- 从显示区起日检查最多 42 个自然日，checkedUntil 含末日，最多列 20 条。limited 为 true 时即使列表为空也需告知范围局限。冲突可返回修改或继续。继续时将 **command 原样** 发给 `POST /api/calendar/events/update`，服务端重新校验版本和规则，不能强制覆盖 409。上例成功后得到母项版本 3，按原键查详情可见 ordinal=2、occurrence.startDate=2026-07-24。
+- 改后续时，将 scope 换成 `following`，提供新段完整规则，例如从第二次起改成每周五，`{"frequency":"weekly","interval":1,"weekdays":[5],"count":3}`。split 表明将分段，preservedExceptions 为保留映射数。实际拆分返回新段 id、version=1。删除无需冲突预览，例如在上述单次改期成功后提交 `{"instance":"example-instance","requestId":"cancel-2","id":"1","version":3,"scope":"one","occurrenceId":"2026-07-22"}` 至 `events/delete`。
+
+### 范围与统一展示结构
+
+在上例创建后、更新前请求 `GET /api/calendar/range?from=2026-07-13&until=2026-07-20&zone=Asia%2FShanghai&sources=event&calendarIds=1`。范围左闭右开 1–42 个自然日。省略 zone 用偏好。省略 sources 取 event，显式 `sources=` 关闭全部来源。省略 calendarIds 查活动日历，显式 `calendarIds=` 不查原生日程。列表用英文逗号分隔，最多 256 项，不可重复。当前不接受 hideAmounts 或其他未注册筛选。
+
+~~~json
+{
+  "instance":"example-instance","zone":"Asia/Shanghai","zoneName":"Asia/Shanghai","now":"2026-07-14T09:00:00+08:00",
   "complete":true,"layers":{"event":"ok"},"items":[{
     "key":"event:1:single","source":"event","sourceId":"1","occurrenceId":"single",
     "calendarId":"1","title":"评审","start":"2026-07-15T14:00:00+08:00","end":"2026-07-15T15:00:00+08:00",
@@ -112,7 +145,31 @@ GET 可附 `instance` 核对原库，拒绝未知或重复参数。POST 使用 a
 }
 ~~~
 
-定时 start/end 按显示区返回完整 RFC3339 区间，timezone 保留原时区。全天只给 startDate、endDate。跨天只返回一次，客户端切段时保留 key。单次键为 `event:<id>:single`，系列键为 `event:<id>:<YYYY-MM-DD>`。重复项 recurring 为 true，move、resize 为 false。status 为 busy 或 free。范围不带描述和地点。complete 仅表示所选已支持来源完整，超限返回错误。标题按纯文本渲染，capabilities 只辅助展示，服务端重新检查权限。
+定时 start/end 按显示区返回完整 RFC3339 区间，timezone 保留原时区。全天只给 startDate、endDate。跨天只返回一次，客户端切段时保留 key。单次键为 `event:<id>:single`，系列键为 `event:<id>:<YYYY-MM-DD>`。重复项 recurring 为 true，原生日程允许 move 和 resize。业务投影不授予这两种能力。status 为 busy 或 free。范围不带描述和地点。complete 仅表示所选已支持来源完整，超限返回错误。标题按纯文本渲染，capabilities 只辅助展示，服务端重新检查权限。
+
+### P2 工作区查询
+
+`GET /api/calendar/range?from=2024-02-29&until=2024-03-01&sources=event,task,habit,count,note,health,finance&calendarIds=` 关闭原生层并查询其他六层。`calendarIds` 仅约束 event。`layers` 只列请求来源。财务库未就绪时该层为 `unavailable`，`complete=false`，其余成功层为 `ok`。不会为读取初始化账本。`zone` 是请求或偏好时区，`zoneName` 是可以解析出的显示时区名，无法解析服务器 Local 时为空字符串。`now` 携带服务器在该显示区的偏移。
+
+日期点使用 `allDay=true` 和 `startDate` 进入全天栏，无 `endDate`，可附业务钟点 `clock`。`timeKind` 为 deadline、target 或 business，不计算占用时长。任务条目示例如下。
+
+~~~json
+{"key":"task:1:deadline","source":"task","sourceId":"1","occurrenceId":"deadline",
+ "startDate":"2024-02-29","clock":"15:30","title":"待办","timeKind":"deadline",
+ "allDay":true,"recurring":false,"color":"","icon":"task","status":"pending","version":1,
+ "capabilities":{"view":true,"edit":false,"delete":false,"move":false,"resize":false,
+ "complete":false,"checkIn":false,"focus":false,"openSource":true},"navigation":{"kind":"task","id":"1"}}
+~~~
+
+`GET /api/calendar/density?year=2028&zone=Asia%2FShanghai&sources=event,task` 支持 1900–9998，使用同一来源和日历过滤。`days` 只列有条目的日期，缺省日期按零显示，跨天实例在相交的每天各算一次。节假日来自已有前端历书。以下为结构示例。
+
+~~~json
+{"instance":"example-instance","zone":"Asia/Shanghai","zoneName":"Asia/Shanghai",
+ "now":"2028-02-29T09:00:00+08:00","complete":true,"layers":{"event":"ok","task":"ok"},
+ "days":{"2028-02-28":1,"2028-02-29":2,"2028-03-01":1}}
+~~~
+
+`GET /api/calendar/day?date=2024-02-29&sources=task` 返回 `{"instance":"example-instance","rows":[...]}`。rows 沿用 records 记录结构，如数字 id、kind、title、date、time、body 及相应版本字段。只有 task、habit、note、health 可返回记录，空选择或仅选 event、count、finance 返回 `[]`。这是所选来源当日的完整记录集合，可能含正文。工作区按点击的来源取数，再按 kind 和 id 定位，不将正文写入偏好。配对权限仍按设备检查，图层开关仅控制查询与显示。
 
 ## 失败与恢复
 
@@ -124,12 +181,10 @@ GET 可附 `instance` 核对原库，拒绝未知或重复参数。POST 使用 a
 
 | 候选接口 | 输入与结果 | 权限与阶段 |
 |---|---|---|
-| GET `/api/calendar/density` | year、zone、同一来源过滤，仅返回日计数和重要日标记 | P2 年视图，不返回标题、金额、描述或文档 |
-| POST `/api/calendar/preview` | 只读验证候选、来源版本、冲突、拆分和影响范围。返回 warnings 与影响摘要 | P3。冲突可带确认继续，不能覆盖版本冲突 |
 | GET `/api/tasks/unscheduled`、POST `/api/tasks/{id}/time-block` | 清单、优先级、搜索、游标，或 set/clear、实际区间、version、instance、requestId | P4 两个工作区共用 tasks.route 和命令，不写 due |
 | GET `/api/notes/detail`、GET `/api/knowledge/daily/range` | 按 note id 取单条完整可编辑记录。知识库独立按窗口返回 date、bookId、nodeId、title 及合法 scope | P6 各归原服务，先复核已有等价端点。知识库必须沿 knowledge 路径 |
 | POST `/api/calendar/search`、GET `/api/calendar/analysis` | 范围筛选、稳定游标或日/周统计与完整性。关键词放请求体，搜索无写入 | P7，敏感层不读不搜。知识库单独查询合并 |
 | POST `/api/calendar/ics/{preview,confirm,export}`、`/api/calendar/feeds/{create,revoke}` | 文件预览、选择导入、按日历导出或撤销。export 返回 text/calendar，使用现有认证头的专用下载封装 | P7 建议仅本机。GET `/calendar/events/{token}` 独立发布 |
 | POST `/api/calendar/ai/{preview,confirm}` | 输入意图和必要时间上下文，预览结构化草稿。确认核对草稿、当前版本、模型配置和冲突后派发正式命令 | P9 仅本机，无直接模型写入口 |
 
-扩展来源须先按原域权限、可见性和就绪状态裁剪。键保留来源和角色，例如 task:42:deadline 与 task:42:block。日期点不补造结束时刻，timeKind 区分 planned、deadline、actual、target、business、preview。知识库保留自己的 scope 和独立请求。搜索游标应绑定条件及实例，正文、敏感金额和健康明细不得进入未授权摘要。P3 的例外、拆分及关联变化需与母项版本和回执原子提交。旧业务写入仍走各自服务。
+扩展来源须先按原域权限、可见性和就绪状态裁剪。键保留来源和角色，例如 task:42:deadline 与 task:42:block。日期点不补造结束时刻，timeKind 区分 planned、deadline、actual、target、business、preview。知识库保留自己的 scope 和独立请求。搜索游标应绑定条件及实例，正文、敏感金额和健康明细不得进入未授权摘要。例外、拆分与回执已原子提交。后续关联变化需纳入同一事务边界。旧业务写入仍走各自服务。

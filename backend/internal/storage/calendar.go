@@ -11,6 +11,9 @@ import (
 //go:embed migrations/001_calendar.sql
 var calendarBase string
 
+//go:embed migrations/002_calendar_recurrence.sql
+var calendarRecurrence string
+
 // 日历脚本、默认数据和版本记录共用一个事务，独立于任务及知识库的版本链。
 func initCalendar(db *sql.DB) error {
 	tx, err := db.Begin()
@@ -22,7 +25,7 @@ func initCalendar(db *sql.DB) error {
 	if err != nil {
 		return err
 	}
-	scripts := [...]string{calendarBase}
+	scripts := [...]string{calendarBase, calendarRecurrence}
 	for i := version; i < len(scripts); i++ {
 		if _, err = tx.Exec(scripts[i]); err != nil {
 			return fmt.Errorf("日历数据库升级到版本 %d 失败: %w", i+1, err)

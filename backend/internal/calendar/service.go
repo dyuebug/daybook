@@ -67,13 +67,13 @@ type mutation interface {
 	apply(tx *sql.Tx, op string, now int64) (string, error)
 }
 
-func parseCommand(local bool, op string, raw []byte) (mutation, error) {
+func parseCommand(ctx context.Context, local bool, op string, raw []byte) (mutation, error) {
 	var m mutation
 	switch op {
 	case "events/create", "events/update":
-		m = &saveEvent{}
+		m = &saveEvent{ctx: ctx}
 	case "events/delete":
-		m = &deleteEvent{}
+		m = &deleteEvent{ctx: ctx}
 	case "calendars/create", "calendars/update":
 		m = &saveCalendar{}
 	case "calendars/archive":
@@ -122,7 +122,7 @@ func Instance(tx *sql.Tx, expected string) (string, error) {
 // Write 以原始命令的类型化 JSON 为指纹，重试先查回执，再考虑当前业务版本。
 func Write(ctx context.Context, db *sql.DB, local bool, op string, raw []byte) (Receipt, error) {
 	var out Receipt
-	m, err := parseCommand(local, op, raw)
+	m, err := parseCommand(ctx, local, op, raw)
 	if err != nil {
 		return out, err
 	}
@@ -157,6 +157,9 @@ func Write(ctx context.Context, db *sql.DB, local bool, op string, raw []byte) (
 		return out, err
 	}
 	out = Receipt{Instance: c.Instance, ID: id, Version: c.Version + 1}
+	if op == "events/update" && id != c.ID {
+		out.Version = 1 // 拆分后的新段独立计版本。
+	}
 	receipt, err := json.Marshal(out)
 	if err != nil {
 		return Receipt{}, err

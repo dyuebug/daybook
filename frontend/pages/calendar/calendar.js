@@ -62,10 +62,10 @@ function holidayInfo(day, schedule) {
   )
 }
 
-function details(day, { moon, events, schedule }) {
+export function details(day, { moon, events, schedule }, today = s.today) {
   const { ordinal, length, percent } = yearProgress(day)
   const { theme, message, good, avoid, color, hex, number } = fortune(day)
-  const heading = day === s.today ? '今日运势' : '当日运势'
+  const heading = day === today ? '今日运势' : '当日运势'
   return `<section class="almanac" aria-live="polite">
     <div class="date-leaf">
       <strong>${+day.slice(8)}</strong>

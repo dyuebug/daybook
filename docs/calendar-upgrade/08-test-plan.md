@@ -1,5 +1,60 @@
 # 08 · 验证基线与分阶段验收
 
+## Phase 3 实际执行
+
+基于当前未提交工作区，使用临时构建、独立数据目录和随机回环端口。单程序、分离版均使用真实 Go 服务、SQLite 和 Playwright Edge 浏览器。日程通过正式接口建立，故障测试仅控制请求送达顺序和回执返回时机。未连接用户库。
+
+| 检查 | 结果 |
+|---|---|
+| Go | 复跑下方 Phase 1 四条命令，定向、全仓、vet、定向 race 均退出 0。`calendar_test.go` 覆盖空库、v1 升级、中途失败回滚、重复启动及损坏库拒绝。`backup_cli_test.go` 覆盖带例外和映射的备份恢复 |
+| 业务与 HTTP | `backend/internal/calendar/exceptions_test.go` 覆盖取消、归档恢复、移入移出、原序号、拆分重映射与事务回滚。`backend/calendar_preview_test.go` 覆盖只读预览、空闲、半开相邻、跨区、同系列、隐藏标题、42 日与 20 条上限、旧版本、取消保留、后段计次、范围和密度 |
+| Node | Phase 0 的 9 个文件加 `tools/calendar-{layout,range,editor-rule}.test.mjs`，78 通过，0 失败，0 跳过。包含完全及部分重叠、长包短、链式、相邻、极短、跨午夜与跨周、跨年和闰日、时区回拨与缺口、吸附、系列相对位移及剩余次数 |
+| 双部署工作区 | 两套均通过下方 P2 所列七视口与七视图，另断言宽度 ≥1024 的周视图无需横滚。覆盖长标题、滚动、底栏、重复导航、页面离开、过期响应、请求中断与预览时 409 |
+| 双部署交互 | `tools/calendar-interactions.cjs` 在纽约浏览器时区、上海日历时区实测。1440×900 鼠标拖选与取消、移动中无写、跨月、双端缩放、复制冲突返回和继续、并排几何、删除、方向键和快捷保存、三种系列范围及回读、跨年全天、当前线。360×800 触摸模拟改所属日历、颜色、中文地点与说明，23:45–00:15 跨夜读回和切段 |
+| 失败恢复 | 隐藏日历只返回忙碌提示。拦住已成功的真实创建回执超过 20 秒，连续触发保存后仅一次提交。重试请求体完全相同，回执除 replayed 外一致，只有一条日程。另一个客户端在预览后先更新，正式提交 409，原草稿保留，回读仍是另一端的内容 |
+| 旧功能 | 单程序 `tools/smoke.cjs` 与 `tools/countdown-smoke.cjs` 退出 0。覆盖经典月历、原任务日历 6A/6B、重复任务、写入保护、倒数日与桌面和手机主流程。全站外部渠道和模型使用原有测试替身。最后的隐藏标题和归档文案微调后复跑双部署日历、Go 与 Node |
+
+按下方 P2 命令构建并执行两组工作区检查，另运行以下交互专项。每次执行均自动分配独立数据目录。
+
+~~~powershell
+node tools/calendar-workspace-smoke.cjs "$out/app.exe" "--shots=$out/shots" --interactions
+node tools/calendar-workspace-smoke.cjs "$out/api.exe" "$out/ui.exe" "--shots=$out/shots/split" --interactions
+~~~
+
+本次最终截图保存在本机 `calendar/phase3/final/` 与其 `split/` 子目录，各 64 张工作区截图及 8 张交互截图，共 144 张。包括 drag-preview、collision、overlap、recurrence、scope、version-conflict、mobile-edit 和 mobile-midnight。截图为本地验收附件，未写入仓库。首次检查发现 1440 双栏下周日需横滚，调整最小列宽并新增断言。首次超时用例错误地要求重放标志不变，改为核对首次 false、重试 true 及其余字段一致，复跑通过。
+
+未验证真实手机输入法、WebView、原生返回、生产库规模、实际网络长时间离线、安装包覆盖升级和真实外部服务。其他边界见[风险记录](10-decisions-and-risks.md)。
+
+## Phase 2 实际执行
+
+测试从 `953c2886` 继续。复跑下方 Phase 1 的四条 Go 命令，定向、全仓、vet 和日历相关 race 均通过。`backend/calendar_workspace_test.go` 覆盖年计数、跨午夜、被跳过的自然日、非法筛选、各来源投影、未配对访问、正文隔离、账本未就绪与只读性。Node 使用下方 Phase 0 的 9 个文件加 `tools/calendar-layout.test.mjs` 和 `tools/calendar-range.test.mjs`，共 65 通过、0 失败、0 跳过。
+
+### 浏览器复跑
+
+在仓库根目录运行 PowerShell，需 tools 已安装项目 Playwright 和本机 Edge。可将构建与测试分开执行，任一命令失败应检查退出码。日历专项自行创建系统临时目录并传入 `-data`，服务用 `-port 0`。测试数据通过本次进程的真实写接口建立。未使用用户库或真实通知接收人。
+
+~~~powershell
+$out = New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString()))
+go build -buildvcs=false -o "$out/app.exe" .
+go build -buildvcs=false -o "$out/api.exe" ./cmd/backend
+go build -buildvcs=false -o "$out/ui.exe" ./cmd/frontend
+node tools/calendar-workspace-smoke.cjs "$out/app.exe" "--shots=$out/shots"
+node tools/calendar-workspace-smoke.cjs "$out/api.exe" "$out/ui.exe" "--shots=$out/shots/split"
+node tools/smoke.cjs "$out/app.exe"
+node tools/countdown-smoke.cjs "$out/app.exe"
+~~~
+
+| 实测 | 结果 |
+|---|---|
+| Edge 无头浏览器，单程序及前后端分离 | 各 7 种视口 × 7 个视图通过。1920×1080、1440×900、1366×768、1024×768、768×1024、390×844、360×800。每种部署含视图 49 张、详情与图层 14 张、手机编辑器 1 张 |
+| 布局 | 根页面无非预期滚动，检查主区尺寸、底栏边界、遮挡、工具栏与滚动区宽度、时间轴垂直滚动及粘性表头。时间轴窄屏允许内部横滚。人工抽看长中文标题、重叠时段、跨月和手机面板，修复窄卡片起始时间截断 |
+| 交互 | 闰日深链、非法日期回退、年页只查密度、跨页恢复、空列表、前后周期、今天、跳转与迷你月历、左右折叠、浮层焦点、隐藏日历与图层、任务完成后 API 回读、手机新建编辑、脏表单拒绝离开、延迟响应和三次重复导航 |
+| 异常恢复 | 两种部署均在真实创建提交后中断首次响应，重试请求体与请求号相同，回执 replayed 为 true，范围回读仅一条。另一请求更新原日程后旧版本保存返回 409，表单保留原输入。中断范围 GET 后重试成功，回读显示其他设备更新内容 |
+| 原有主回归 | 单程序 `tools/smoke.cjs` 通过，包括经典月历、任务日历 6A/6B、专注、习惯、财务、桌面和移动主流程。旧网格与记录断言在 `#calendar/classic` 继续执行，工作区另有专测。原回归中的外部通知和模型使用测试替身 |
+| 倒数日 | 单程序 `tools/countdown-smoke.cjs` 通过。首次在快进 125 秒后捕获全局未读提醒轮询。临时导出 `953c2886` 用未改程序与脚本在同一断言复现。现单独检查 `GET /api/tasks/alerts?unread=1` 至多一次，其余非图片 API 仍须为空。保留三次挂载释放、焦点去重、午夜、延迟保存与 502 恢复检查 |
+
+本机截图位于 `C:/Users/yanc/.codex/visualizations/2026/12/28/01a2bda4-1f54-74b2-8c01-b4f7ca1bd1f0/calendar/final`，分离版在其 `split` 子目录。截图和二进制未入仓。全站回归产物 `artifacts/smoke-BVzAC2`，倒数日专项 `artifacts/countdown-khvT6z`。未验证真实手机、Android WebView、实体软键盘、跨设备网络断连、生产部署和大历史库性能。七视口是浏览器 CSS 尺寸，不能证明真机行为。
+
 ## Phase 1 实际执行
 
 所有数据库用 `t.TempDir()` 或独立的系统临时目录。浏览器与进程测试指定 `-data`、随机回环端口和临时构建输出。没有打开正式数据目录。
@@ -55,7 +110,7 @@ go test -count=1 -timeout=60s ./backend/internal/ical -run '^(TestWrite|TestText
 | `backend/routes_test.go:55,87,107,160`、`backend/internal/ical/feed_tasks_test.go:26`、`feed_countdown_test.go:12`、`cmd/frontend/main_test.go:41–54` | 旧订阅、跨批、归档、配对和管理限制、分离转发 |
 | `backend/internal/storage/{tasks,habit_health,habit_achievements,backup_cli}_test.go` | 旧库、连续版本、首次回填、事务回滚、备份及恢复。随任务 v10 更新未来版本拒绝断言 |
 | `backend/internal/tasks/{habit_audit,habit_health_projection,focus,insight_focus}_test.go`、`backend/internal/records/health_summary_test.go`、`tools/{habit-home,habit-mobile,health-integration,tasks-focus}-smoke.cjs` | 原域目标和联动、时区、移动输入、真实专注。增加通过日历使用同一业务服务的组合测试 |
-| `tools/smoke.cjs:73–78,621–641,718–722`、`tools/countdown-smoke.cjs:258–263`、`tools/ledger-smoke.cjs:104–107` | 月历、历书、日期跳转、新增、手机、倒数日和收入编辑。账本改为默认关闭后先断言无数据，再打开图层完成原编辑路径 |
+| `tools/smoke.cjs:73–78,621–641,718–722`、`tools/countdown-smoke.cjs:258–263`、`tools/ledger-smoke.cjs:104–107` | 月历、历书、日期跳转、新增、手机、倒数日和收入编辑。工作区先断言财务图层默认关闭，再进入经典月历完成原编辑路径 |
 | `backend/internal/reminders/scheduler_test.go:27,71,108,142`、`backend/internal/assistant/draft_test.go`、`tools/{draft,knowledge-journal,knowledge-save,knowledge-recovery}-smoke.cjs` | 原提醒重试与公平性、草稿预览/确认、知识库每日记录、冲突和恢复 |
 
 ## 拟新增测试与阶段通过条件
@@ -66,8 +121,8 @@ go test -count=1 -timeout=60s ./backend/internal/ical -run '^(TestWrite|TestText
 |---|---|---|
 | P0 | 文档与路径校验、上述纯逻辑测试 | 十份文档齐全，现状可追溯，规划与已完成分开，无生产代码及数据库写入 |
 | P1 | `backend/internal/storage/calendar_test.go`、`backend/internal/calendar/service_test.go`、`backend/calendar_range_test.go` | 空库、历史 v7/8/9、重复启动、异常版本、故障回滚、旧数据逐项回读、停服备份恢复和外键检查。日历创建/编辑/默认保护/归档恢复，事件创建编辑复制删除、全天和跨天、相邻边界不误命中。两客户端 409、同号重试和同号异体。共享越权失败，同 ID 不串源 |
-| P2 | `tools/calendar-range.test.mjs`、`tools/calendar-workspace-smoke.cjs` | 六类视图和三/四日共用，前后周期、今天、闰月月末、年份边界、密集条目展开、图层、长标题、键盘、深链刷新与返回。年接口不含正文。延迟旧响应、连翻、离开与并发刷新不污染新 DOM |
-| P3 | `backend/internal/calendar/recurrence_test.go`、`tools/calendar-gestures-smoke.cjs` | 月末、闰日、跨年、间隔、指定星期、次数/截止、23/25 小时日、回拨歧义、跨区显示、跨午夜分段。例外从窗口外移入和反向移出、取消、系列拆分及失败回滚。拖建、改期、拉伸、跨列、滚动、取消、冲突仍可保存。核对真实回读及 POST 次数 |
+| P2 | `tools/calendar-range.test.mjs`、`tools/calendar-layout.test.mjs`、`tools/calendar-workspace-smoke.cjs` | 六类视图和三/四日共用，前后周期、今天、闰月月末、年份边界、密集条目展开、图层、长标题、键盘、深链刷新与返回。年接口不含正文。延迟旧响应、连翻、离开与并发刷新不污染新 DOM |
+| P3 | `backend/internal/calendar/exceptions_test.go`、`backend/calendar_preview_test.go`、`tools/calendar-interactions.cjs` | 月末、闰日、跨年、间隔、指定星期、次数/截止、23/25 小时日、回拨歧义、跨区显示、跨午夜分段。例外从窗口外移入和反向移出、取消、系列拆分及失败回滚。拖建、改期、拉伸、跨列、滚动、取消、冲突仍可保存。核对真实回读及 POST 次数 |
 | P4 | `backend/internal/tasks/time_blocks_test.go`、`tools/calendar-task-smoke.cjs` | 有截止无块仍在待安排。清单/搜索/优先级可筛。两工作区设置、缩放、取消同一执行块，原 due、records、提醒和状态未变。重放、旧版本、跨实例、撤销边界、子任务、完成与恢复、虚拟项禁写和后继去重。备份 CLI 接受 v10 且拒绝更新未知版 |
 | P5 | `backend/calendar_activity_test.go`、`tools/calendar-activity-smoke.cjs` | 个人时区昨日、未来计划、跨周目标、暂停跳过、关联健康只写一次、离线待同步及重放。饮水聚合、体重最后一笔、用药和无起点运动不虚构时段。专注跨午夜/暂停/丢弃与 insights 一致，日历 GET 不结算。倒数日对照 Go/JS，含农历、工作日、跨月、归档与里程碑 |
 | P6 | `backend/calendar_sources_test.go`、`tools/calendar-relations-smoke.cjs` | 关闭层无查询、无敏感字段，Ready=false 不迁移，账本独立跨日。重复 GET 不改计划、交易、分录、运行记录。验证会议备忘录与文档关联、创建任务、草稿离开、版本冲突无覆盖请求、换库/回收站失效及解除无级联 |

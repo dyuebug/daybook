@@ -2,6 +2,7 @@ import { s } from '../../shared/state.js'
 import { esc } from '../../shared/ui.js'
 import { diff } from '../../shared/dates.js'
 import { announceHealth } from '../../shared/health-sync.js'
+import { subscribeChange } from '../../shared/changes.js'
 import { requestId } from '../tasks/drafts.js'
 import { healthRequest } from '../tasks/habit-measurements.js'
 import { selectPoint } from '../health/trend.js'
@@ -245,9 +246,7 @@ export function mountReport(view,page) {
     e.preventDefault()
     selectPoint(e.target,e.key==='ArrowLeft'?-1:1)
   })
-  window.addEventListener('daybook:health-change',e=>{
-    if (e.detail?.instance===instance) refresh()
-  },{signal})
+  subscribeChange('daybook:health-change', { instance, signal }, refresh)
   window.addEventListener('online',refresh,{signal})
   window.addEventListener('offline',()=>{
     if (!pending && !writing) note('已离线，恢复连接后将重新读取')

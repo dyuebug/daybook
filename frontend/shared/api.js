@@ -51,6 +51,7 @@ function request(path, body, { pair, signal } = {}) {
 export async function api(path, body, pair = token, signal, onDelta) {
   const session = sessionVersion
   const res = await request(path, body, { pair, signal })
+  if (!body && signal?.aborted) throw new DOMException('读取已取消', 'AbortError')
   if (res.status === 401) {
     if (session === sessionVersion) {
       forgetKnowledge()
@@ -153,9 +154,9 @@ export function unpair(remove = true) {
 }
 
 export const calendarURL = (feed) => location.origin + '/calendar/' + feed + '.ics'
-export const records = (day, kind = '', offset = 0, q = '') =>
-  api('list?' + new URLSearchParams({ day, kind, offset, q }))
-export const metrics = (from, to) => api('metrics?' + new URLSearchParams({ from, to }))
+export const records = (day, kind = '', offset = 0, q = '', signal) =>
+  api('list?' + new URLSearchParams({ day, kind, offset, q }), null, undefined, signal)
+export const metrics = (from, to, signal) => api('metrics?' + new URLSearchParams({ from, to }), null, undefined, signal)
 export const ledgerSummary = (from, to) => api('ledger?' + new URLSearchParams({ from, to }))
 
 // 先推送绑定码，通过测试后，助手返回一次性确认凭证，自定义机器人返回 OpenID。

@@ -102,6 +102,8 @@ func (a *Service) wechatAction(ctx context.Context, in input) error {
 			return err
 		}
 		w.reset(false)
+		a.Connection.Stop()
+		a.Messages.Stop()
 		return nil
 	case "cancel":
 		if w.running == nil {
@@ -245,6 +247,8 @@ func (a *Service) RestoreWechat() {
 	}
 	var s wechatSession
 	if credentials.Decode(raw, &s) != nil || s.Account.UserID == "" || s.Account.Token == "" {
+		a.Connection.Start(time.Now())
+		a.Connection.Finish(time.Now(), errors.New("restore"))
 		w.problem = "无法恢复微信连接，请在原系统账户下启动或重新扫码"
 		return
 	}
@@ -266,6 +270,8 @@ func (a *Service) StopWechat() {
 	a.wx.Lock()
 	defer a.wx.Unlock()
 	a.wx.reset(false)
+	a.Connection.Stop()
+	a.Messages.Stop()
 }
 
 // SendReminder 由调度器调用。微信提醒只能发给当前已授权的会话。

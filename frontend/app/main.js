@@ -3,13 +3,15 @@ import { pageSize, s, selectDay } from '../shared/state.js'
 import { add, monthStart } from '../shared/dates.js'
 import { dialog } from '../shared/forms.js'
 import { api, startSession, records } from '../shared/api.js'
+import { writeOnce } from '../shared/async.js'
+import { subscribeChange } from '../shared/changes.js'
 import { templates } from '../pages/home/overview.js'
 import { chooser, editor, saveRecord } from '../pages/records/editor.js'
 import { search } from '../pages/records/list.js'
 import { openNote, writing } from './note-dialog.js'
 import { saveSettings, settingsAction, tests } from '../pages/settings/channels.js'
 import { closeBinding, error, modal, show, toast } from './dialog.js'
-import { activeCalendar, activeCounts, activeNotebook, go, navigate, render } from './navigation.js'
+import { activeCalendar, activeCounts, activeNotebook, currentPage, go, navigate, render } from './navigation.js'
 import { countEvents } from '../pages/countdown/api.js'
 import { announceHealth } from '../shared/health-sync.js'
 import { connectRecords, syncRecords, writeRecord } from '../shared/habit-data.js'
@@ -74,12 +76,17 @@ async function init(code,reconnecting=false) {
 async function refreshRecords() {
   const input = $('#quick input')
   const day = s.day
-  await render()
+  const page = currentPage()
+  const rendering = render()
+  const version = page.view.version
+  await rendering
+  if (page !== currentPage() || version !== page.view.version) return
   const next = $('#quick input')
   if (input?.value && next && !next.value && day === s.day) next.value = input.value
 }
 
 async function update(path, body, msg) {
+  const page = currentPage(), instance = s.instance
   const owner = modal.open ? modal.firstElementChild : null
   const quick = $('#quick input')
   const initialTitle = owner ? editing?.title : body.title
@@ -88,11 +95,12 @@ async function update(path, body, msg) {
     const result=await writeRecord(path,body,'饮水 +250 mL')
     if (result.needsPair) return toast('饮水已暂存，请重新配对后同步')
     if (result.pendingSync) return toast('饮水已保存在本机，可在健康管理查看同步状态')
-  } else await api(path, body)
+  } else await writeOnce(() => api(path, body))
   if (path==='health' || path==='settings' && body.goal!=null ||
       ['save','delete','check'].includes(path) && ['water','weight','sport','med','habit'].includes(kind)) {
-    announceHealth(s.instance)
+    announceHealth(instance)
   }
+  if (page !== currentPage() || instance !== s.instance) return toast(msg)
   const current = owner && modal.open && owner === modal.firstElementChild
   if (path === 'save' && !body.id) {
     if (current && body.date && s.page === 'calendar') selectDay(body.date)
@@ -105,11 +113,15 @@ async function update(path, body, msg) {
   }
   if (path === 'settings' && body.kind) delete tests[body.kind]
   if (current) modal.close()
-  if (path === 'settings') Object.assign(s, await api('info'))
   try {
+    if (path === 'settings') {
+      const info = await page.info.run(({ signal }) => api('info', null, undefined, signal))
+      if (!info || page !== currentPage()) return toast(msg)
+      Object.assign(s, info)
+    }
     await refreshRecords()
   } catch (e) {
-    if (e.message === 'PAIR' || (path !== 'save' && path !== 'check' && path !== 'delete' && path !== 'health')) throw e
+    if (e.message === 'PAIR') throw e
     toast(msg + '，列表刷新失败，请重新加载页面')
     return
   }
@@ -241,9 +253,12 @@ async function action(act,trigger) {
     case 'search':
       return show(search())
     case 'alerts': {
-      const [day, events, { todayReminders }] = await Promise.all([
-        records(s.today), countEvents(), import('../pages/countdown/page.js'),
-      ])
+      const page = currentPage(), today = s.today
+      const result = await page.alerts.run(({ signal }) => Promise.all([
+        records(today, '', 0, '', signal), countEvents(signal), import('../pages/countdown/page.js'),
+      ]), today)
+      if (!result || page !== currentPage() || today !== s.today) return
+      const [day, events, { todayReminders }] = result
       const rows = day.filter(r => r.kind !== 'count' && r.remind && !r.done)
         .concat(todayReminders(events)).sort((a, b) => a.time.localeCompare(b.time))
       if (modal.open) return
@@ -270,10 +285,12 @@ async function submit(form, submitter) {
       return action('day:' + v.date)
     case 'pairing':
       return init(v.code)
-    case 'quick':
+    case 'quick': {
+      const page = currentPage()
       await update('save', { title: v.title, kind: 'task', date: s.day }, '待办已添加')
-      if (!modal.open) $('#quick input')?.focus()
+      if (page === currentPage() && !modal.open) $('#quick input')?.focus()
       break
+    }
     case 'find':
       modal.close()
       s.q = v.q
@@ -373,29 +390,27 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden && session?.changed()) session.flush().catch(error)
 })
 
-let refreshingCounts
 async function refresh() {
   if ($('#assistant-models[aria-busy], #model-service')) return
   if (document.hidden || modal.open || !s.today || $('input:focus, textarea:focus, select:focus, .book input:checked, .book form[data-dirty]') || $('#quick input')?.value) return
   const counts = activeCounts()
   const workspace = activeCalendar()
   if (workspace?.busy()) return
-  if (counts && refreshingCounts === counts) return
-  if (counts) refreshingCounts = counts
-  try {
-    const info = await api('info')
+  const page = currentPage(), version = page.view.version
+  if (page.info.busy) return
+  return page.info.run(async ({ signal, current }) => {
+    const info = await api('info', null, undefined, signal)
+    if (!current() || version !== page.view.version) return
     if (counts !== activeCounts() || workspace !== activeCalendar() || workspace?.busy() || modal.open || $('#quick input')?.value) return
     if (workspace && info.instance !== s.instance) return workspace.lock()
     if (!workspace && s.day === s.today && info.today !== s.today) selectDay(info.today)
     Object.assign(s, info)
     await refreshRecords()
-  } finally {
-    if (counts && refreshingCounts === counts) refreshingCounts = null
-  }
+  })
 }
 window.addEventListener('focus', () => refresh().catch(error))
-window.addEventListener('daybook:health-change',({detail})=>{
-  if ((s.page==='home' || activeCalendar()?.valid()) && detail.instance===s.instance && !modal.open) refreshRecords().catch(error)
+subscribeChange('daybook:health-change', { instance: () => s.instance }, () => {
+  if ((s.page==='home' || activeCalendar()?.valid()) && !modal.open) refreshRecords().catch(error)
 })
 setInterval(() => {
   if (!activeCounts()) refresh().catch(error)

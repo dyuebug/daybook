@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -12,6 +13,8 @@ import (
 	"testing/fstest"
 	"time"
 
+	"daybook/internal/buildinfo"
+	"daybook/internal/httpserver"
 	"daybook/internal/site"
 )
 
@@ -20,7 +23,7 @@ func testUI(t *testing.T, upstream http.Handler) *httptest.Server {
 	api := httptest.NewServer(upstream)
 	t.Cleanup(api.Close)
 	files := fstest.MapFS{"index.html": {Data: []byte("Daybook")}}
-	proxy := proxyTo(api.Listener.Addr().(*net.TCPAddr).Port)
+	proxy := proxyTo(api.Listener.Addr().(*net.TCPAddr).Port, buildinfo.Current())
 	ui := httptest.NewServer(site.Handler(files, proxy, true))
 	t.Cleanup(ui.Close)
 	ui.Client().Timeout = 4 * time.Second
@@ -104,5 +107,114 @@ func TestBindingStreamAndCancel(t *testing.T) {
 	case <-cancelled:
 	case <-time.After(2 * time.Second):
 		t.Fatal("前端中断后代理未取消请求")
+	}
+}
+
+func TestVersionResponseRequiresUpstreamApproval(t *testing.T) {
+	ui := testUI(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Daybook") != "1" {
+			w.WriteHeader(403)
+			fmt.Fprint(w, `{"error":"forbidden"}`)
+			return
+		}
+		if r.Header.Get("Accept-Encoding") != "identity" {
+			t.Error("代理可能读取压缩内容")
+		}
+		fmt.Fprint(w, `{"version":"other","buildId":"old"}`)
+	}))
+	for _, authorized := range []bool{false, true} {
+		req, err := http.NewRequest("GET", ui.URL+versionPath, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if authorized {
+			req.Header.Set("X-Daybook", "1")
+		}
+		res, err := ui.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := io.ReadAll(res.Body)
+		res.Body.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !authorized {
+			if res.StatusCode != 403 || string(raw) != `{"error":"forbidden"}` {
+				t.Fatalf("拒绝时泄露版本 %d %s", res.StatusCode, raw)
+			}
+			continue
+		}
+		var result struct {
+			Version, BuildID, Compatibility string
+			Frontend                        buildinfo.Info
+		}
+		if res.StatusCode != 200 || json.Unmarshal(raw, &result) != nil || result.Version != "other" || result.BuildID != "old" || result.Compatibility != "mismatch" || result.Frontend.Version != buildinfo.Current().Version {
+			t.Fatalf("版本诊断 %d %s", res.StatusCode, raw)
+		}
+	}
+}
+
+func TestUnavailableProxy(t *testing.T) {
+	// 使用主动中断的临时上游，避免探测其它服务或复用已释放端口。
+	ui := testUI(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { panic(http.ErrAbortHandler) }))
+	for _, path := range []string{versionPath, "/api/system/jobs", "/api/system/status", "/api/info"} {
+		res, err := ui.Client().Get(ui.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var reply struct{ Code, Error string }
+		err = json.NewDecoder(res.Body).Decode(&reply)
+		res.Body.Close()
+		want := "UNAVAILABLE"
+		if path == "/api/info" {
+			want = ""
+		}
+		if err != nil || res.StatusCode != 502 || reply.Error == "" || reply.Code != want {
+			t.Errorf("%s: %d %+v %v", path, res.StatusCode, reply, err)
+		}
+	}
+}
+
+func TestInvalidDiagnosticHost(t *testing.T) {
+	ui := testUI(t, httpserver.Protect(true, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("无效 Host 不应进入业务处理")
+	})))
+	for _, path := range []string{versionPath, "/api/system/jobs", "/api/system/status"} {
+		req, err := http.NewRequest("GET", ui.URL+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Host = "invalid.example:8888"
+		req.Header.Set("X-Daybook", "1")
+		res, err := ui.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var reply struct{ Code, Error string }
+		err = json.NewDecoder(res.Body).Decode(&reply)
+		res.Body.Close()
+		if err != nil || res.StatusCode != 403 || reply.Error == "" || reply.Code != "FORBIDDEN" {
+			t.Errorf("%s: %d %+v %v", path, res.StatusCode, reply, err)
+		}
+	}
+}
+
+func TestFrontendResourceChanges(t *testing.T) {
+	files := fstest.MapFS{"index.html": {Data: []byte("demo")}, "nested/app.js": {Data: []byte("v1")}}
+	original, err := resourceVersion(files)
+	if err != nil || len(original) != 64 {
+		t.Fatal(original, err)
+	}
+	files["nested/app.js"].Data = []byte("v2")
+	updated, err := resourceVersion(files)
+	if err != nil || updated == original {
+		t.Fatal("未检测到资源变化", err)
+	}
+	files["nested/module.js"] = files["nested/app.js"]
+	delete(files, "nested/app.js")
+	renamed, err := resourceVersion(files)
+	if err != nil || renamed == updated {
+		t.Fatal("未检测到路径变化", err)
 	}
 }

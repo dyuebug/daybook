@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"daybook/backend/internal/jobs"
 )
 
 // 本机和配对监听器共用同一个知识库。普通请求并发，快照及恢复独占写入边界。
@@ -67,6 +69,23 @@ func writePolicy(base string, p backupPolicy) error {
 }
 
 func autoBackup(ctx context.Context, db *sql.DB, assets string, now time.Time) error {
+	return backupOnce(ctx, db, assets, now, nil)
+}
+
+func backupOnce(ctx context.Context, db *sql.DB, assets string, now time.Time, job *jobs.Job) (err error) {
+	// 未启用、未到期或独占锁忙时保留最近一次真实备份结果。
+	started := false
+	defer func() {
+		if ctx.Err() != nil {
+			return
+		}
+		if !started && err != nil {
+			job.Start(now)
+		}
+		if started || err != nil {
+			job.Finish(time.Now(), err)
+		}
+	}()
 	base := backupDir(assets)
 	p, err := getPolicy(base)
 	if err != nil || !p.Enabled || now.UnixMilli()-p.Last < int64(p.Hours)*3600000 {
@@ -81,6 +100,8 @@ func autoBackup(ctx context.Context, db *sql.DB, assets string, now time.Time) e
 	if err != nil || !p.Enabled || now.UnixMilli()-p.Last < int64(p.Hours)*3600000 {
 		return err
 	}
+	started = true
+	job.Start(now)
 	_, err = createBackup(ctx, db, assets, "auto", "自动备份")
 	if ctx.Err() != nil && err != nil {
 		return ctx.Err()
@@ -111,14 +132,15 @@ func autoBackup(ctx context.Context, db *sql.DB, assets string, now time.Time) e
 			}
 		}
 	}
-	return writePolicy(base, p)
+	return errors.Join(err, writePolicy(base, p))
 }
 
-func BackupScheduler(ctx context.Context, db *sql.DB, assets string) {
+func BackupScheduler(ctx context.Context, db *sql.DB, assets string, job *jobs.Job) {
 	tick := time.NewTicker(time.Minute)
 	defer tick.Stop()
-	for {
-		_ = autoBackup(ctx, db, assets, time.Now())
+	defer job.Stop()
+	for ctx.Err() == nil {
+		backupOnce(ctx, db, assets, time.Now(), job)
 		select {
 		case <-ctx.Done():
 			return

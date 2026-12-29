@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sync"
 
 	"daybook/backend/internal/finance"
 	"daybook/backend/internal/knowledge"
@@ -94,10 +95,12 @@ func (c Config) Serve(wrap func(api http.Handler, local bool) http.Handler) erro
 	a.assistant.RestoreQQ()
 	defer a.assistant.StopQQ()
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go a.reminders.Run(ctx, a.assistant.SendReminder)
-	go finance.Scheduler(ctx, db)
-	go knowledge.BackupScheduler(ctx, db, assets)
+	var workers sync.WaitGroup
+	defer func() { cancel(); workers.Wait() }()
+	workers.Add(3)
+	go func() { defer workers.Done(); a.reminders.Run(ctx, a.assistant.SendReminder, a.jobs) }()
+	go func() { defer workers.Done(); finance.Scheduler(ctx, db, a.jobs.Finance) }()
+	go func() { defer workers.Done(); knowledge.BackupScheduler(ctx, db, assets, a.jobs.Backup) }()
 	log.Println("日序已启动 http://" + local.Addr)
 	if remote == nil {
 		return local.Serve(listener)

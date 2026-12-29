@@ -6,9 +6,9 @@
 
 个人知识库请先看[部署、升级备份及回滚手册](docs/knowledge-base/release.md)和[发布验收清单](docs/knowledge-base/acceptance.md)。
 
-在项目目录双击 `Start-Daybook.cmd`，打开[本机首页](http://127.0.0.1:8765/)。当两个独立程序和 `frontend/index.html` 齐备时，脚本优先启动分离版。只有 `daybook.exe` 时仍可双击启动单程序版。源码首次运行请先按下方「开发与验证」构建。
+首次使用可在完整发布目录双击 `Start-Daybook.cmd`，打开[本机首页](http://127.0.0.1:8765/)。当两个独立程序和 `frontend/index.html` 齐备时，脚本优先启动分离版。只有 `daybook.exe` 时仍可双击启动单程序版。源码首次运行请先按下方「开发与验证」构建。
 
-分离版也可以在项目根目录打开两个 PowerShell 窗口，分别运行以下命令。
+分离版也可以在同一完整发布目录打开两个 PowerShell 窗口，分别运行以下命令。
 
 ```powershell
 # 窗口 1，后端负责数据、提醒和日历订阅
@@ -18,7 +18,7 @@
 .\daybook-frontend.exe
 ```
 
-前端默认监听 `127.0.0.1:8765`，从 `frontend/` 读取页面。后端默认监听 `127.0.0.1:8766`，直接访问后端首页会返回 404。启动脚本会复用默认端口上已运行的日序服务。若要自定义端口，分别运行 `.\daybook-backend.exe -port 9001` 和 `.\daybook-frontend.exe -port 9000 -api-port 9001`，访问前端端口 9000。用 `-dir` 指定其他静态资源目录时，仅指向可信的前端文件。
+前端默认监听 `127.0.0.1:8765`，从 `frontend/` 读取页面。后端默认监听 `127.0.0.1:8766`，直接访问后端首页会返回 404。有发布清单时，启动脚本会探测默认端口并核对版本。端口被占用或版本冲突时请检查原服务。若要自定义端口，分别运行 `.\daybook-backend.exe -port 9001` 和 `.\daybook-frontend.exe -port 9000 -api-port 9001`，访问前端端口 9000。用 `-dir` 指定其他静态资源目录时，仅指向可信的前端文件。
 
 关闭前端窗口后后端仍会发送待办及倒数日的外部提醒，习惯和用药提示需要页面保持运行。经前端地址订阅的日历需要前端保持运行。关闭两个最小化的控制台窗口可完全停止，命令行启动时可分别按 Ctrl+C。**同一个数据库只运行一个后端**，切换到单程序版前请先停止分离版。单程序版直接运行 `.\daybook.exe`，可用 `-port` 改端口。
 
@@ -73,7 +73,7 @@
 
 ### 从旧版升级
 
-先停止旧服务并[备份整个数据目录](#数据与备份)，从项目根目录运行 `scripts\build.cmd -Target all`，再用 `Start-Daybook.cmd` 启动并刷新页面。前端和后端需一起更新。原来指定过 `-data` 的用户请继续用原路径启动后端。
+按[开发与验证](#开发与验证)构建完整发布目录。切换前手动停止旧服务并[备份整个数据目录](#数据与备份)，在新目录显式指定原数据路径启动，刷新页面。前端和后端需一起更新。
 
 首次启动新版后端会在事务内[补充文件夹和元数据](backend/internal/storage/migrations/001_record_notes.sql)。保留原有记录 ID、标题、正文、标签、记录日期和时间，旧笔记默认未分类、未置顶。旧库没有记录创建时间，因此用升级前的最后修改时间代替。重复启动只补缺失项，无须导出或重新导入。
 
@@ -85,7 +85,7 @@
 
 打开左栏「待安排任务」，可筛选并拖到时间轴，也可直接点「安排」。执行时间和任务截止分别保存。点击任务可查看父子任务、完成、启动关联专注或返回待办编辑。待办详情的「计划执行」与全局日历使用同一段安排。待办日历的「待排期」可切换「调整开始和截止」和「安排执行」。取消执行安排保留任务与截止，重复任务的未来预览只读。
 
-**升级前先停服，备份完整数据目录，同步更新前后端和备份工具。** 首次运行新版后端会按需升级至日历 v2 和任务 v10，新增的执行块表初始为空。详见[迁移与回退](docs/calendar-upgrade/04-data-model.md)和[操作说明](docs/calendar-upgrade/06-ui-interactions.md)。收到保存结果未知提示时，请在原页面重试原请求，避免重复创建。
+**升级前先停服，备份完整数据目录，同步更新前后端和备份工具。** 首次运行新版后端会按需升级至日历 v5 和任务 v10，新增的执行块表初始为空。详见[迁移与回退](docs/calendar-upgrade/04-data-model.md)和[操作说明](docs/calendar-upgrade/06-ui-interactions.md)。收到保存结果未知提示时，请在原页面重试原请求，避免重复创建。
 
 ### 经典月历与历书
 
@@ -152,33 +152,20 @@ Windows 版通过当前用户的 DPAPI 加密新保存的渠道配置。换机�
 
 使用 Go 1.24 或兼容工具链。在项目根目录运行以下命令。
 
-快速构建可执行文件时，可运行 `scripts\build.cmd`，默认生成分离后端、前端
-和单程序版。只构建某个目标时，可传入 `-Target backend`、`-Target frontend`
-或 `-Target single`。例如 `scripts\build.cmd -Target single`。PowerShell
-环境也可直接运行 `./scripts/build.ps1 -Target single`。添加 `-DebugBuild`
-可保留调试信息。双击或无参数运行 `scripts\build.cmd` 时，窗口显示结果并等待按键。
-命令行不需要等待时，运行 `scripts\build.cmd -Target all` 或直接调用 PowerShell 脚本。
+在源码根运行 `scripts\build.cmd -Target all`。默认从同一源码副本构建单程序、分离前后端与离线备份工具，校验通过后在 `artifacts/release-<buildId>/` 发布完整目录。构建不会停止已有进程或替换原目录文件。`-Target` 也可选 `single`、`backend`、`frontend` 或 `backup`。`-DebugBuild` 保留调试信息，`-NoStop` 保留兼容。双击无参数的脚本会在结束后等待按键。失败请查看具体目标和暂存路径，勿运行暂存目录。
 
-脚本和下方的手动构建命令使用 `-buildvcs=false`，避免 Git 状态读取失败导致编译中断。
-生成的程序不包含 Git 提交号、提交时间和工作区修改状态。
+**升级已有数据库时，请特别注意启动位置。** 默认 `data` 相对于工作目录，双击新目录中的启动器会使用该目录的 `data`。源码根启动器不会自动切换到构建结果。先手动停服并核验完整备份，在新目录执行 `.\daybook.exe -data "原数据目录的绝对路径"`，或分别执行 `.\daybook-backend.exe -data "原数据目录的绝对路径"` 和 `.\daybook-frontend.exe`。替换引号内路径，只启用一个后端。回退时停服，使用保存的整套旧目录及兼容数据副本，避免旧程序直接打开已升级的库。
 
-脚本先将所选目标编译到临时目录。全部编译成功后，**自动结束当前项目中对应的进程**，再替换程序。
-正在处理的请求可能中断，编译前请保存编辑。编译失败时原服务继续运行。只编译后端时，前端不会关闭。
-如需保留运行中的进程，使用 `scripts\build.cmd -NoStop`。所选程序仍在运行时会显示 `[BLOCKED]` 并跳过替换。
+在发布目录运行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\verify-release.ps1`，核对 `manifest.json` 中的可执行文件 SHA-256 和适用的前端资源摘要。哈希用于一致性检查。四个程序均支持 `-version`。脚本使用 `-buildvcs=false` 并单独写入构建时间、批次、Git 提交与工作区修改标志。无法获取的元数据标记为 `unknown` 或 `null`。手工 `go run` 缺少发布批次。
 
-脚本会尝试把所选目标的 `.exe~` 旧副本移到 `artifacts/old-exe-<唯一编号>/`。
-看到 `[FAILED]` 请查看上方错误信息。看到 `[SUCCESS]` 表示编译和替换完成，程序不会自动重启。
-分离版用 `Start-Daybook.cmd` 启动，它会复用已运行的服务。
-测试单程序版时，先关闭分离版前后端，再直接运行 `.\daybook.exe`。
+本机可用请求头 `X-Daybook: 1` 读取 `GET /api/system/status`、`/api/system/jobs` 和 `/api/system/version`。三项均禁止共享访问。分离前端的版本结果含 `compatibility`，`matched` 表示同批次，`mismatch` 请核查整套文件，`unknown` 表示证据不足。作业状态仅保存在当前进程，投递详情仍看设置。详见[运行契约](docs/daybook-3-upgrade/07-可靠性与运行契约.md)。
 
 ```powershell
 go mod download
 go test -count=1 -cover ./...
 go vet ./...
 go test -run '^$' -bench BenchmarkMetrics -benchmem ./backend
-go build -buildvcs=false -trimpath -ldflags="-s -w" -o daybook-backend.exe ./cmd/backend
-go build -buildvcs=false -trimpath -ldflags="-s -w" -o daybook-frontend.exe ./cmd/frontend
-go build -buildvcs=false -trimpath -ldflags="-s -w" -o daybook.exe .
+scripts\build.cmd -Target all
 ```
 
 开发时可在两个终端分别运行 `go run ./cmd/backend -port 9001 -data artifacts/dev` 和 `go run ./cmd/frontend -port 9000 -api-port 9001`，访问 9000 端口。前端无需打包，修改后刷新即可。单程序版内嵌资源，也可加 `-dev` 从磁盘读取。更新程序前请停止对应进程。
@@ -192,9 +179,10 @@ Pop-Location
 node tools/icons.cjs
 node tools/holidays.test.mjs
 node tools/almanac.test.mjs
-node tools/smoke.cjs .\daybook-backend.exe .\daybook-frontend.exe
-node tools/smoke.cjs
-node tools/finance-analytics-smoke.cjs .\daybook.exe
+$release = 'artifacts\release-<替换为本次构建标识>'
+node tools/smoke.cjs "$release\daybook-backend.exe" "$release\daybook-frontend.exe"
+node tools/smoke.cjs "$release\daybook.exe"
+node tools/finance-analytics-smoke.cjs "$release\daybook.exe"
 ```
 
 浏览器测试启动独立的随机本机端口，使用 `artifacts` 下新的模拟数据库，不触及个人数据。架构选择、扩展点与性能复测方式见 [调研与设计](docs/architecture.md)。

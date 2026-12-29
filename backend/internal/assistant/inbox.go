@@ -22,6 +22,8 @@ func (a *Service) wechatFailure(run context.Context, err error, problem string) 
 	}
 	if errors.Is(err, weixin.ErrExpired) {
 		w.reset(true)
+		a.Connection.Stop()
+		a.Messages.Stop()
 		w.problem = weixin.ErrExpired.Error()
 		if a.saveWechat(wechatSession{}, true) != nil {
 			w.problem += "，无法清理本机连接"
@@ -41,7 +43,19 @@ func (a *Service) receiveWechat(ctx context.Context, client wechatClient, accoun
 			case <-time.After(delay):
 			}
 		}
+		a.wx.Lock()
+		if a.wx.running != ctx {
+			a.wx.Unlock()
+			return
+		}
+		a.Connection.Start(time.Now())
+		a.wx.Unlock()
 		batch, next, err := client.Updates(ctx, account, cursor)
+		a.wx.Lock()
+		if a.wx.running == ctx && ctx.Err() == nil {
+			a.Connection.Finish(time.Now(), err)
+		}
+		a.wx.Unlock()
 		if ctx.Err() != nil {
 			return
 		}
@@ -83,7 +97,11 @@ func (a *Service) consumeWechat(ctx context.Context, client wechatClient, accoun
 		if m.ContextToken != "" {
 			s.Context = m.ContextToken
 		}
+		a.Messages.Start(time.Now())
 		err := a.saveWechat(s, false)
+		if err != nil {
+			a.Messages.Finish(time.Now(), err)
+		}
 		w.Unlock()
 		if err != nil {
 			return err
@@ -93,14 +111,16 @@ func (a *Service) consumeWechat(ctx context.Context, client wechatClient, accoun
 			return ctx.Err()
 		}
 		err = client.Send(ctx, account, m.From, m.ContextToken, fmt.Sprintf("%.2000s", reply))
-		if err != nil {
-			a.wechatFailure(ctx, err, "微信回复发送失败，可在消息记录中查看结果")
-		} else {
-			w.Lock()
-			if w.running == ctx {
+		w.Lock()
+		if w.running == ctx {
+			a.Messages.Finish(time.Now(), err)
+			if err == nil {
 				w.problem = ""
 			}
-			w.Unlock()
+		}
+		w.Unlock()
+		if err != nil {
+			a.wechatFailure(ctx, err, "微信回复发送失败，可在消息记录中查看结果")
 		}
 	}
 	w.Lock()
@@ -116,7 +136,12 @@ func (a *Service) consumeWechat(ctx context.Context, client wechatClient, accoun
 	}
 	s := w.session
 	s.Cursor = next
-	return a.saveWechat(s, false)
+	err := a.saveWechat(s, false)
+	if err != nil {
+		a.Messages.Start(time.Now())
+		a.Messages.Finish(time.Now(), err)
+	}
+	return err
 }
 
 func (a *Service) wechatReply(ctx context.Context, m weixin.Message, first bool) string {

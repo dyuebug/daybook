@@ -1,5 +1,6 @@
 import { api } from './api.js'
 import { announceHealth } from './health-sync.js'
+import { publishChange } from './changes.js'
 import { enqueueRecord, pendingRecords, resolveRecord, settleRecord } from './habit-db.js'
 import { requestId } from '../pages/tasks/drafts.js'
 
@@ -23,7 +24,7 @@ const temporary = e=>!e.status || e.status>=500 || [408,429].includes(e.status)
 const locked = (instance,fn)=>navigator.locks ? navigator.locks.request('daybook-habit:'+instance,fn) : fn()
 const refresh = instance=>{
   announceHealth(instance)
-  window.dispatchEvent(new CustomEvent('daybook:health-change',{detail:{instance}}))
+  publishChange('daybook:health-change', { instance })
 }
 
 function retryLater(instance) {

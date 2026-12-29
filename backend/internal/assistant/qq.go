@@ -28,6 +28,7 @@ type qqSession struct {
 
 type qqRuntime struct {
 	sync.Mutex
+	receive func(context.Context, notify.Config, func(), func(notify.QQMessage) error) error
 	session qqSession
 	running context.Context
 	cancel  context.CancelFunc
@@ -188,6 +189,10 @@ func (a *Service) saveQQ(s qqSession) error {
 }
 
 func (a *Service) receiveQQ(ctx context.Context, session qqSession) {
+	receive := a.qq.receive
+	if receive == nil {
+		receive = notify.QQReceive
+	}
 	delay := time.Duration(0)
 	for ctx.Err() == nil {
 		if delay > 0 {
@@ -197,7 +202,7 @@ func (a *Service) receiveQQ(ctx context.Context, session qqSession) {
 			case <-time.After(delay):
 			}
 		}
-		err := notify.QQReceive(ctx, session.Config, nil, func(msg notify.QQMessage) error { return a.consumeQQ(ctx, msg) })
+		err := receive(ctx, session.Config, nil, func(msg notify.QQMessage) error { return a.consumeQQ(ctx, msg) })
 		if ctx.Err() != nil {
 			return
 		}

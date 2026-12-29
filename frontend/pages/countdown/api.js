@@ -14,9 +14,9 @@ export async function loadCounts(signal) {
 }
 
 // 分离部署期间旧服务可能尚未更新。只对旧版缺少接口的情况使用原始记录。
-export async function countEvents() {
+export async function countEvents(signal) {
   try {
-    const { events, milestonesEnabled, workCalendar } = await loadCounts()
+    const { events, milestonesEnabled, workCalendar } = await loadCounts(signal)
     // 概览、搜索和日历中的行独立渲染，共享本次读取的规则。
     return events.map(({ milestones, ...event }) => ({
       ...event,
@@ -28,7 +28,7 @@ export async function countEvents() {
     const events = []
     const day = localDay()
     for (;;) {
-      const batch = await records(day, 'count', events.length)
+      const batch = await records(day, 'count', events.length, '', signal)
       events.push(...batch)
       if (batch.length <= pageSize) return events
     }

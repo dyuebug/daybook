@@ -3,6 +3,7 @@ package main
 
 import (
 	"embed"
+	"encoding/json"
 	"flag"
 	"io/fs"
 	"log"
@@ -10,6 +11,7 @@ import (
 	"os"
 
 	"daybook/backend"
+	"daybook/internal/buildinfo"
 	"daybook/internal/site"
 )
 
@@ -20,7 +22,12 @@ func main() {
 	var config backend.Config
 	config.Flags(8765)
 	dev := flag.Bool("dev", false, "从 frontend 读取前端资源")
+	version := flag.Bool("version", false, "输出构建信息后退出")
 	flag.Parse()
+	if *version {
+		_ = json.NewEncoder(os.Stdout).Encode(buildinfo.Current())
+		return
+	}
 	files, err := fs.Sub(assets, "frontend")
 	if err != nil {
 		log.Fatal(err)

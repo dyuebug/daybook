@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"slices"
 	"time"
+
+	"daybook/internal/buildinfo"
 )
 
 const usage = "请先停服。create -data 源目录 -backup 新备份目录 | verify -backup 备份目录 | restore -backup 备份目录 -data 新恢复目录"
@@ -24,6 +26,10 @@ type manifest struct {
 }
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "-version" {
+		_ = json.NewEncoder(os.Stdout).Encode(buildinfo.Current())
+		return
+	}
 	log.SetFlags(0)
 	if err := run(os.Args[1:]); err != nil {
 		log.Fatal(err)

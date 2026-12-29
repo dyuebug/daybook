@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"daybook/internal/apierror"
 )
 
 func New(addr string, handler http.Handler) *http.Server {
@@ -22,8 +24,8 @@ func New(addr string, handler http.Handler) *http.Server {
 			switch r.Method + " " + r.URL.Path {
 			case "POST /api/tasks/ai":
 				_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(105 * time.Second))
-			case "POST /api/knowledge/ai/test", "POST /api/knowledge/ai/generate":
-				// 本机代理和 API 都需覆盖模型最长 300 秒及请求传输时间。
+			case "POST /api/knowledge/ai/test", "POST /api/knowledge/ai/generate", "GET /api/knowledge/integrity":
+				// 同时覆盖本机代理和 API，允许完整性检查或模型在 300 秒业务期限后写回结果。
 				_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(6 * time.Minute))
 			case "POST /api/knowledge/attachments/upload":
 				rc := http.NewResponseController(w)
@@ -50,6 +52,10 @@ func Protect(local bool, next http.Handler) http.Handler {
 		if local {
 			host, _, _ := net.SplitHostPort(r.Host)
 			if host != "localhost" && host != "127.0.0.1" {
+				if strings.HasPrefix(r.URL.Path, "/api/system/") {
+					apierror.Reply(w, 403, apierror.Forbidden, "主机无效")
+					return
+				}
 				http.Error(w, "invalid host", http.StatusForbidden)
 				return
 			}

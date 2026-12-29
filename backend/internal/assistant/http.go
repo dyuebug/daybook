@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"daybook/backend/internal/jobs"
 	"daybook/backend/internal/notify"
 	"daybook/backend/internal/records"
 	"daybook/backend/internal/storage"
@@ -20,12 +21,13 @@ import (
 
 // Service 由本机服务创建并长期持有。网页和微信共用一份会话写锁。
 type Service struct {
-	DB             *sql.DB
-	mu             sync.Mutex
-	wx             wechatRuntime
-	qq             qqRuntime
-	modelTransport http.RoundTripper
-	qqReply        func(context.Context, notify.Config, string, string) error
+	Connection, Messages *jobs.Job
+	DB                   *sql.DB
+	mu                   sync.Mutex
+	wx                   wechatRuntime
+	qq                   qqRuntime
+	modelTransport       http.RoundTripper
+	qqReply              func(context.Context, notify.Config, string, string) error
 }
 
 type input struct {

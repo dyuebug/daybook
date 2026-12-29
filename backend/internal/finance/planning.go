@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"daybook/backend/internal/jobs"
 )
 
 func planning(tx *sql.Tx, s *State, day string) error {
@@ -319,17 +321,29 @@ func RunDue(db *sql.DB, now time.Time) error {
 	}
 	return failures
 }
-func Scheduler(ctx context.Context, db *sql.DB) {
+func Scheduler(ctx context.Context, db *sql.DB, job *jobs.Job) {
 	ticker := time.NewTicker(20 * time.Second)
 	defer ticker.Stop()
-	for {
-		if Ready(db) {
-			_ = RunDue(db, time.Now())
-		}
+	defer job.Stop()
+	for ctx.Err() == nil {
+		scheduleOnce(db, job, time.Now)
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
 		}
 	}
+}
+
+func scheduleOnce(db *sql.DB, job *jobs.Job, clock func() time.Time) {
+	now := clock()
+	ready, err := checkReady(db)
+	if err == nil && !ready {
+		return
+	}
+	job.Start(now)
+	if err == nil {
+		err = RunDue(db, now)
+	}
+	job.Finish(clock(), err)
 }

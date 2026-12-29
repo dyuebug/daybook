@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"daybook/backend/internal/jobs"
 	"daybook/backend/internal/records"
 	"daybook/backend/internal/reminders"
 	"daybook/backend/internal/storage"
@@ -84,6 +85,7 @@ func bindTestWechat(t *testing.T, a *Service, m *mockWechat) {
 
 func TestWechatSession(t *testing.T) {
 	a := testApp(t)
+	a.Connection, a.Messages = jobs.New("connection"), jobs.New("messages")
 	m := &mockWechat{inbox: make(chan []weixin.Message, 4), replies: make(chan string, 10)}
 	bindTestWechat(t, a, m)
 	msg := weixin.Message{From: "only-owner", ID: "1", ContextToken: "context-1", Text: "/task 复习"}
@@ -105,6 +107,12 @@ func TestWechatSession(t *testing.T) {
 	}
 	testutil.Request(t, a, "/api/assistant", `{"action":"notify","enabled":true}`, 200)
 	a.StopWechat()
+	for _, job := range []*jobs.Job{a.Connection, a.Messages} {
+		st := job.Snapshot()
+		if !st.Stopped || st.LastSuccess == nil || st.ErrorCode != "" {
+			t.Fatal(st)
+		}
+	}
 	a.RestoreWechat()
 	if v := a.wechatStatus(); !v.Notify || !v.CanNotify {
 		t.Fatal("未恢复提醒")

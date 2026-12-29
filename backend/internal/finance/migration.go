@@ -59,8 +59,14 @@ func write(db *sql.DB, fn func(*sql.Tx) error) error {
 }
 
 func Ready(q reader) bool {
+	ready, err := checkReady(q)
+	return err == nil && ready
+}
+
+func checkReady(q reader) (bool, error) {
 	var n int
-	return q.QueryRow("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='finance_migrations'").Scan(&n) == nil && n == 1
+	err := q.QueryRow("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='finance_migrations'").Scan(&n)
+	return n == 1, err
 }
 func Init(db *sql.DB) error {
 	if Ready(db) {

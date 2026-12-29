@@ -4,6 +4,7 @@ import { mobileLayer, sheetViewport } from '../../shared/habit-layers.js'
 import { esc, icon } from '../../shared/ui.js'
 import { add, date, diff, monthStart } from '../../shared/dates.js'
 import { announceHealth } from '../../shared/health-sync.js'
+import { subscribeChange } from '../../shared/changes.js'
 import { syncRecords, writeRecord } from '../../shared/habit-data.js'
 import { bindOutbox } from '../../shared/habit-offline.js'
 import { saveMoodShortcut } from '../../shared/habit-db.js'
@@ -298,9 +299,7 @@ export function mountHealth(view,metric='water',day) {
     if (name==='remind' && checked) form.elements.done.checked=false
     if (name==='done' && checked) form.elements.remind.checked=false
   })
-  window.addEventListener('daybook:health-change',e=>{
-    if (e.detail?.instance===instance) refresh()
-  },{signal})
+  subscribeChange('daybook:health-change', { instance, signal }, refresh)
   window.addEventListener('online',refresh,{signal})
   window.addEventListener('offline',()=>{
     if (!pending && !writing && !stale) notify('网络已断开，恢复连接后将同步','',true)

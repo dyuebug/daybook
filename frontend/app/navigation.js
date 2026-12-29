@@ -1,4 +1,5 @@
 import { api, metrics, records } from '../shared/api.js'
+import { readScope } from '../shared/async.js'
 import { add, date, monthStart } from '../shared/dates.js'
 import { isHabitReport, meta, pageSize, s, selectDay } from '../shared/state.js'
 import { $ } from '../shared/ui.js'
@@ -16,22 +17,27 @@ import { validDay } from '../pages/calendar/range.js'
 import { setFilters as setLedgerFilters } from '../pages/ledger/transactions.js'
 import { ledger, setLedgerPage } from '../pages/ledger/ledger.js'
 
-let closeAssistant, knowledge, models, notes, counts, tasks, sequence = 0
+let closeAssistant, knowledge, models, notes, counts, tasks
 let efficiency, efficiencyRoute, health, healthRoute, report
 let workspace, calendarRoute
 export const activeCalendar = () => workspace
 export const activeCounts = () => counts
 export const activeNotebook = () => notes
 
-// 先并行取数，等确认本次导航仍然有效后再更新共享状态和 DOM。
-export async function render() {
-  const id = ++sequence
+// 页面身份独立于 hash。即使离开后回到同一路由，旧读取也不能接管新页面。
+const createPage = () => ({ view: readScope(), info: readScope(), alerts: readScope() })
+let pageReads = createPage()
+export const currentPage = () => pageReads
+export const render = () => pageReads.view.run(renderPage)
+
+// 工作区仍由各自的 refresh、leave 和 destroy 管理内部请求。
+async function renderPage({ signal, current }) {
   const page = s.page
   let rows = [], view
   if (isHabitReport(page)) {
     if (report) return report.refresh()
     const { mountReport } = await import('../pages/habit-report/page.js')
-    if (id !== sequence) return
+    if (!current()) return
     shell()
     s.rows = []
     report = mountReport($('#view'),page)
@@ -40,7 +46,7 @@ export async function render() {
   if (page === 'health') {
     if (health) return health.refresh()
     const { mountHealth } = await import('../pages/health/page.js')
-    if (id !== sequence) return
+    if (!current()) return
     shell()
     s.rows = []
     health = mountHealth($('#view'),...healthRoute.split('/').slice(1))
@@ -49,7 +55,7 @@ export async function render() {
   if (page === 'focus' || page === 'habit' || page === 'insights') {
     if (efficiency) return efficiency.refresh()
     const { mountEfficiency } = await import('../pages/tasks/efficiency.js')
-    if (id !== sequence) return
+    if (!current()) return
     shell()
     s.rows = []
     const [,itemId,day] = efficiencyRoute.split('/')
@@ -59,7 +65,7 @@ export async function render() {
   if (page === 'task') {
     if (tasks) return tasks.refresh()
     const { mountTasks } = await import('../pages/tasks/page.js')
-    if (id !== sequence) return
+    if (!current()) return
     shell()
     s.rows = []
     tasks = mountTasks($('#view'))
@@ -68,7 +74,7 @@ export async function render() {
   if (page === 'count') {
     if (counts) return counts.refresh()
     const { mountCounts } = await import('../pages/countdown/page.js')
-    if (id !== sequence) return
+    if (!current()) return
     shell()
     s.rows = []
     counts = mountCounts($('#view'))
@@ -84,7 +90,7 @@ export async function render() {
   if (page === 'knowledge') {
     if (knowledge) return
     const { openKnowledge } = await import('../pages/knowledge/knowledge.js')
-    if (id !== sequence) return
+    if (!current()) return
     shell()
     s.rows = []
     knowledge = openKnowledge($('#view'), $('#top'), location.hash.slice(1).split('/').slice(1))
@@ -93,7 +99,7 @@ export async function render() {
   if (page === 'assistant') {
     if (closeAssistant) return
     const { openAssistant } = await import('../pages/assistant/assistant.js')
-    if (id !== sequence) return
+    if (!current()) return
     shell()
     s.rows = []
     closeAssistant = openAssistant($('#view'), s.openChat ? 'agent' : 'help')
@@ -104,7 +110,7 @@ export async function render() {
     if (calendarRoute !== 'calendar/classic') {
       if (workspace) return workspace.refresh()
       const { mountCalendar } = await import('../pages/calendar/workspace.js')
-      if (id !== sequence) return
+      if (!current()) return
       shell()
       s.rows = []
       workspace = mountCalendar($('#view'), calendarRoute)
@@ -113,49 +119,49 @@ export async function render() {
     const start = add(s.month, -((date(s.month).getUTCDay() + 6) % 7))
     const end = add(start, 41)
     const [day, summary, { calendar }, events] = await Promise.all([
-      records(s.day),
-      metrics(start, end > '9998-12-31' ? '9998-12-31' : end),
+      records(s.day, '', 0, '', signal),
+      metrics(start, end > '9998-12-31' ? '9998-12-31' : end, signal),
       import('../pages/calendar/calendar.js'),
-      countEvents(),
+      countEvents(signal),
     ])
     const projected = calendarCounts(events, start, s.day)
     rows = day.filter(r => r.kind !== 'count').concat(projected.rows)
     view = () => calendar(summary.filter(m => m.kind !== 'count').concat(projected.metrics), start)
   } else if (page === 'home') {
-    const [day, events] = await Promise.all([records(s.day), countEvents()])
+    const [day, events] = await Promise.all([records(s.day, '', 0, '', signal), countEvents(signal)])
     const today = localDay()
     const upcoming = selectEvents(events, {}, today)
     const due = todayReminders(upcoming, today)
     rows = day
     view = () => home(upcoming, due.length)
   } else if (page === 'stats') {
-    const summary = await metrics(add(s.today, 1 - s.span), s.today)
+    const summary = await metrics(add(s.today, 1 - s.span), s.today, signal)
     view = () => stats(summary)
   } else if (page === 'ledger') {
     try {
       view = await ledger(render)
     } catch (e) {
-      if (id !== sequence) return
+      if (!current()) return
       shell()
       $('#view').innerHTML = '<section class="empty">账本加载失败<button type="button" class="line" data-act="retry-book">重试</button></section>'
       throw e
     }
   } else if (page === 'settings') {
-    const config = s.local ? await api('settings') : {}
+    const config = s.local ? await api('settings', null, undefined, signal) : {}
     view = () => renderSettings(config)
   } else {
     const search = page === 'search'
-    const data = await records(s.day, search ? 'all' : page, s.offset, search ? s.q : '')
+    const data = await records(s.day, search ? 'all' : page, s.offset, search ? s.q : '', signal)
     // API 多取一条来判断是否存在下一页。
     rows = data.slice(0, pageSize)
     if (search && rows.some(r => r.kind === 'count')) {
-      const events = await countEvents()
+      const events = await countEvents(signal)
       const byID = new Map(events.filter(e => !e.archived).map(e => [e.id, e]))
       rows = rows.map(r => r.kind === 'count' ? byID.get(r.id) : r).filter(Boolean)
     }
     view = () => list(data.length > pageSize)
   }
-  if (id !== sequence) return
+  if (!current()) return
   s.rows = rows
   shell()
   $('#view').innerHTML = view()
@@ -266,6 +272,8 @@ export async function navigate(page) {
     page = 'ledger'
     $('#view').innerHTML = '<section class="empty" role="status">正在读取账本…</section>'
   }
+  for (const scope of Object.values(pageReads)) scope.cancel()
+  pageReads = createPage()
   s.page = Object.hasOwn(meta, page) && (page !== 'assistant' || s.local) ? page : 'home'
   s.offset = 0
   if (validDay(ledgerDay)) {

@@ -28,14 +28,15 @@ type Metric = records.Metric
 
 // App 为每个监听入口固定权限。只有本机实例启动后台任务。
 type App struct {
-	jobs        *jobs.Registry
-	assets      string
-	db          *sql.DB
-	local       bool
-	assistant   *assistant.Service
-	calendarAI  *calendarAIState
-	knowledgeAI knowledge.AIService
-	reminders   *reminders.Service
+	devResources string
+	jobs         *jobs.Registry
+	assets       string
+	db           *sql.DB
+	local        bool
+	assistant    *assistant.Service
+	calendarAI   *calendarAIState
+	knowledgeAI  knowledge.AIService
+	reminders    *reminders.Service
 }
 
 func newApp(db *sql.DB, local bool) *App {
@@ -45,6 +46,7 @@ func newApp(db *sql.DB, local bool) *App {
 		a.assistant = &assistant.Service{DB: db, Connection: a.jobs.Wechat, Messages: a.jobs.Messages}
 		a.calendarAI = &calendarAIState{clock: time.Now}
 		a.reminders = reminders.New(db)
+		a.reminders.QQBindingChanged = a.assistant.RefreshQQBinding
 	}
 	return a
 }
@@ -57,7 +59,7 @@ func (a *App) routes() http.Handler {
 	api := webapi.Guard(a.db, a.local, http.HandlerFunc(a.api))
 	mux.Handle("GET /api/", api)
 	mux.Handle("POST /api/", api)
-	return httpserver.Protect(a.local, mux)
+	return httpserver.Protect(a.local, httpserver.WithDiagnostics(mux, api))
 }
 
 func (a *App) api(w http.ResponseWriter, r *http.Request) {

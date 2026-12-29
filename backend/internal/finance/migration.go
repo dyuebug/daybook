@@ -1,6 +1,7 @@
 package finance
 
 import (
+	"context"
 	"database/sql"
 	_ "embed"
 	"encoding/json"
@@ -28,6 +29,7 @@ func ref(id int64) any {
 type reader interface {
 	Query(string, ...any) (*sql.Rows, error)
 	QueryRow(string, ...any) *sql.Row
+	QueryRowContext(context.Context, string, ...any) *sql.Row
 }
 
 func rowsOf[T any](q reader, query string, scan func(*sql.Rows, *T) error, args ...any) ([]T, error) {
@@ -59,13 +61,13 @@ func write(db *sql.DB, fn func(*sql.Tx) error) error {
 }
 
 func Ready(q reader) bool {
-	ready, err := checkReady(q)
+	ready, err := checkReady(context.Background(), q)
 	return err == nil && ready
 }
 
-func checkReady(q reader) (bool, error) {
+func checkReady(ctx context.Context, q reader) (bool, error) {
 	var n int
-	err := q.QueryRow("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='finance_migrations'").Scan(&n)
+	err := q.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='finance_migrations'").Scan(&n)
 	return n == 1, err
 }
 func Init(db *sql.DB) error {

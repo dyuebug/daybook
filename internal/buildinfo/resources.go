@@ -1,4 +1,4 @@
-package main
+package buildinfo
 
 import (
 	"crypto/sha256"
@@ -8,9 +8,8 @@ import (
 	"slices"
 )
 
-// 与 scripts/verify-release.ps1 使用相同的相对路径、文件摘要和换行规则。
-// 手动 -dir 可以指向其它目录，运行诊断需要报告实际读取的资源。
-func resourceVersion(files fs.FS) (string, error) {
+// ResourceVersion 为磁盘界面生成启动时摘要，规则与 scripts/verify-release.ps1 一致。
+func ResourceVersion(files fs.FS) (string, error) {
 	var paths []string
 	err := fs.WalkDir(files, ".", func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {

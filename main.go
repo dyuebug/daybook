@@ -34,6 +34,11 @@ func main() {
 	}
 	if *dev {
 		files = os.DirFS("frontend")
+		config.DevResources, err = buildinfo.ResourceVersion(files)
+		if err != nil {
+			config.DevResources = "unknown"
+			log.Println("无法校验开发模式前端资源，请检查静态资源目录")
+		}
 	}
 	log.Fatal(config.Serve(func(api http.Handler, local bool) http.Handler {
 		return site.Handler(files, api, local)

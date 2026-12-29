@@ -14,5 +14,5 @@ func Handler(files fs.FS, api http.Handler, local bool) http.Handler {
 	mux.Handle("POST /api/", api)
 	mux.Handle("GET /calendar/", api)
 	mux.Handle("GET /", httpserver.Protect(local, http.FileServerFS(files)))
-	return mux
+	return httpserver.WithDiagnostics(mux, api)
 }

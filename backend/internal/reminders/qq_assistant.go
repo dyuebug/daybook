@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"database/sql"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"image/png"
 	"net/http"
+	"strings"
 	"time"
 
 	"daybook/backend/internal/credentials"
@@ -105,7 +107,7 @@ func (a *Service) configureQQAssistant(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if input.Clear {
-		_, err = a.DB.Exec("DELETE FROM prefs WHERE key='qqAssistant'")
+		err = a.clearQQAssistant()
 	} else {
 		if err := notify.ValidateQQCredentials(input.AppID, input.Secret); err != nil {
 			webapi.Fail(w, 400, err.Error())
@@ -127,4 +129,53 @@ func (a *Service) configureQQAssistant(w http.ResponseWriter, r *http.Request) {
 	}
 	a.qqPending = qqConfirmation{}
 	webapi.Result(w, nil, nil)
+}
+
+// 兼容旧版的会话副本，只去掉凭据，保留停用、已处理消息和未知字段。
+func (a *Service) clearQQAssistant() error {
+	tx, err := a.DB.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec("DELETE FROM prefs WHERE key='qqAssistant'"); err != nil {
+		return err
+	}
+	var raw string
+	err = tx.QueryRow("SELECT value FROM prefs WHERE key='assistant.qq'").Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return tx.Commit()
+	}
+	if err != nil {
+		return err
+	}
+	var saved map[string]json.RawMessage
+	if err = credentials.Decode(raw, &saved); err != nil {
+		return err
+	}
+	for key, data := range saved {
+		if !strings.EqualFold(key, "config") {
+			continue
+		}
+		var config map[string]json.RawMessage
+		if err = json.Unmarshal(data, &config); err != nil {
+			return err
+		}
+		for field := range config {
+			if strings.EqualFold(field, "secret") {
+				delete(config, field)
+			}
+		}
+		if saved[key], err = json.Marshal(config); err != nil {
+			return err
+		}
+	}
+	clean, err := credentials.Encode(saved)
+	if err != nil {
+		return err
+	}
+	if _, err = tx.Exec("UPDATE prefs SET value=? WHERE key='assistant.qq'", clean); err != nil {
+		return err
+	}
+	return tx.Commit()
 }

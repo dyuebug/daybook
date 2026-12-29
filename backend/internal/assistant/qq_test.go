@@ -50,7 +50,7 @@ func TestQQMessageUsesSharedAssistantAndDeduplicates(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	a.qq.running = ctx
-	a.qq.session = qqSession{Config: notify.Config{AppID: "123", Target: "c2c", OpenID: "owner"}}
+	seedQQSession(t, a)
 	replies := 0
 	a.qqReply = func(_ context.Context, c notify.Config, id, text string) error {
 		replies++
@@ -81,13 +81,29 @@ func TestQQReplyFailureDoesNotLoseAssistantRecord(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	a.qq.running = ctx
-	a.qq.session = qqSession{Config: notify.Config{AppID: "123", Target: "c2c", OpenID: "owner"}}
+	seedQQSession(t, a)
 	a.qqReply = func(context.Context, notify.Config, string, string) error { return errors.New("network") }
-	if err := a.consumeQQ(ctx, notify.QQMessage{ID: "qq-failure", Text: "/task durable"}); err != nil {
+	if err := a.consumeQQ(ctx, notify.QQMessage{ID: "qq-failure", Target: "c2c", OpenID: "owner", Text: "/task durable"}); err != nil {
 		t.Fatal(err)
 	}
 	tasks, err := a.tasks()
 	if err != nil || len(tasks) != 1 || a.qq.problem == "" {
 		t.Fatalf("task=%v status=%q err=%v", tasks, a.qq.problem, err)
+	}
+}
+
+func seedQQSession(t *testing.T, a *Service) {
+	t.Helper()
+	bot, err := credentials.Encode(notify.Config{AppID: "123", Secret: "test-only"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = a.DB.Exec("INSERT INTO prefs(key,value) VALUES('qqAssistant',?)", bot); err != nil {
+		t.Fatal(err)
+	}
+	saveQQTestBinding(t, a.DB, "owner")
+	a.qq.session, err = a.loadQQSession()
+	if err != nil {
+		t.Fatal(err)
 	}
 }

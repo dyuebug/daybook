@@ -23,6 +23,7 @@ import (
 type Config struct {
 	Port                   int
 	Data, Share, Cert, Key string
+	DevResources           string // 单程序 -dev 启动时的磁盘资源摘要
 }
 
 func (c *Config) Flags(defaultPort int) {
@@ -84,6 +85,7 @@ func (c Config) Serve(wrap func(api http.Handler, local bool) http.Handler) erro
 		return httpserver.New(addr, handler)
 	}
 	a := newApp(db, true)
+	a.devResources = c.DevResources
 	local := server(listener.Addr().String(), a)
 	var remote *http.Server
 	if shared != nil {

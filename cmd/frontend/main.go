@@ -4,6 +4,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -34,8 +35,14 @@ func describeVersions(res *http.Response, frontend buildinfo.Info) error {
 		Frontend      buildinfo.Info `json:"frontend"`
 		Compatibility string         `json:"compatibility"`
 	}
-	if err := json.NewDecoder(io.LimitReader(res.Body, 16<<10)).Decode(&result.Info); err != nil {
+	// 版本响应必须是一个完整对象，截断、空值、超限均不能包装为可用诊断。
+	const limit = 16 << 10
+	raw, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
+	if err != nil {
 		return err
+	}
+	if len(raw) > limit || json.Unmarshal(raw, &result.Info) != nil || result.Version == "" || result.BuildID == "" {
+		return errors.New("后端版本信息无效")
 	}
 	result.Frontend = frontend
 	result.Compatibility = buildinfo.Compare(result.Frontend, result.Info)
@@ -98,7 +105,7 @@ func main() {
 	index.Close()
 	frontend := buildinfo.Current()
 	if frontend.ResourceVersion != "unknown" {
-		actual, err := resourceVersion(files)
+		actual, err := buildinfo.ResourceVersion(files)
 		if err != nil {
 			actual = "unknown"
 		}

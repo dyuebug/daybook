@@ -32,6 +32,17 @@ func (j *Job) Snapshot() Status {
 	return j.status
 }
 
+// Resume 表示已重新开始监听，未收到新消息前不能记为处理成功。
+func (j *Job) Resume() {
+	if j == nil {
+		return
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	j.status.State = "idle"
+	j.status.Stopped = false
+}
+
 func (j *Job) Start(now time.Time) {
 	if j == nil {
 		return

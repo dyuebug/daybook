@@ -30,6 +30,9 @@ func Current() Info {
 
 // Compare 检查发布批次。不同批次仅表示需要核对，不推断接口一定不兼容。
 func Compare(frontend, backend Info) string {
+	if frontend.Dirty != nil && backend.Dirty != nil && *frontend.Dirty != *backend.Dirty {
+		return "mismatch"
+	}
 	status := "matched"
 	for _, pair := range [][2]string{
 		{frontend.Version, backend.Version},

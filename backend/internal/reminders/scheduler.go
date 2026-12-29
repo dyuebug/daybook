@@ -58,22 +58,20 @@ func (a *Service) Run(ctx context.Context, send sender, status *jobs.Registry) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		a.poll(ctx, status.Calendar, send, func(now time.Time, send sender) error {
-			return a.dispatchCalendar(ctx, now, send)
-		})
+		a.poll(ctx, status.Calendar, send, a.dispatchCalendar)
 	}()
 	a.poll(ctx, status.Records, send, a.dispatchRecords)
 	<-done
 }
 
-func (a *Service) poll(ctx context.Context, job *jobs.Job, send sender, dispatch func(time.Time, sender) error) {
+func (a *Service) poll(ctx context.Context, job *jobs.Job, send sender, dispatch func(context.Context, time.Time, sender) error) {
 	ticker := time.NewTicker(20 * time.Second)
 	defer ticker.Stop()
 	defer job.Stop()
 	for ctx.Err() == nil {
 		now := time.Now()
 		job.Start(now)
-		err := dispatch(now, send)
+		err := dispatch(ctx, now, send)
 		if ctx.Err() != nil {
 			return
 		}
@@ -119,18 +117,19 @@ func (a *Service) retireReminders(now time.Time, taskLoc *time.Location) error {
 
 // 同一条提醒按日期、时间和渠道去重。停机后补发最近 10 分钟内的提醒。
 func (a *Service) Dispatch(now time.Time, send sender) error {
-	return errors.Join(a.dispatchRecords(now, send), a.dispatchCalendar(context.Background(), now, send))
+	ctx := context.Background()
+	return errors.Join(a.dispatchRecords(ctx, now, send), a.dispatchCalendar(ctx, now, send))
 }
 
-func (a *Service) dispatchRecords(now time.Time, send sender) error {
+func (a *Service) dispatchRecords(ctx context.Context, now time.Time, send sender) error {
 	// 各子任务都要执行，局部错误计入本轮且不阻止后续队列。
 	return errors.Join(tasks.DispatchFocus(a.DB, now), tasks.DispatchHabitAlerts(a.DB, now),
-		tasks.DispatchAlerts(a.DB, now), a.dispatchChannels(now, send))
+		tasks.DispatchAlerts(a.DB, now), a.dispatchChannels(ctx, now, send))
 }
 
-func (a *Service) dispatchChannels(now time.Time, send sender) error {
+func (a *Service) dispatchChannels(ctx context.Context, now time.Time, send sender) error {
 	var active bool
-	if e := a.DB.QueryRow("SELECT EXISTS(SELECT 1 FROM channels)").Scan(&active); e != nil || !active {
+	if e := a.DB.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM channels)").Scan(&active); e != nil || !active {
 		return e
 	}
 	taskLoc, err := tasks.Location(a.DB)
@@ -175,6 +174,9 @@ func (a *Service) dispatchChannels(now time.Time, send sender) error {
 		return e
 	}
 	for _, j := range jobs {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		due, parseErr := j.due(taskLoc)
 		if j.kind == "task" && parseErr == nil && due.After(now) {
 			// next 仅用于发送失败后的退避。下一轮重读时区，防止再次改区后错过重试。
@@ -190,6 +192,9 @@ func (a *Service) dispatchChannels(now time.Time, send sender) error {
 		}
 		state, reason := "expired", ""
 		if parseErr == nil && now.Sub(due) <= 30*time.Minute {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
 			state, reason = a.deliver(j, send)
 		}
 		if e = a.finishDelivery(j, now, state, reason); e != nil {
@@ -227,7 +232,10 @@ func (a *Service) deliver(j reminderJob, send sender) (string, string) {
 		return "failed", "无法读取通知配置，请使用原电脑账户或重新绑定"
 	}
 	label := records.PublicTitle(j.kind, j.title, "")
-	err = send(context.Background(), j.channel, c, "日序提醒 | "+j.clock+" "+label)
+	// 已发出的请求等待本次回执，避免因停服中断而在下次启动时误重发。
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	err = send(ctx, j.channel, c, "日序提醒 | "+j.clock+" "+label)
 	if err == nil {
 		return "sent", ""
 	}

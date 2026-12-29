@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"daybook/backend/internal/jobs"
 	"daybook/backend/internal/notify"
 	"daybook/backend/internal/records"
 	"daybook/backend/internal/tasks"
@@ -65,6 +66,32 @@ func TestDispatch(t *testing.T) {
 	status := settings["channels"].(map[string]string)
 	if status["email"] != "failed" || status["wecom"] != "sent" {
 		t.Fatalf("status %v", status)
+	}
+}
+
+func TestRunStopsBeforeNextDelivery(t *testing.T) {
+	a := testService(t)
+	if _, err := a.DB.Exec(`INSERT INTO channels VALUES ('wecom','{}'),('email','{}')`); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	testutil.Save(t, a.DB, records.Record{Kind: "task", Date: now.Format(time.DateOnly), Time: now.Format("15:04"), Remind: true, Title: "测试"})
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	registry := jobs.NewRegistry()
+	calls := 0
+	a.Run(ctx, func(_ context.Context, _ string, _ notify.Config, _ string) error {
+		calls++
+		cancel()
+		return nil
+	}, registry)
+	if calls != 1 || !registry.Records.Snapshot().Stopped || !registry.Calendar.Snapshot().Stopped {
+		t.Fatalf("停服前后累计发送 %d 次", calls)
+	}
+	var sent, queued int
+	err := a.DB.QueryRow("SELECT sum(state='sent' AND attempts=1),sum(state='queued' AND attempts=0) FROM deliveries").Scan(&sent, &queued)
+	if err != nil || sent != 1 || queued != 1 {
+		t.Fatal(sent, queued, err)
 	}
 }
 

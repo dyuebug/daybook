@@ -33,7 +33,7 @@ func TestSchedulerRollbackRecoveryAndReplay(t *testing.T) {
 	now := time.Date(2024, 1, 31, 16, 0, 0, 0, time.UTC)
 	clock := func() time.Time { return now }
 	for i := 1; i <= 2; i++ {
-		scheduleOnce(db, job, clock)
+		scheduleOnce(t.Context(), db, job, clock)
 		st := job.Snapshot()
 		if st.State != "failed" || st.ErrorCode != apierror.Internal || st.ConsecutiveFailures != i || st.LastSuccess != nil || !now.Equal(*st.LastFailure) || !now.Equal(*st.LastRun) {
 			t.Fatal(st)
@@ -49,7 +49,7 @@ func TestSchedulerRollbackRecoveryAndReplay(t *testing.T) {
 	_, err = db.Exec("DROP TRIGGER fail_run")
 	must(t, err)
 	for range 2 {
-		scheduleOnce(db, job, clock)
+		scheduleOnce(t.Context(), db, job, clock)
 		st := job.Snapshot()
 		if st.State != "ok" || st.ErrorCode != "" || st.ConsecutiveFailures != 0 || !now.Equal(*st.LastSuccess) || !st.LastFailure.Before(now) {
 			t.Fatal(st)
@@ -68,15 +68,54 @@ func TestSchedulerReadinessFailure(t *testing.T) {
 	db, err := sql.Open("sqlite", ":memory:")
 	must(t, err)
 	job := jobs.New("finance")
-	scheduleOnce(db, job, time.Now)
+	scheduleOnce(t.Context(), db, job, time.Now)
 	if job.Snapshot().State != "idle" {
 		t.Fatal("未迁移时误报执行")
 	}
 	must(t, db.Close())
-	scheduleOnce(db, job, time.Now)
+	scheduleOnce(t.Context(), db, job, time.Now)
 	if job.Snapshot().State != "failed" {
 		t.Fatal("就绪查询失败被忽略")
 	}
+}
+
+func TestSchedulerConcurrentReplayAfterReopen(t *testing.T) {
+	db := testDB(t)
+	plan := Schedule{Name: "并发测试", Unit: "day", Interval: 1, Start: "2024-02-29", End: "2024-02-29", Time: "08:00", Mode: "auto",
+		Transaction: Transaction{Type: "income", Amount: "1.23", AccountID: 1, CategoryID: cat(t, db, "工资"), IncludeInStats: true}}
+	must(t, write(db, func(tx *sql.Tx) error { return saveSchedule(tx, plan) }))
+	now := time.Date(2024, 3, 1, 12, 0, 0, 0, time.UTC)
+	results := make(chan error, 2)
+	for range 2 {
+		go func() { results <- RunDue(db, now) }()
+	}
+	for range 2 {
+		must(t, <-results)
+	}
+	check := func(db *sql.DB) {
+		t.Helper()
+		var runs, transactions, entries, matched int
+		must(t, db.QueryRow(`SELECT (SELECT count(*) FROM finance_schedule_runs),
+			(SELECT count(*) FROM finance_transactions), (SELECT count(*) FROM finance_entries), count(*)
+			FROM finance_schedule_runs r JOIN finance_transactions t ON t.id=r.tx JOIN finance_entries e ON e.tx=t.id
+			WHERE r.day=? AND t.day=r.day AND t.source='schedule' AND t.request=r.schedule||'/'||r.day
+			AND t.amount=123 AND e.delta=t.amount AND e.account=t.account`, plan.Start).Scan(&runs, &transactions, &entries, &matched))
+		if runs != 1 || transactions != 1 || entries != 1 || matched != 1 {
+			t.Fatal("到期记录、流水与分录不一致", runs, transactions, entries, matched)
+		}
+	}
+	check(db)
+	var seq int
+	var name, path string
+	must(t, db.QueryRow("PRAGMA database_list").Scan(&seq, &name, &path))
+	must(t, db.Close())
+	reopened, err := sql.Open("sqlite", path+"?_pragma=foreign_keys(1)")
+	must(t, err)
+	defer reopened.Close()
+	reopened.SetMaxOpenConns(1)
+	must(t, Init(reopened))
+	must(t, RunDue(reopened, now))
+	check(reopened)
 }
 
 func TestSchedulerCancelWhileWaiting(t *testing.T) {
@@ -102,5 +141,37 @@ func TestSchedulerCancelWhileWaiting(t *testing.T) {
 	}
 	if !job.Snapshot().Stopped {
 		t.Fatal("未登记停止状态")
+	}
+}
+
+func TestSchedulerCancelBlockedReadiness(t *testing.T) {
+	db := testDB(t)
+	conn, err := db.Conn(t.Context())
+	must(t, err)
+	defer conn.Close()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	job := jobs.New("finance")
+	done := make(chan struct{})
+	before := db.Stats().WaitCount
+	go func() { defer close(done); Scheduler(ctx, db, job) }()
+	deadline := time.After(3 * time.Second)
+	for db.Stats().WaitCount == before {
+		select {
+		case <-deadline:
+			t.Fatal("调度器没有进入连接等待")
+		case <-time.After(time.Millisecond):
+		}
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		conn.Close()
+		<-done
+		t.Fatal("取消后仍等待唯一连接")
+	}
+	if st := job.Snapshot(); !st.Stopped || st.LastRun != nil || st.ConsecutiveFailures != 0 {
+		t.Fatal(st)
 	}
 }

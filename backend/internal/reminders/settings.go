@@ -97,6 +97,9 @@ func (a *Service) updateSettings(w http.ResponseWriter, r *http.Request) {
 	default:
 		err = errors.New("操作无效")
 	}
+	if err == nil && p.Kind == "qq" && (p.Action == "connect" || p.Action == "disconnect") && a.QQBindingChanged != nil {
+		a.QQBindingChanged()
+	}
 	webapi.Result(w, nil, err)
 }
 

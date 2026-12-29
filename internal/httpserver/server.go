@@ -63,3 +63,15 @@ func Protect(local bool, next http.Handler) http.Handler {
 		next.ServeHTTP(w, r)
 	})
 }
+
+// WithDiagnostics 让各入口对非 GET 诊断请求也执行权限和 JSON 错误处理。
+// 其他 API 仍使用原有方法匹配，避免改变旧客户端的错误格式。
+func WithDiagnostics(mux, api http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/api/system/") {
+			api.ServeHTTP(w, r)
+			return
+		}
+		mux.ServeHTTP(w, r)
+	})
+}

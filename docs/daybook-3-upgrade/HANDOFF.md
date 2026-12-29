@@ -1,5 +1,14 @@
 # Daybook 3.0 阶段交接
 
+## 2026-12-29　Phase 01 质量审查与修后独立复审
+
+**CONDITIONAL_PASS。停止在 Phase 01，未启动 Phase 02。** [审查索引](reviews/README.md)汇集[矩阵](reviews/Phase-01-功能验收矩阵.md)、[台账](reviews/Phase-01-问题与修复记录.md)、[执行结果](reviews/Phase-01-测试执行报告.md)、[最终差异及回退](reviews/Phase-01-最终审查报告.md)和[人工清单](reviews/Phase-01-人工验收清单.md)。
+
+- 分支 daybook-3-upgrade，审查 HEAD f283fc420198c34b92bd0b65dc6f1848a64c01d1。开始时干净，本次修复与文档均未暂存、未提交、未推送。无新增迁移，未替换正式程序。原 62 项仍为 VERIFIED 10、TODO 52。
+- 74 个阶段检查点在注明的范围内通过，24 项发现有 20 项修复后复验。已补 QQ 撤权及凭据清理、首页重提与错日、微信组合失败与停止、版本与诊断、长金额等回归。旧交接中 QQ 连接留存的描述已由本次复测更新。
+- 隔离批次 `artifacts/release-bb6bb78068ce4326bf16c035bf54b1c1`，3.0.0-dev、dirty=true、清单格式 2、外壳 v13。测试输出由 Git 忽略，换环境需重建，并重新校验。整批切换前须核实数据路径、旧服务和备份，禁止拼装或自动安装。
+- 020–023 延期。倒数日保存结果不明须先核对，配对端保有逻辑恢复及删除权，主题和任务读取成本留后续。真实服务、手机、正式部署与长时限未验。请先复查工作区，确认接受限制，收到明确指令方可进入 02 全局 UI 设计系统与基础组件。
+
 ## 2026-12-29　Phase 01 完成，停止于本阶段
 
 分支 `daybook-3-upgrade`，起点与交接 HEAD 均为 `944f14301fcab217592ec45b0443ed3a251102a0`。起始工作区干净，本次变更未暂存、未提交、未推送。未安装程序、未停用户服务、未动真实数据或历史迁移。任务 01.01–01.06 已按[验收记录](06-测试与验收策略.md)验证。共 10 项 VERIFIED、52 项 TODO。
@@ -52,7 +61,7 @@
 | backend/internal/webapi | [access.go](../../backend/internal/webapi/access.go) | — |
 | cmd/backend | [main.go](../../cmd/backend/main.go) | — |
 | cmd/daybook-backup | [main.go](../../cmd/daybook-backup/main.go) | — |
-| cmd/frontend | [main.go](../../cmd/frontend/main.go)、[main_test.go](../../cmd/frontend/main_test.go) | [integrity_test.go](../../cmd/frontend/integrity_test.go)、[resources.go](../../cmd/frontend/resources.go) |
+| cmd/frontend | [main.go](../../cmd/frontend/main.go)、[main_test.go](../../cmd/frontend/main_test.go) | [integrity_test.go](../../cmd/frontend/integrity_test.go)、`cmd/frontend/resources.go`（审查时迁至 [internal/buildinfo](../../internal/buildinfo/resources.go)） |
 | docs | [architecture.md](../../docs/architecture.md)、[assistant.md](../../docs/assistant.md)、[implementation.md](../../docs/implementation.md) | — |
 | docs/daybook-3-upgrade | [00-项目升级总计划.md](../../docs/daybook-3-upgrade/00-项目升级总计划.md)、[03-系统架构规划.md](../../docs/daybook-3-upgrade/03-系统架构规划.md)、[06-测试与验收策略.md](../../docs/daybook-3-upgrade/06-测试与验收策略.md)、[22-开发进度与任务清单.md](../../docs/daybook-3-upgrade/22-开发进度与任务清单.md)、[23-已知问题与技术债.md](../../docs/daybook-3-upgrade/23-已知问题与技术债.md)、[24-设计决策与变更记录.md](../../docs/daybook-3-upgrade/24-设计决策与变更记录.md)、[HANDOFF.md](../../docs/daybook-3-upgrade/HANDOFF.md)、[README.md](../../docs/daybook-3-upgrade/README.md) | [07-可靠性与运行契约.md](../../docs/daybook-3-upgrade/07-可靠性与运行契约.md)、[08-SQLite性能基线.md](../../docs/daybook-3-upgrade/08-SQLite性能基线.md) |
 | frontend | [habit-sw.js](../../frontend/habit-sw.js) | — |

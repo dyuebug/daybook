@@ -298,6 +298,10 @@ func tick(db *sql.DB, id int64, now time.Time) (bool, error) {
 	return ran, err
 }
 func RunDue(db *sql.DB, now time.Time) error {
+	return runDue(context.Background(), db, now)
+}
+
+func runDue(ctx context.Context, db *sql.DB, now time.Time) error {
 	s, e := settings(db)
 	if e != nil {
 		return e
@@ -309,6 +313,10 @@ func RunDue(db *sql.DB, now time.Time) error {
 	var failures error
 	for _, id := range ids {
 		for i := 0; i < 100; i++ {
+			// 已开始的日期仍独立提交，停服时不再开始下一个到期日。
+			if ctx.Err() != nil {
+				return errors.Join(failures, ctx.Err())
+			}
 			ran, e := tick(db, id, now.In(location(s)))
 			if e != nil {
 				failures = errors.Join(failures, e)
@@ -326,7 +334,7 @@ func Scheduler(ctx context.Context, db *sql.DB, job *jobs.Job) {
 	defer ticker.Stop()
 	defer job.Stop()
 	for ctx.Err() == nil {
-		scheduleOnce(db, job, time.Now)
+		scheduleOnce(ctx, db, job, time.Now)
 		select {
 		case <-ctx.Done():
 			return
@@ -335,15 +343,18 @@ func Scheduler(ctx context.Context, db *sql.DB, job *jobs.Job) {
 	}
 }
 
-func scheduleOnce(db *sql.DB, job *jobs.Job, clock func() time.Time) {
+func scheduleOnce(ctx context.Context, db *sql.DB, job *jobs.Job, clock func() time.Time) {
 	now := clock()
-	ready, err := checkReady(db)
-	if err == nil && !ready {
+	ready, err := checkReady(ctx, db)
+	if ctx.Err() != nil || err == nil && !ready {
 		return
 	}
 	job.Start(now)
 	if err == nil {
-		err = RunDue(db, now)
+		err = runDue(ctx, db, now)
+		if ctx.Err() != nil {
+			return
+		}
 	}
 	job.Finish(clock(), err)
 }

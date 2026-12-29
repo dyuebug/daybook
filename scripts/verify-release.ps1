@@ -49,14 +49,23 @@ function Get-ResourceVersion {
 if ($ResourceDigest) { return Get-ResourceVersion (Join-Path $Release 'frontend') }
 if ($FileDigest) { return Get-ReleaseHash $Release }
 
-$manifest = Get-Content -LiteralPath (Join-Path $Release 'manifest.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+$manifestPath = Join-Path $Release 'manifest.json'
+$manifest = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
+$checksum = Join-Path $Release 'manifest.sha256'
+# Legacy releases have no sidecar. Never run binaries to inspect untrusted metadata.
+if ($manifest.format -eq 2 -or (Test-Path -LiteralPath $checksum)) {
+    if (-not (Test-Path -LiteralPath $checksum -PathType Leaf) -or
+        [IO.File]::ReadAllText($checksum).Trim() -ne (Get-ReleaseHash $manifestPath)) {
+        throw 'Manifest checksum mismatch'
+    }
+}
 $targets = @{
     single = 'daybook.exe'
     frontend = 'daybook-frontend.exe'
     backend = 'daybook-backend.exe'
     backup = 'daybook-backup.exe'
 }
-if ($manifest.format -ne 1 -or -not $manifest.version -or $manifest.buildId -notmatch '^[a-f0-9]{32}$' -or
+if ($manifest.format -notin 1, 2 -or -not $manifest.version -or $manifest.buildId -notmatch '^[a-f0-9]{32}$' -or
     $manifest.resourceVersion -notmatch '^[a-f0-9]{64}$' -or -not $manifest.builtAt -or
     $manifest.commit -notmatch '^(unknown|[a-f0-9]{40}|[a-f0-9]{64})$') {
     throw 'Invalid release metadata'
@@ -80,6 +89,12 @@ foreach ($name in $targets.Keys) {
     }
 }
 if (@($manifest.executables).Count -ne $names.Count) { throw 'Unexpected executable entries' }
+if ($manifest.format -eq 2 -and 'single' -in $names) {
+    if ($manifest.launcher -ne (Get-ReleaseHash (Join-Path $Release 'Start-Daybook.cmd')) -or
+        $manifest.probe -ne (Get-ReleaseHash (Join-Path $Release 'scripts/probe-service.ps1'))) {
+        throw 'Launcher or probe mismatch'
+    }
+}
 if ('frontend' -in $names -and (Get-ResourceVersion (Join-Path $Release 'frontend')) -ne $manifest.resourceVersion) {
     throw 'Frontend resource mismatch'
 }

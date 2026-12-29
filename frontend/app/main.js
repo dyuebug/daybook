@@ -72,19 +72,6 @@ async function init(code,reconnecting=false) {
   startNotices()
 }
 
-// 首页刷新会替换整个列表，保留等待请求期间键入的下一条待办。
-async function refreshRecords() {
-  const input = $('#quick input')
-  const day = s.day
-  const page = currentPage()
-  const rendering = render()
-  const version = page.view.version
-  await rendering
-  if (page !== currentPage() || version !== page.view.version) return
-  const next = $('#quick input')
-  if (input?.value && next && !next.value && day === s.day) next.value = input.value
-}
-
 async function update(path, body, msg) {
   const page = currentPage(), instance = s.instance
   const owner = modal.open ? modal.firstElementChild : null
@@ -95,13 +82,20 @@ async function update(path, body, msg) {
     const result=await writeRecord(path,body,'饮水 +250 mL')
     if (result.needsPair) return toast('饮水已暂存，请重新配对后同步')
     if (result.pendingSync) return toast('饮水已保存在本机，可在健康管理查看同步状态')
-  } else await writeOnce(() => api(path, body))
+  } else await writeOnce(async () => {
+    const receipt = await api(path, body)
+    const valid = path === 'save'
+      ? Number.isSafeInteger(receipt?.id) && receipt.id > 0 && (!body.id || receipt.id === body.id) && receipt.kind === body.kind
+      : receipt?.ok === true
+    if (!valid) throw new TypeError('写入回执不完整')
+  })
   if (path==='health' || path==='settings' && body.goal!=null ||
       ['save','delete','check'].includes(path) && ['water','weight','sport','med','habit'].includes(kind)) {
     announceHealth(instance)
   }
-  if (page !== currentPage() || instance !== s.instance) return toast(msg)
   const current = owner && modal.open && owner === modal.firstElementChild
+  if (current) modal.close()
+  if (page !== currentPage() || instance !== s.instance) return toast(msg)
   if (path === 'save' && !body.id) {
     if (current && body.date && s.page === 'calendar') selectDay(body.date)
     if (body.kind === 'task' && quick && quick.value === initialTitle) quick.value = ''
@@ -112,14 +106,13 @@ async function update(path, body, msg) {
     changeMonth()
   }
   if (path === 'settings' && body.kind) delete tests[body.kind]
-  if (current) modal.close()
   try {
     if (path === 'settings') {
       const info = await page.info.run(({ signal }) => api('info', null, undefined, signal))
       if (!info || page !== currentPage()) return toast(msg)
       Object.assign(s, info)
     }
-    await refreshRecords()
+    await render()
   } catch (e) {
     if (e.message === 'PAIR') throw e
     toast(msg + '，列表刷新失败，请重新加载页面')
@@ -132,7 +125,12 @@ function openEditor(k, r = {}) {
   if (k === 'count') {
     editing = undefined
     if (!r.id && activeCounts()) return activeCounts().create()
-    return import('../pages/countdown/page.js').then(({ editCount }) => editCount(r.id, render))
+    const owner = modal.firstElementChild, open = modal.open
+    return currentPage().countEditor.run(async ({ current }) => {
+      const { editCount } = await import('../pages/countdown/page.js')
+      if (!current() || modal.firstElementChild !== owner || modal.open !== open) return
+      await editCount(r.id, render, () => current() && modal.open === open)
+    })
   }
   if (['expense','income'].includes(k)) return openMoney(k, r, render)
   editing = { kind: k, ...r }
@@ -160,7 +158,17 @@ async function quickWater() {
     await update('health', {action:'drink',instance:s.instance,requestId:requestId(),date:s.day,amount:250}, '已记录 250 mL')
   } finally { waterBusy = false }
 }
+// 切页和切日期时，旧首页会保留到新列表就绪。禁止将其输入提交到另一天或实例。
+function staleHome() {
+  const form = $('#quick')
+  if (!form) return false
+  const quick = currentPage().quick
+  return quick?.form !== form || quick.day !== s.day || quick.instance !== s.instance
+}
+
 async function action(act,trigger) {
+  if (staleHome() && /^(new|edit|mark|drink|template|jump)(:|$)/.test(act))
+    return toast('页面正在切换或已失效，请刷新核对后再操作')
   if (bookAction(act)) return ledgerAction(act)
   const [cmd, arg] = act.split(':')
   const r = s.rows.find((x) => x.id === +arg)
@@ -181,6 +189,7 @@ async function action(act,trigger) {
       break
     case 'new':
       if (arg === 'choose') return show(chooser())
+      if (arg === 'task' && $('#quick[aria-busy]')) return toast('待办正在保存，请稍候')
       return openEditor(arg, arg === 'task' ? { title: $('#quick input')?.value || '' } : {})
     case 'edit':
       if (r.habitManaged) {
@@ -286,9 +295,16 @@ async function submit(form, submitter) {
     case 'pairing':
       return init(v.code)
     case 'quick': {
+      if (form.hasAttribute('aria-busy')) return
+      if (staleHome()) return toast('页面正在切换或已失效，请刷新核对后再操作')
       const page = currentPage()
-      await update('save', { title: v.title, kind: 'task', date: s.day }, '待办已添加')
-      if (page === currentPage() && !modal.open) $('#quick input')?.focus()
+      form.setAttribute('aria-busy', 'true')
+      try {
+        await update('save', { title: v.title, kind: 'task', date: s.day }, '待办已添加')
+        if (page === currentPage() && form.isConnected && !modal.open) form.elements.title.focus()
+      } finally {
+        form.removeAttribute('aria-busy')
+      }
       break
     }
     case 'find':
@@ -405,12 +421,12 @@ async function refresh() {
     if (workspace && info.instance !== s.instance) return workspace.lock()
     if (!workspace && s.day === s.today && info.today !== s.today) selectDay(info.today)
     Object.assign(s, info)
-    await refreshRecords()
+    await render()
   })
 }
 window.addEventListener('focus', () => refresh().catch(error))
 subscribeChange('daybook:health-change', { instance: () => s.instance }, () => {
-  if ((s.page==='home' || activeCalendar()?.valid()) && !modal.open) refreshRecords().catch(error)
+  if ((s.page==='home' || activeCalendar()?.valid()) && !modal.open) render().catch(error)
 })
 setInterval(() => {
   if (!activeCounts()) refresh().catch(error)

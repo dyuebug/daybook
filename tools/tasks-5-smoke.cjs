@@ -166,6 +166,10 @@ module.exports = async function taskSchedules(browser,url) {
     assert.equal(actual.filter(a=>a.snoozed && a.state==='pending').length,1)
     assert.equal(actual.filter(a=>a.dismissed).length,1)
     assert.equal(actual.filter(a=>a.read && !a.dismissed).length,1)
+    // 本例设置了当前分钟截止的待办。完成后再交给复盘测试，避免采样中途自然逾期。
+    const current = await api('/'+due.id)
+    await api('/'+due.id,{instance,version:current.version,status:'done',requestId:'finish-alert-'+due.id})
+    assert.equal((await api('/'+due.id)).status,'done')
     assert.deepEqual(errors,[])
     console.log('Task 5 passed: month-end, history, scope, multiple alerts, undo, stop, denial, resume, read, snooze, dismiss, open')
   } catch (err) {

@@ -12,11 +12,12 @@ import (
 
 // Service 在本机管理接口和调度器之间共享，同一渠道的测试与绑定不能交错。
 type Service struct {
-	DB           *sql.DB
-	testSender   sender
-	bindQQ       qqBinder
-	pendingTests sync.Map
-	qqPending    qqConfirmation // 仅持有 pendingTests 的 qq 槽位时读写
+	DB               *sql.DB
+	QQBindingChanged func()
+	testSender       sender
+	bindQQ           qqBinder
+	pendingTests     sync.Map
+	qqPending        qqConfirmation // 仅持有 pendingTests 的 qq 槽位时读写
 }
 
 func New(db *sql.DB) *Service {

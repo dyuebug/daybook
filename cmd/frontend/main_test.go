@@ -176,6 +176,27 @@ func TestUnavailableProxy(t *testing.T) {
 	}
 }
 
+func TestMalformedVersionResponse(t *testing.T) {
+	for _, invalid := range []string{
+		"null", "{}", `{"version":"3","buildId":"x"} trailing`,
+		`{"version":"3","buildId":"x"}` + strings.Repeat(" ", 16<<10),
+	} {
+		ui := testUI(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			fmt.Fprint(w, invalid)
+		}))
+		res, err := ui.Client().Get(ui.URL + versionPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var reply struct{ Code, Error string }
+		err = json.NewDecoder(res.Body).Decode(&reply)
+		res.Body.Close()
+		if err != nil || res.StatusCode != 502 || reply.Code != "UNAVAILABLE" || reply.Error == "" || res.Header.Get("Cache-Control") != "no-store" {
+			t.Errorf("异常版本响应应标记服务不可用，实际 %d %+v %v", res.StatusCode, reply, err)
+		}
+	}
+}
+
 func TestInvalidDiagnosticHost(t *testing.T) {
 	ui := testUI(t, httpserver.Protect(true, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t.Error("无效 Host 不应进入业务处理")
@@ -202,18 +223,18 @@ func TestInvalidDiagnosticHost(t *testing.T) {
 
 func TestFrontendResourceChanges(t *testing.T) {
 	files := fstest.MapFS{"index.html": {Data: []byte("demo")}, "nested/app.js": {Data: []byte("v1")}}
-	original, err := resourceVersion(files)
+	original, err := buildinfo.ResourceVersion(files)
 	if err != nil || len(original) != 64 {
 		t.Fatal(original, err)
 	}
 	files["nested/app.js"].Data = []byte("v2")
-	updated, err := resourceVersion(files)
+	updated, err := buildinfo.ResourceVersion(files)
 	if err != nil || updated == original {
 		t.Fatal("未检测到资源变化", err)
 	}
 	files["nested/module.js"] = files["nested/app.js"]
 	delete(files, "nested/app.js")
-	renamed, err := resourceVersion(files)
+	renamed, err := buildinfo.ResourceVersion(files)
 	if err != nil || renamed == updated {
 		t.Fatal("未检测到路径变化", err)
 	}

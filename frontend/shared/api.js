@@ -61,6 +61,8 @@ export async function api(path, body, pair = token, signal, onDelta) {
   }
   const streaming = onDelta && res.ok && res.headers.get('Content-Type')?.startsWith('text/event-stream')
   const data = streaming ? null : await res.json()
+  // 解析响应体期间也可能被切页取消，不能再写入知识库身份。
+  if (!body && signal?.aborted) throw new DOMException('读取已取消', 'AbortError')
   if (needsKnowledge(path,body)) {
     if (session !== sessionVersion) throw new Error('登录状态已改变，请重新加载。')
     const instance = res.headers?.get?.('X-KB-Instance')

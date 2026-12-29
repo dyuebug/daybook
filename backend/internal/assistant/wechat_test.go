@@ -136,6 +136,142 @@ func TestWechatSession(t *testing.T) {
 		t.Fatal("断开时仍保留微信连接")
 	}
 }
+func TestWechatRestoreReadFailure(t *testing.T) {
+	a := testApp(t)
+	a.Connection = jobs.New("connection")
+	a.RestoreWechat()
+	if a.Connection.Snapshot().State != "idle" {
+		t.Fatal("空会话误报")
+	}
+	if err := a.DB.Close(); err != nil {
+		t.Fatal(err)
+	}
+	a.RestoreWechat()
+	if st := a.Connection.Snapshot(); st.State != "failed" || st.ConsecutiveFailures != 1 || a.wechatStatus().Error == "" {
+		t.Fatalf("会话读取失败未记录 %+v", st)
+	}
+}
+
+func TestWechatCursorRetry(t *testing.T) {
+	a := testApp(t)
+	a.Messages = jobs.New("messages")
+	ctx := t.Context()
+	a.wx.running = ctx
+	account := weixin.Account{Token: "test", UserID: "owner"}
+	a.wx.session = wechatSession{Account: account, Seen: []string{"seen"}}
+	batch := []weixin.Message{{ID: "seen", From: account.UserID}}
+	replay := func() error { return a.consumeWechat(ctx, &mockWechat{}, account, batch, "", "next") }
+	if _, err := a.DB.Exec(`CREATE TEMP TRIGGER fail_cursor BEFORE INSERT ON prefs WHEN NEW.key='assistant.wechat' BEGIN SELECT RAISE(ABORT,'test'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if replay() == nil || a.Messages.Snapshot().State != "failed" || a.wx.session.Cursor != "" {
+		t.Fatal("模拟游标保存失败未生效")
+	}
+	if _, err := a.DB.Exec("DROP TRIGGER fail_cursor"); err != nil {
+		t.Fatal(err)
+	}
+	if err := replay(); err != nil || a.wx.session.Cursor != "next" {
+		t.Fatal("游标未恢复", err)
+	}
+	if st := a.Messages.Snapshot(); st.State != "ok" || st.ConsecutiveFailures != 0 || st.LastFailure == nil || st.LastSuccess == nil {
+		t.Fatalf("游标已恢复但状态未更新 %+v", st)
+	}
+}
+
+func TestWechatSessionWriteFailure(t *testing.T) {
+	a := testApp(t)
+	a.Messages = jobs.New("messages")
+	ctx := t.Context()
+	a.wx.running = ctx
+	account := weixin.Account{Token: "test", UserID: "owner"}
+	a.wx.session = wechatSession{Account: account}
+	m := &mockWechat{replies: make(chan string, 2)}
+	if _, err := a.DB.Exec(`CREATE TEMP TRIGGER fail_session BEFORE INSERT ON prefs WHEN NEW.key='assistant' BEGIN SELECT RAISE(ABORT,'test'); END`); err != nil {
+		t.Fatal(err)
+	}
+	batch := []weixin.Message{{ID: "one", Text: "/task 合成测试", From: account.UserID}}
+	if err := a.consumeWechat(ctx, m, account, batch, "", "first"); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(m.reply(t), "处理未完成") || a.Messages.Snapshot().State != "failed" {
+		t.Fatal("会话写入失败后发送提示成功，处理状态未体现失败")
+	}
+	if _, err := a.DB.Exec("DROP TRIGGER fail_session"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.DB.Exec(`CREATE TEMP TRIGGER fail_cursor BEFORE INSERT ON prefs WHEN NEW.key='assistant.wechat' BEGIN SELECT RAISE(ABORT,'test'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if a.consumeWechat(ctx, m, account, batch, "first", "second") == nil {
+		t.Fatal("未复现游标写入失败")
+	}
+	if _, err := a.DB.Exec("DROP TRIGGER fail_cursor"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.consumeWechat(ctx, m, account, batch, "first", "second"); err != nil || a.Messages.Snapshot().State != "failed" {
+		t.Fatal("游标恢复不应掩盖上次消息处理失败")
+	}
+	batch = append(batch, weixin.Message{ID: "two", Text: "/status", From: account.UserID})
+	if err := a.consumeWechat(ctx, m, account, batch, "second", "next"); err != nil {
+		t.Fatal(err)
+	}
+	if tasks, err := a.tasks(); err != nil || len(tasks) != 1 || a.Messages.Snapshot().State != "ok" || len(m.replies) != 1 {
+		t.Fatal("会话恢复后未正确去重或重置状态")
+	}
+}
+
+type closingWechat struct {
+	mockWechat
+	started, cancelled, release chan struct{}
+}
+
+func (m *closingWechat) Updates(ctx context.Context, _ weixin.Account, cursor string) ([]weixin.Message, string, error) {
+	close(m.started)
+	<-ctx.Done()
+	close(m.cancelled)
+	<-m.release
+	return nil, cursor, ctx.Err()
+}
+
+func TestWechatStopJoinsReceiver(t *testing.T) {
+	a := testApp(t)
+	m := &closingWechat{started: make(chan struct{}), cancelled: make(chan struct{}), release: make(chan struct{})}
+	a.wx.client = m
+	a.Connection = jobs.New("connection")
+	a.wx.Lock()
+	a.startWechat()
+	a.wx.Unlock()
+	<-m.started
+	done := make(chan struct{})
+	go func() { defer close(done); a.StopWechat() }()
+	<-m.cancelled
+	select {
+	case <-done:
+		close(m.release)
+		t.Fatal("接收循环还未退出，StopWechat 已返回")
+	case <-time.After(30 * time.Millisecond):
+		close(m.release)
+	}
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("接收循环未退出")
+	}
+	if st := a.Connection.Snapshot(); !st.Stopped || st.LastFailure != nil {
+		t.Fatal(st)
+	}
+}
+
+func TestWechatReceiverRestartIdle(t *testing.T) {
+	a := testApp(t)
+	a.Connection, a.Messages = jobs.New("connection"), jobs.New("messages")
+	a.StopWechat()
+	bindTestWechat(t, a, &mockWechat{inbox: make(chan []weixin.Message)})
+	if st := a.Messages.Snapshot(); st.State != "idle" || st.Stopped || st.LastSuccess != nil {
+		t.Fatalf("已连接尚未处理首条消息 %+v", st)
+	}
+}
+
 func TestWechatCancelledLoginAndExpiry(t *testing.T) {
 	a := testApp(t)
 	m := &mockWechat{poll: make(chan struct{}), inbox: make(chan []weixin.Message, 1)}

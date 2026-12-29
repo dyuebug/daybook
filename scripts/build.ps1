@@ -82,7 +82,7 @@ try {
     Copy-Item -LiteralPath 'go.mod', 'go.sum', 'main.go', 'backend', 'cmd', 'internal', 'frontend' -Destination $source -Recurse -Force
     $resourceVersion = & $verify -Release $source -ResourceDigest
     $manifest = [ordered]@{
-        format = 1
+        format = 2
         target = $Target.ToLowerInvariant()
         version = $null
         buildId = $buildId
@@ -116,8 +116,13 @@ try {
         $launcher = [IO.File]::ReadAllText((Join-Path $repoRoot 'Start-Daybook.cmd'))
         [IO.File]::WriteAllText((Join-Path $stage 'Start-Daybook.cmd'), $launcher.Replace('set "published=0"', 'set "published=1"'), [Text.UTF8Encoding]::new($false))
         Copy-Item -LiteralPath 'scripts/probe-service.ps1' -Destination (Join-Path $stage 'scripts')
+        $manifest.launcher = & $verify -Release (Join-Path $stage 'Start-Daybook.cmd') -FileDigest
+        $manifest.probe = & $verify -Release (Join-Path $stage 'scripts/probe-service.ps1') -FileDigest
     }
-    [IO.File]::WriteAllText((Join-Path $stage 'manifest.json'), ($manifest | ConvertTo-Json -Depth 4), [Text.UTF8Encoding]::new($false))
+    $manifestPath = Join-Path $stage 'manifest.json'
+    [IO.File]::WriteAllText($manifestPath, ($manifest | ConvertTo-Json -Depth 4), [Text.UTF8Encoding]::new($false))
+    $digest = & $verify -Release $manifestPath -FileDigest
+    [IO.File]::WriteAllText((Join-Path $stage 'manifest.sha256'), $digest, [Text.UTF8Encoding]::new($false))
     & $verify -Release $stage
     # An incomplete set must never appear under release-*.
     [IO.Directory]::Move($stage, $release)

@@ -97,24 +97,29 @@ func (a *Service) consumeWechat(ctx context.Context, client wechatClient, accoun
 		if m.ContextToken != "" {
 			s.Context = m.ContextToken
 		}
+		w.cursorRetry = false
 		a.Messages.Start(time.Now())
 		err := a.saveWechat(s, false)
 		if err != nil {
+			w.messageFailed = true
 			a.Messages.Finish(time.Now(), err)
 		}
 		w.Unlock()
 		if err != nil {
 			return err
 		}
-		reply := a.wechatReply(ctx, m, first)
+		reply, processErr := a.wechatReply(ctx, m, first)
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
 		err = client.Send(ctx, account, m.From, m.ContextToken, fmt.Sprintf("%.2000s", reply))
 		w.Lock()
 		if w.running == ctx {
-			a.Messages.Finish(time.Now(), err)
-			if err == nil {
+			w.messageFailed = processErr != nil || err != nil
+			a.Messages.Finish(time.Now(), errors.Join(processErr, err))
+			if processErr != nil {
+				w.problem = "微信消息处理未完成，请检查记录"
+			} else if err == nil {
 				w.problem = ""
 			}
 		}
@@ -136,19 +141,22 @@ func (a *Service) consumeWechat(ctx context.Context, client wechatClient, accoun
 	}
 	s := w.session
 	s.Cursor = next
+	start := time.Now()
 	err := a.saveWechat(s, false)
-	if err != nil {
-		a.Messages.Start(time.Now())
+	// 仅游标重试成功可清除游标失败。普通空轮询不能掩盖消息或发送失败。
+	if err != nil || w.cursorRetry {
+		a.Messages.Start(start)
 		a.Messages.Finish(time.Now(), err)
 	}
+	w.cursorRetry = err != nil && !w.messageFailed
 	return err
 }
 
-func (a *Service) wechatReply(ctx context.Context, m weixin.Message, first bool) string {
+func (a *Service) wechatReply(ctx context.Context, m weixin.Message, first bool) (string, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if ctx.Err() != nil {
-		return ""
+		return "", ctx.Err()
 	}
 	in := input{Action: "chat", Text: m.Text, RequestID: m.ID, scope: m.From}
 	if m.Name != "" {
@@ -168,7 +176,7 @@ func (a *Service) wechatReply(ctx context.Context, m weixin.Message, first bool)
 	}
 	answer, err := a.run(ctx, in, "wechat", first)
 	if err != nil {
-		return "处理未完成，请在日序中检查记录后重试。"
+		return "处理未完成，请在日序中检查记录后重试。", err
 	}
-	return answer
+	return answer, nil
 }

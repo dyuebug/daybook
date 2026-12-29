@@ -52,11 +52,8 @@ func (a *Service) loadQQSession() (qqSession, error) {
 		return qqSession{}, nil
 	}
 	var saved qqSession
-	if credentials.Decode(storage.Pref(a.DB, "assistant.qq"), &saved) == nil && saved.Config.AppID == channel.AppID && saved.Config.OpenID == channel.OpenID && saved.Config.Target == channel.Target {
-		channel.Config = saved.Config
-		channel.Secret = ""
-		channel.AppID = saved.Config.AppID
-		saved.Config = channel.Config
+	if credentials.Decode(storage.Pref(a.DB, "assistant.qq"), &saved) != nil || !sameQQTarget(saved.Config, channel.Config) {
+		saved = qqSession{}
 	}
 	var bot struct {
 		AppID  string `json:"appId"`
@@ -68,6 +65,36 @@ func (a *Service) loadQQSession() (qqSession, error) {
 	channel.Secret = bot.Secret
 	saved.Config = channel.Config
 	return saved, nil
+}
+
+func sameQQTarget(a, b notify.Config) bool {
+	return a.AppID == b.AppID && a.OpenID == b.OpenID && a.Target == b.Target
+}
+
+// 绑定落库后立即失效旧连接。同一用户重新保存原绑定时保留会话。
+func (a *Service) RefreshQQBinding() {
+	q := &a.qq
+	q.Lock()
+	defer q.Unlock()
+	if q.session.Config.AppID != "" {
+		a.checkQQBindingLocked()
+	}
+}
+
+func (a *Service) checkQQBindingLocked() bool {
+	q := &a.qq
+	current, err := a.loadQQSession()
+	if err == nil && sameQQTarget(current.Config, q.session.Config) && current.Config.Secret == q.session.Config.Secret && !current.Disabled {
+		return true
+	}
+	if q.cancel != nil {
+		q.cancel()
+	}
+	q.running, q.cancel, q.session, q.problem = nil, nil, qqSession{}, ""
+	if err != nil {
+		q.problem = "无法核验 QQ 绑定，请检查后重新连接"
+	}
+	return false
 }
 
 func (a *Service) qqStatus() qqView {
@@ -113,7 +140,7 @@ func (a *Service) connectQQLocked() error {
 		}
 	}
 	s.Disabled = false
-	if q.running != nil && q.session.Config.AppID == s.Config.AppID && q.session.Config.OpenID == s.Config.OpenID && q.session.Config.Target == s.Config.Target {
+	if q.running != nil && sameQQTarget(q.session.Config, s.Config) && q.session.Config.Secret == s.Config.Secret {
 		return nil
 	}
 	if q.cancel != nil {
@@ -178,7 +205,10 @@ func (a *Service) StopQQ() {
 }
 
 func (a *Service) saveQQ(s qqSession) error {
-	raw, err := credentials.Encode(s)
+	// 凭据仅由 qqAssistant 管理，持久会话只保存绑定身份、去重和停用信息。
+	stored := s
+	stored.Config.Secret = ""
+	raw, err := credentials.Encode(stored)
 	if err != nil {
 		return err
 	}
@@ -234,7 +264,11 @@ func safeQQError(err error) string {
 func (a *Service) consumeQQ(ctx context.Context, msg notify.QQMessage) error {
 	q := &a.qq
 	q.Lock()
-	if q.running != ctx {
+	if ctx.Err() != nil || q.running != ctx || !a.checkQQBindingLocked() {
+		q.Unlock()
+		return context.Canceled
+	}
+	if msg.Target != "c2c" || msg.OpenID != q.session.Config.OpenID {
 		q.Unlock()
 		return context.Canceled
 	}
@@ -254,6 +288,10 @@ func (a *Service) consumeQQ(ctx context.Context, msg notify.QQMessage) error {
 	}
 	q.Unlock()
 	a.mu.Lock()
+	if ctx.Err() != nil {
+		a.mu.Unlock()
+		return ctx.Err()
+	}
 	answer, err := a.run(ctx, input{Action: "chat", Text: msg.Text, RequestID: msg.ID, scope: s.Config.AppID + "/" + s.Config.OpenID}, "qq", first)
 	a.mu.Unlock()
 	if err != nil {
@@ -287,7 +325,7 @@ func (a *Service) SendQQReminder(ctx context.Context, c notify.Config, text stri
 	q.Lock()
 	session, run := q.session, q.running
 	q.Unlock()
-	if run == nil || session.Config.OpenID != c.OpenID || session.Config.Target != c.Target {
+	if run == nil || !sameQQTarget(session.Config, c) || session.Config.Secret != c.Secret {
 		return notify.Send(ctx, "qq", c, strings.TrimSpace(text))
 	}
 	return notify.Send(ctx, "qq", session.Config, strings.TrimSpace(text))

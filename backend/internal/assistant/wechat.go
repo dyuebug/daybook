@@ -3,6 +3,7 @@ package assistant
 import (
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"encoding/base64"
 	"errors"
 	"sync"
@@ -10,7 +11,6 @@ import (
 
 	"daybook/backend/internal/credentials"
 	"daybook/backend/internal/notify"
-	"daybook/backend/internal/storage"
 	"daybook/backend/internal/webapi"
 	"daybook/backend/internal/weixin"
 	"github.com/skip2/go-qrcode"
@@ -40,15 +40,19 @@ type wechatSession struct {
 
 type wechatRuntime struct {
 	sync.Mutex
-	client      wechatClient
-	session     wechatSession
-	pending     weixin.Login
-	until       time.Time
-	qr, problem string
-	expired     bool
-	generation  uint64
-	cancel      context.CancelFunc
-	running     context.Context
+	receivers     sync.WaitGroup
+	stopping      int
+	messageFailed bool
+	cursorRetry   bool
+	client        wechatClient
+	session       wechatSession
+	pending       weixin.Login
+	until         time.Time
+	qr, problem   string
+	expired       bool
+	generation    uint64
+	cancel        context.CancelFunc
+	running       context.Context
 }
 
 func (w *wechatRuntime) transport() wechatClient {
@@ -68,6 +72,8 @@ func (w *wechatRuntime) reset(expired bool) {
 	w.session = wechatSession{}
 	w.pending = weixin.Login{}
 	w.qr, w.problem = "", ""
+	w.messageFailed = false
+	w.cursorRetry = false
 	w.expired = expired
 }
 
@@ -130,6 +136,9 @@ func (a *Service) wechatAction(ctx context.Context, in input) error {
 // 调用方持有微信锁。长轮询期间临时释放锁，返回时只接受当前代次的结果。
 func (a *Service) loginWechat(ctx context.Context, in input) error {
 	w := &a.wx
+	if w.stopping > 0 {
+		return context.Canceled
+	}
 	if w.running != nil {
 		return errors.New("微信已连接，请先断开")
 	}
@@ -238,17 +247,18 @@ func (a *Service) RestoreWechat() {
 	w := &a.wx
 	w.Lock()
 	defer w.Unlock()
-	if w.running != nil {
+	if w.running != nil || w.stopping > 0 {
 		return
 	}
-	raw := storage.Pref(a.DB, "assistant.wechat")
-	if raw == "" {
+	var raw string
+	err := a.DB.QueryRow("SELECT value FROM prefs WHERE key='assistant.wechat'").Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
 		return
 	}
 	var s wechatSession
-	if credentials.Decode(raw, &s) != nil || s.Account.UserID == "" || s.Account.Token == "" {
+	if err != nil || credentials.Decode(raw, &s) != nil || s.Account.UserID == "" || s.Account.Token == "" {
 		a.Connection.Start(time.Now())
-		a.Connection.Finish(time.Now(), errors.New("restore"))
+		a.Connection.Finish(time.Now(), errors.Join(err, errors.New("restore")))
 		w.problem = "无法恢复微信连接，请在原系统账户下启动或重新扫码"
 		return
 	}
@@ -262,16 +272,28 @@ func (a *Service) startWechat() {
 	w.qr, w.problem = "", ""
 	w.expired = false
 	w.running, w.cancel = context.WithCancel(context.Background())
-	go a.receiveWechat(w.running, w.transport(), w.session.Account, w.session.Cursor)
+	a.Messages.Resume()
+	w.receivers.Add(1)
+	go func(ctx context.Context, client wechatClient, account weixin.Account, cursor string) {
+		defer w.receivers.Done()
+		a.receiveWechat(ctx, client, account, cursor)
+	}(w.running, w.transport(), w.session.Account, w.session.Cursor)
 }
 
 // StopWechat 停止接收消息，保留会话供下次启动恢复。
 func (a *Service) StopWechat() {
-	a.wx.Lock()
-	defer a.wx.Unlock()
-	a.wx.reset(false)
+	w := &a.wx
+	w.Lock()
+	w.stopping++
+	w.reset(false)
+	w.Unlock()
+	// 接收循环会回到会话锁核对代次，必须在锁外等待它释放数据库等资源。
+	w.receivers.Wait()
+	w.Lock()
 	a.Connection.Stop()
 	a.Messages.Stop()
+	w.stopping--
+	w.Unlock()
 }
 
 // SendReminder 由调度器调用。微信提醒只能发给当前已授权的会话。

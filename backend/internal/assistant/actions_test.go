@@ -400,7 +400,7 @@ func TestQQNaturalLanguageActionDeduplicatesAfterReplyFailure(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	a.qq.running = ctx
-	a.qq.session = qqSession{Config: notify.Config{AppID: "123", Target: "c2c", OpenID: "owner"}}
+	seedQQSession(t, a)
 	calls, replies := 0, 0
 	a.modelTransport = assistantTransport(func(r *http.Request) (*http.Response, error) {
 		defer r.Body.Close()

@@ -25,7 +25,7 @@ export const activeCounts = () => counts
 export const activeNotebook = () => notes
 
 // 页面身份独立于 hash。即使离开后回到同一路由，旧读取也不能接管新页面。
-const createPage = () => ({ view: readScope(), info: readScope(), alerts: readScope() })
+const createPage = () => ({ view: readScope(), info: readScope(), alerts: readScope(), countEditor: readScope() })
 let pageReads = createPage()
 export const currentPage = () => pageReads
 export const render = () => pageReads.view.run(renderPage)
@@ -128,7 +128,12 @@ async function renderPage({ signal, current }) {
     rows = day.filter(r => r.kind !== 'count').concat(projected.rows)
     view = () => calendar(summary.filter(m => m.kind !== 'count').concat(projected.metrics), start)
   } else if (page === 'home') {
-    const [day, events] = await Promise.all([records(s.day, '', 0, '', signal), countEvents(signal)])
+    const [day, events] = await Promise.all([records(s.day, '', 0, '', signal), countEvents(signal)]).catch(err => {
+      // 切日失败时旧首页仍在显示，后续操作使用可见的日期。晚到失败不能回滚新页面。
+      const quick = pageReads.quick
+      if (current() && quick?.form.isConnected && quick.instance === s.instance) selectDay(quick.day)
+      throw err
+    })
     const today = localDay()
     const upcoming = selectEvents(events, {}, today)
     const due = todayReminders(upcoming, today)
@@ -164,7 +169,18 @@ async function renderPage({ signal, current }) {
   if (!current()) return
   s.rows = rows
   shell()
+  // 同页同日刷新沿用原表单，连同提交锁、光标和等待回执时键入的下一条待办。
+  const quick = pageReads.quick
+  const focused = quick?.form.contains(document.activeElement) && document.activeElement
   $('#view').innerHTML = view()
+  if (page === 'home') {
+    if (quick && quick.day === s.day && quick.instance === s.instance) {
+      $('#quick').replaceWith(quick.form)
+      if (focused && !document.querySelector('dialog[open]')) focused.focus({ preventScroll: true })
+    } else {
+      pageReads.quick = { day: s.day, instance: s.instance, form: $('#quick') }
+    }
+  }
   if (page === 'settings' && s.local) {
     // 其他设置保存后会重绘页面，保留正在编辑的模型及尚未结束的测试。
     const slot = $('#assistant-models')
@@ -272,7 +288,7 @@ export async function navigate(page) {
     page = 'ledger'
     $('#view').innerHTML = '<section class="empty" role="status">正在读取账本…</section>'
   }
-  for (const scope of Object.values(pageReads)) scope.cancel()
+  for (const scope of [pageReads.view, pageReads.info, pageReads.alerts, pageReads.countEditor]) scope.cancel()
   pageReads = createPage()
   s.page = Object.hasOwn(meta, page) && (page !== 'assistant' || s.local) ? page : 'home'
   s.offset = 0

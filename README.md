@@ -156,9 +156,9 @@ Windows 版通过当前用户的 DPAPI 加密新保存的渠道配置。换机�
 
 **升级已有数据库时，请特别注意启动位置。** 默认 `data` 相对于工作目录，双击新目录中的启动器会使用该目录的 `data`。源码根启动器不会自动切换到构建结果。先手动停服并核验完整备份，在新目录执行 `.\daybook.exe -data "原数据目录的绝对路径"`，或分别执行 `.\daybook-backend.exe -data "原数据目录的绝对路径"` 和 `.\daybook-frontend.exe`。替换引号内路径，只启用一个后端。回退时停服，使用保存的整套旧目录及兼容数据副本，避免旧程序直接打开已升级的库。
 
-在发布目录运行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\verify-release.ps1`，核对 `manifest.json` 中的可执行文件 SHA-256 和适用的前端资源摘要。哈希用于一致性检查。四个程序均支持 `-version`。脚本使用 `-buildvcs=false` 并单独写入构建时间、批次、Git 提交与工作区修改标志。无法获取的元数据标记为 `unknown` 或 `null`。手工 `go run` 缺少发布批次。
+在发布目录运行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\verify-release.ps1`，核对 `manifest.json` 中的可执行文件 SHA-256 和适用的前端资源摘要。新格式还需保留同目录的 `manifest.sha256`、启动器和探测脚本。摘要用于核对一致性，不能证明来源可信。旧格式 1 仍可校验。四个程序均支持 `-version`。脚本使用 `-buildvcs=false` 并单独写入构建时间、批次、Git 提交与工作区修改标志。无法获取的元数据标记为 `unknown` 或 `null`。手工 `go run` 缺少发布批次。
 
-本机可用请求头 `X-Daybook: 1` 读取 `GET /api/system/status`、`/api/system/jobs` 和 `/api/system/version`。三项均禁止共享访问。分离前端的版本结果含 `compatibility`，`matched` 表示同批次，`mismatch` 请核查整套文件，`unknown` 表示证据不足。作业状态仅保存在当前进程，投递详情仍看设置。详见[运行契约](docs/daybook-3-upgrade/07-可靠性与运行契约.md)。
+本机可用请求头 `X-Daybook: 1` 读取 `GET /api/system/status`、`/api/system/jobs` 和 `/api/system/version`。三项均禁止共享访问。分离前端的版本结果含 `compatibility`，`matched` 表示同批次，`mismatch` 请核查整套文件，`unknown` 表示证据不足。分离静态站和单程序 `-dev` 在启动时计算磁盘资源摘要。修改后请重启再核对，命令行 `-version` 始终报告构建信息。作业状态仅保存在当前进程，投递详情仍看设置。详见[运行契约](docs/daybook-3-upgrade/07-可靠性与运行契约.md)。
 
 ```powershell
 go mod download

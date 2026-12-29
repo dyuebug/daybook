@@ -1,10 +1,15 @@
 package backend
 
 import (
+	"context"
+	"daybook/internal/site"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"daybook/backend/internal/storage"
@@ -68,5 +73,32 @@ func TestSystemDiagnostics(t *testing.T) {
 	w := testutil.Request(t, h, "/api/info", "", 403, "X-Daybook", "")
 	if strings.Contains(w.Body.String(), "code") {
 		t.Fatal("旧协议意外改变")
+	}
+}
+
+func TestSystemMethodsAndBusyPool(t *testing.T) {
+	a := testApp(t)
+	direct := a.routes()
+	conn, err := a.db.Conn(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	for _, h := range []http.Handler{direct, site.Handler(fstest.MapFS{}, direct, true)} {
+		for _, method := range []string{"PUT", "DELETE", "PATCH", "OPTIONS", "GET"} {
+			r := httptest.NewRequest(method, "http://127.0.0.1:8765/api/system/status", nil)
+			r.Header.Set("X-Daybook", "1")
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			if method == "GET" {
+				if w.Code != 200 || !strings.Contains(w.Body.String(), `"inUse":1`) {
+					t.Error("主池占用时诊断不可用")
+				}
+				continue
+			}
+			if w.Code != 405 || w.Header().Get("Allow") != "GET" || !strings.Contains(w.Body.String(), `"code":"INVALID"`) || w.Header().Get("Cache-Control") != "no-store" {
+				t.Errorf("%s %d %s", method, w.Code, w.Body.String())
+			}
+		}
 	}
 }

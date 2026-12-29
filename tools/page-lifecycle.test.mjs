@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readScope, writeOnce } from '../frontend/shared/async.js'
-import { api } from '../frontend/shared/api.js'
+import { api, knowledgeScope } from '../frontend/shared/api.js'
 import { publishChange, subscribeChange } from '../frontend/shared/changes.js'
 
 test('旧读取即使忽略取消，迟到的成功和错误也不能提交', async () => {
@@ -54,6 +54,22 @@ test('取消后迟到的 401 不触发解绑，当前 401 保留配对处理', a
   assert.equal(unpairs, 0)
   await assert.rejects(scope.run(read), /PAIR/)
   assert.equal(unpairs, 1)
+})
+
+test('读取响应体时取消，迟到的知识库响应不能绑定实例或用户', async t => {
+  const controller = new AbortController(), entered = Promise.withResolvers(), data = Promise.withResolvers()
+  const instanceId = 'cancelled'
+  t.mock.method(globalThis, 'fetch', async () => ({
+    ok: true, status: 200, headers: new Headers({ 'X-KB-Instance': instanceId }),
+    json() { entered.resolve(); return data.promise },
+  }))
+  const before = knowledgeScope()
+  const read = api('knowledge/books', null, undefined, controller.signal)
+  await entered.promise
+  controller.abort()
+  data.resolve({ instanceId, userId: 'test' })
+  await assert.rejects(read, { name: 'AbortError' })
+  assert.equal(knowledgeScope(), before)
 })
 
 test('普通写入只发一次，保留明确拒绝，丢失回执时提示核对', async () => {

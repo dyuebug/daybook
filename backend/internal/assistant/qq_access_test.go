@@ -76,6 +76,7 @@ func TestQQBindingLifecycle(t *testing.T) {
 			a.RestoreQQ()
 			old := connected("first")
 			settings := reminders.New(db)
+			settings.QQBindingChanged = a.RefreshQQBinding
 			if action == "stop" {
 				assistantRequest(t, a, `{"action":"qq-disconnect"}`)
 				if old.ctx.Err() == nil || a.qqStatus().Status != "disconnected" {
@@ -93,9 +94,8 @@ func TestQQBindingLifecycle(t *testing.T) {
 				if action != "unbind" {
 					saveQQTestBinding(t, db, "second")
 				}
-				// Phase 01 的现状记录。渠道修改与停止助手目前是两个独立动作。
-				if old.ctx.Err() != nil || a.qqStatus().Status != "connected" {
-					t.Fatal("通知变更引起的连接生命周期发生变化，请同步复核产品约定")
+				if old.ctx.Err() == nil || a.qqStatus().Status != "disconnected" {
+					t.Fatal("解绑成功后仍有旧会话")
 				}
 				if action == "reconnect" {
 					assistantRequest(t, a, `{"action":"qq-connect"}`)
@@ -117,5 +117,109 @@ func TestQQBindingLifecycle(t *testing.T) {
 				t.Fatal("服务重建后不应恢复已解绑或停用的助手")
 			}
 		})
+	}
+}
+
+func TestQQRevokedSessionCannotRunCommands(t *testing.T) {
+	for _, replacement := range []string{"", "second"} {
+		t.Run("owner-"+replacement, func(t *testing.T) {
+			db := testutil.Open(t)
+			bot, err := credentials.Encode(notify.Config{AppID: "123", Secret: "test-only"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = db.Exec("INSERT INTO prefs(key,value) VALUES('qqAssistant',?)", bot); err != nil {
+				t.Fatal(err)
+			}
+			saveQQTestBinding(t, db, "first")
+			a, connected := simulatedQQ(t, db)
+			replies := 0
+			a.qqReply = func(context.Context, notify.Config, string, string) error { replies++; return nil }
+			a.RestoreQQ()
+			old := connected("first")
+			testutil.Request(t, reminders.New(db), "/api/settings", `{"action":"disconnect","kind":"qq"}`, 200)
+			if replacement != "" {
+				saveQQTestBinding(t, db, replacement)
+			}
+			err = a.consumeQQ(old.ctx, notify.QQMessage{ID: "revoked", Target: "c2c", OpenID: "first", Text: "/task sample"})
+			tasks, readErr := a.tasks()
+			if err != context.Canceled || old.ctx.Err() == nil || len(tasks) != 0 || readErr != nil || replies != 0 || a.qqStatus().Status != "disconnected" {
+				t.Fatalf("取消=%t 任务=%d 回复=%d 读取异常=%t", old.ctx.Err() != nil, len(tasks), replies, readErr != nil)
+			}
+		})
+	}
+}
+
+func TestQQBindingScopesReceipts(t *testing.T) {
+	a := testApp(t)
+	seedQQSession(t, a)
+	s := a.qq.session
+	s.Seen = []string{"first-id"}
+	if err := a.saveQQ(s); err != nil {
+		t.Fatal(err)
+	}
+	a.RefreshQQBinding()
+	if len(a.qq.session.Seen) != 1 {
+		t.Fatal("同一绑定丢失去重状态")
+	}
+	saveQQTestBinding(t, a.DB, "second")
+	other, err := a.loadQQSession()
+	if err != nil || len(other.Seen) != 0 || other.Config.OpenID != "second" {
+		t.Fatal("换绑后继承了上个身份的去重状态")
+	}
+}
+
+func TestQQSessionSecretRetention(t *testing.T) {
+	a := testApp(t)
+	seedQQSession(t, a)
+	s := a.qq.session
+	s.Disabled = true
+	s.Seen = []string{"saved"}
+	if err := a.saveQQ(s); err != nil {
+		t.Fatal(err)
+	}
+	check := func() {
+		t.Helper()
+		var raw string
+		var saved qqSession
+		if a.DB.QueryRow("SELECT value FROM prefs WHERE key='assistant.qq'").Scan(&raw) != nil || credentials.Decode(raw, &saved) != nil || !saved.Disabled || len(saved.Seen) != 1 || saved.Seen[0] != "saved" || saved.Config.OpenID != "owner" {
+			t.Fatal("停用或去重信息丢失")
+		}
+		if saved.Config.Secret != "" {
+			t.Error("保留了多余的凭据副本")
+		}
+	}
+	check()
+	if a.qq.session.Config.Secret == "" {
+		t.Fatal("运行会话凭据丢失")
+	}
+	legacy, err := credentials.Encode(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = a.DB.Exec("UPDATE prefs SET value=? WHERE key='assistant.qq'", legacy); err != nil {
+		t.Fatal(err)
+	}
+	settings := reminders.New(a.DB)
+	testutil.Request(t, settings, "/api/settings", `{"action":"disconnect","kind":"qq"}`, 200)
+	if _, err = a.DB.Exec(`CREATE TEMP TRIGGER fail_clear BEFORE UPDATE ON prefs WHEN OLD.key='assistant.qq' BEGIN SELECT RAISE(ABORT,'test'); END`); err != nil {
+		t.Fatal(err)
+	}
+	testutil.Request(t, settings, "/api/qq/assistant", `{"clear":true}`, 500)
+	if _, err = a.loadQQSession(); err != nil {
+		t.Fatal(err)
+	}
+	var kept int
+	if a.DB.QueryRow("SELECT count(*) FROM prefs WHERE key='qqAssistant'").Scan(&kept) != nil || kept != 1 {
+		t.Fatal("清除失败未回滚")
+	}
+	if _, err = a.DB.Exec("DROP TRIGGER fail_clear"); err != nil {
+		t.Fatal(err)
+	}
+	testutil.Request(t, settings, "/api/qq/assistant", `{"clear":true}`, 200)
+	check()
+	var n int
+	if a.DB.QueryRow("SELECT count(*) FROM prefs WHERE key='qqAssistant'").Scan(&n) != nil || n != 0 {
+		t.Fatal("主配置仍存在")
 	}
 }

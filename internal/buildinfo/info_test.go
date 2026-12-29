@@ -45,3 +45,14 @@ func TestCompare(t *testing.T) {
 		}
 	}
 }
+
+func TestCompareWorktreeState(t *testing.T) {
+	modified := true
+	clean := false
+	front := Info{Version: "3", BuildID: "build", Commit: "commit", BuiltAt: "now", ResourceVersion: "assets", Dirty: &modified}
+	back := front
+	back.Dirty = &clean
+	if Compare(front, back) != "mismatch" {
+		t.Fatal("已知工作区状态矛盾，不应显示同批匹配")
+	}
+}

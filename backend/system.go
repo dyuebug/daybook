@@ -21,7 +21,11 @@ func (a *App) system(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.URL.Path {
 	case "/api/system/version":
-		webapi.Reply(w, buildinfo.Current())
+		info := buildinfo.Current()
+		if a.devResources != "" {
+			info.ResourceVersion = a.devResources
+		}
+		webapi.Reply(w, info)
 	case "/api/system/jobs":
 		webapi.Reply(w, map[string]any{"jobs": a.jobs.Snapshot()})
 	case "/api/system/status":

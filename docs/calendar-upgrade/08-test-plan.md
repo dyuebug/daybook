@@ -1,0 +1,84 @@
+# 08 · 验证基线与分阶段验收
+
+## Phase 1 实际执行
+
+所有数据库用 `t.TempDir()` 或独立的系统临时目录。浏览器与进程测试指定 `-data`、随机回环端口和临时构建输出。没有打开正式数据目录。
+
+~~~text
+go test -count=1 -timeout=180s ./backend/internal/calendar ./backend/internal/storage ./backend -run 'Calendar|DaybookBackupCLI|ConcurrentEvent|ReceiptAtomic'
+go test -count=1 -timeout=180s ./...
+go vet ./...
+go test -race -count=1 -timeout=180s ./backend/internal/calendar ./backend -run 'Calendar|ConcurrentEvent|ReceiptAtomic'
+~~~
+
+最终以上四条命令退出码均为 0。重新用 `node --test` 跑下方 Phase 0 同一组 9 个文件，53 通过、0 失败、0 跳过。首次范围查询计划测试发现系列分支用了通用计数索引，修正为限定系列部分索引后，在有无日历 ID 筛选时复核真实 SQL 的 EXPLAIN 均通过。
+
+| 验收范围 | 已执行的证据 |
+|---|---|
+| 初始化和历史库 | `backend/internal/storage/{calendar,backup_cli}_test.go`。空库共打开三次，保护已改默认、归档、偏好、日程与回执。任务 v7、v8、v9 隔离样本经停服备份、恢复、新版首次启动及再次启动。双向 EXCEPT 比较 records，核对任务截止和版本、习惯、配对、实例及外键。既有时区继承和缺行回退 Local 均覆盖 |
+| 失败恢复 | 空时区造成的种入失败回滚，修复后重试。缺表、缺列、缺索引、触发器、未来版本和版本行缺失拒绝启动。WAL 样本恢复后可读，修改日程标题会改变业务摘要。回执写入故障时不留孤立日程 |
+| 领域逻辑 | `backend/internal/calendar/{service,time,recurrence,query}_test.go`。并发同号仅一次提交，并发同版本仅一次成功。重启重放、23/25 小时、整日跳过、回拨歧义、月末/闰日、跨日重复、窗口与取消、10001 条候选拒绝及查询计划 |
+| HTTP 与投影 | `backend/calendar_http_test.go`、`backend/calendar_range_test.go`。真实路由、配对和本机权限、版本冲突、跨动作重号、超长输入、归档恢复、复制 UID、移动及定时转全天派生值清空、午夜相邻不重叠。GET 前后 total_changes 不变。旧 list、metrics、任务日历和旧 ICS 未混入原生日程。测试专用任务 reader 验证同 ID 不串源、关闭不读、去重与投影前释放连接 |
+| 运行与重启 | 分别以 `go build -o <临时输出>` 构建 `.`、`./cmd/backend` 和 `./cmd/frontend`。单程序与分离反代均实际创建并按范围回读；重启同一数据目录的服务端，原请求 replayed=true、ID 一致、详情仍在。分离版重启回读直接访问后端。另从 [05](05-api-design.md) 提取 10 段 JSON，在独立新库替换实例及动态时间和 UID，实际 HTTP 逐项核对，含第二次周重复实例与整组删除 |
+| 旧页面 | 临时 Node + Playwright 驱动无头 Edge。单程序及分离版均验证 1440×960、390×844，旧全局月历 42 格、历书、选日与议程、任务日历载入，无页面异常和 API 错误。单程序另跑 `tools/tasks-6a-smoke.cjs`，通过 4 种视图、9 档宽度、拖动、缩放、提醒时间、写后回读、同请求重试、迟到响应、触摸长按和返回 |
+
+**浏览器失败与复验。** 窄屏初次脚本误选折叠侧栏，改点可见的 `#task-calendar-switch`。旧任务专项首次在搜索后拖拽时等待排程框超时。当前版和 `c558d9b` 临时构建均复现。搜索前后从两项变为一项，旧按钮在 150 毫秒防抖重绘后脱离 DOM，手势按原逻辑取消。仅调整专项等待条件，等唯一结果为目标再开始拖动，未改产品交互或移除断言。两版对照通过，最终工作区脚本再次通过。搜索仍在重绘时立即拖动可能被取消。
+
+**未覆盖。** 未执行整套 `tools/smoke.cjs`、真实手机或 Android WebView、外网 HTTPS 部署、真实用户库、真实投递或模型。配对权限通过 Go 路由测试验证。没有对新工作区 UI、其他生产来源、十万级数据延迟或长期内存作验收。
+
+## Phase 0 实际执行
+
+仅运行不需要业务数据库的现有测试。Node 用 `node --test` 显式传入下列 9 个文件。**53 项通过，0 失败，0 跳过**。Go 两条命令均返回 ok。
+
+~~~text
+tools/almanac.test.mjs
+tools/holidays.test.mjs
+tools/countdown-dates.test.mjs
+tools/countdown-milestones.test.mjs
+tools/countdown-time-grid.test.mjs
+tools/countdown-workdays.test.mjs
+tools/tasks-calendar-grid.test.mjs
+tools/tasks-calendar-plan.test.mjs
+tools/tasks-calendar-time.test.mjs
+
+go test -count=1 -timeout=60s ./backend/internal/countdate
+go test -count=1 -timeout=60s ./backend/internal/ical -run '^(TestWrite|TestTextAndFolding|TestInvalidEvents|TestWriteErrors)$'
+~~~
+
+这组证据覆盖历表、倒数日算法、任务布局/日期/排程提案、已有 ICS 编码和错误路径。未运行完整 Go、迁移、备份 CLI、HTTP、Playwright、打包、单程序、分离、HTTPS 或真机测试。原因是本轮限定为设计审计，避免创建或修改业务数据库及启动应用。未调用真实模型、渠道或订阅。没有任何新增功能的运行证明。
+
+## 现有回归资产（以下为源码盘点）
+
+| 位置 | 保留的测试意义 |
+|---|---|
+| `backend/internal/tasks/calendar_test.go:44,88,140,165`、workspace_test.go、repeat_restore_test.go、`tools/tasks-6a-smoke.cjs`、tasks-6b-smoke.cjs | 范围、预览只读、大范围查询计划、系列生命周期、拖动和既有任务写入。已跑的 JS 单测不能代替这些测试 |
+| `backend/routes_test.go:55,87,107,160`、`backend/internal/ical/feed_tasks_test.go:26`、`feed_countdown_test.go:12`、`cmd/frontend/main_test.go:41–54` | 旧订阅、跨批、归档、配对和管理限制、分离转发 |
+| `backend/internal/storage/{tasks,habit_health,habit_achievements,backup_cli}_test.go` | 旧库、连续版本、首次回填、事务回滚、备份及恢复。随任务 v10 更新未来版本拒绝断言 |
+| `backend/internal/tasks/{habit_audit,habit_health_projection,focus,insight_focus}_test.go`、`backend/internal/records/health_summary_test.go`、`tools/{habit-home,habit-mobile,health-integration,tasks-focus}-smoke.cjs` | 原域目标和联动、时区、移动输入、真实专注。增加通过日历使用同一业务服务的组合测试 |
+| `tools/smoke.cjs:73–78,621–641,718–722`、`tools/countdown-smoke.cjs:258–263`、`tools/ledger-smoke.cjs:104–107` | 月历、历书、日期跳转、新增、手机、倒数日和收入编辑。账本改为默认关闭后先断言无数据，再打开图层完成原编辑路径 |
+| `backend/internal/reminders/scheduler_test.go:27,71,108,142`、`backend/internal/assistant/draft_test.go`、`tools/{draft,knowledge-journal,knowledge-save,knowledge-recovery}-smoke.cjs` | 原提醒重试与公平性、草稿预览/确认、知识库每日记录、冲突和恢复 |
+
+## 拟新增测试与阶段通过条件
+
+每阶段先保存最小失败样例，实施后跑本阶段及受影响的旧测试，保留命令、退出状态、输入规模和未覆盖项。后端使用 Go 表驱动测试、临时 SQLite 目录、可控时钟、模拟发送器/模型。浏览器按现有 tools 脚本使用随机回环端口、全新配置和隔离数据。禁止使用默认 data 目录、真实令牌、用户记录和外部通知接收人。
+
+| 阶段 | 新测试入口（候选） | 最低通过条件 |
+|---|---|---|
+| P0 | 文档与路径校验、上述纯逻辑测试 | 十份文档齐全，现状可追溯，规划与已完成分开，无生产代码及数据库写入 |
+| P1 | `backend/internal/storage/calendar_test.go`、`backend/internal/calendar/service_test.go`、`backend/calendar_range_test.go` | 空库、历史 v7/8/9、重复启动、异常版本、故障回滚、旧数据逐项回读、停服备份恢复和外键检查。日历创建/编辑/默认保护/归档恢复，事件创建编辑复制删除、全天和跨天、相邻边界不误命中。两客户端 409、同号重试和同号异体。共享越权失败，同 ID 不串源 |
+| P2 | `tools/calendar-range.test.mjs`、`tools/calendar-workspace-smoke.cjs` | 六类视图和三/四日共用，前后周期、今天、闰月月末、年份边界、密集条目展开、图层、长标题、键盘、深链刷新与返回。年接口不含正文。延迟旧响应、连翻、离开与并发刷新不污染新 DOM |
+| P3 | `backend/internal/calendar/recurrence_test.go`、`tools/calendar-gestures-smoke.cjs` | 月末、闰日、跨年、间隔、指定星期、次数/截止、23/25 小时日、回拨歧义、跨区显示、跨午夜分段。例外从窗口外移入和反向移出、取消、系列拆分及失败回滚。拖建、改期、拉伸、跨列、滚动、取消、冲突仍可保存。核对真实回读及 POST 次数 |
+| P4 | `backend/internal/tasks/time_blocks_test.go`、`tools/calendar-task-smoke.cjs` | 有截止无块仍在待安排。清单/搜索/优先级可筛。两工作区设置、缩放、取消同一执行块，原 due、records、提醒和状态未变。重放、旧版本、跨实例、撤销边界、子任务、完成与恢复、虚拟项禁写和后继去重。备份 CLI 接受 v10 且拒绝更新未知版 |
+| P5 | `backend/calendar_activity_test.go`、`tools/calendar-activity-smoke.cjs` | 个人时区昨日、未来计划、跨周目标、暂停跳过、关联健康只写一次、离线待同步及重放。饮水聚合、体重最后一笔、用药和无起点运动不虚构时段。专注跨午夜/暂停/丢弃与 insights 一致，日历 GET 不结算。倒数日对照 Go/JS，含农历、工作日、跨月、归档与里程碑 |
+| P6 | `backend/calendar_sources_test.go`、`tools/calendar-relations-smoke.cjs` | 关闭层无查询、无敏感字段，Ready=false 不迁移，账本独立跨日。重复 GET 不改计划、交易、分录、运行记录。验证会议备忘录与文档关联、创建任务、草稿离开、版本冲突无覆盖请求、换库/回收站失效及解除无级联 |
+| P7 | `backend/internal/{reminders/calendar,ical/events,calendar/analysis}_test.go`、`tools/calendar-exchange-smoke.cjs` | 多渠道、多提前量、全天、例外、改期、重启去重、授权撤销、失败退避、过期和无渠道。旧订阅内容不扩张，新凭据隔离、撤销和隐私。ICS 往返、重复文件、未知规则、孤立例外、预览无写和确认回滚。搜索定位、分页、相邻时段、并集、冲突与空档口径 |
+| P8 | `tools/calendar-mobile-smoke.cjs` 及原完整回归 | 桌面/手机尺寸、横竖、触摸与滚动、长按、键盘、焦点、安全区、返回、未保存离开、网络中断、请求取消、实例切换。单程序及分离版分别验证本机、HTTPS 配对/撤销和订阅。真机不可用时单列未验 |
+| P9 | `backend/internal/assistant/calendar_draft_test.go`、`tools/calendar-ai-smoke.cjs` | 固定当前日期验证需求中的六类意图。mock 捕获最小模型请求，禁发未授权字段。错误 JSON、歧义、重配、取消、跨实例、越权、过期预览均无写入。确认只执行选择项，重复确认无重复行，无模型基础流程通过。再跑完整回归 |
+
+## 失败路径与性能记录
+
+1. 用独立观察连接在写事务结束后核对行数、版本、关联、请求回执与实际字段。拦截“已提交但响应丢失”，比较重试的请求号和请求体，重启回读只有一条。另拦截写成功后的 GET，必须仅刷新，不能第二次保存。
+2. 给 event、task、note、交易等构造相同数值编号，检查按钮目标和实际出站路径。构造标题、地点及搜索文本的 HTML 特殊字符和长 Unicode，验证没有插入可执行节点、任意样式或导航。
+3. 建议按 1 千、1 万、10 万历史条目分档，另设高密度一周、大量长系列和极端重叠。记录窗口、启用层、SQL 次数、EXPLAIN QUERY PLAN、等待、返回字节、冷/热 p50/p95、布局时间和峰值内存。比较 1/7/42 天及年密度。SQL 不应随显示天数逐日增长，手势移动中无写请求。数字是待测规模，无实测性能承诺。
+4. 反复挂载/销毁、延迟请求、跨午夜和切换隐私层，观察活动计时器、监听器与未决请求回落。月历与新旧任务日历分别核对。实机、外部订阅客户端、外部投递与真实模型效果必须单列证据。
+5. 每阶段先跑定向测试再执行相关包与前端回归。发布前运行 `go test -count=1 ./...`、`go vet ./...`、可用环境的 race 测试、Node 测试和 Playwright。按仓库现有构建入口在隔离输出目录生成三个程序，避免覆盖本地可执行文件。保留脱敏日志、请求断言、截图和重启回读，不凭 toast 判定。

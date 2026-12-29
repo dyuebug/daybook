@@ -133,6 +133,11 @@ module.exports = async function planning(browser,url) {
     await p.click(button('queue'))
     await p.fill('.tc-backlog input','待排期专项')
     const from = '.tc-queue [data-cal-key="'+queue.id+'"]'
+    // 搜索防抖结束才开始拖动，避免结果重绘时替换正在捕获指针的旧按钮。
+    await p.waitForFunction(id=>{
+      const rows = document.querySelectorAll('.tc-queue [data-cal-key]')
+      return rows.length===1 && rows[0].dataset.calKey===id
+    },String(queue.id))
     await scroll()
     await drag(from,11*60)
     assert.equal(await field('startTime').inputValue(),'11:00')

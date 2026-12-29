@@ -56,6 +56,10 @@ func (a *App) routes() http.Handler {
 }
 
 func (a *App) api(w http.ResponseWriter, r *http.Request) {
+	if strings.HasPrefix(r.URL.Path, "/api/calendar/") {
+		a.calendarHTTP(w, r)
+		return
+	}
 	if r.URL.Path == "/api/tasks/ai" {
 		var provider tasks.AIProvider
 		if a.local && a.assistant != nil {

@@ -250,6 +250,9 @@ func Open(path string) (*sql.DB, error) {
 	if err == nil {
 		err = initKnowledge(db)
 	}
+	if err == nil {
+		err = initCalendar(db)
+	}
 	if err != nil {
 		db.Close()
 		return nil, err

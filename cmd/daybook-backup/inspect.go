@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 
+	"daybook/internal/calendarschema"
+
 	_ "modernc.org/sqlite"
 )
 
@@ -104,6 +106,27 @@ func businessDigest(db *sql.DB, version int) (string, error) {
 		queries = append(queries,
 			`SELECT json_array(record_id,code,earned_date,active,read_at) FROM habit_achievements ORDER BY id`,
 			`SELECT json_array(record_id,date,read_at) FROM habit_pending_reads ORDER BY record_id,date`)
+	}
+	// 无日历的历史库保留原查询次序与摘要，兼容原有清单。
+	calendarVersion, err := calendarschema.Version(db)
+	if err != nil {
+		return "", err
+	}
+	if calendarVersion != 0 {
+		if err = calendarschema.Validate(db); err != nil {
+			return "", err
+		}
+		queries = append(queries,
+			`SELECT json_array(version,applied_at) FROM calendar_migrations ORDER BY version`,
+			`SELECT json_array(id,name,color,description,sort_order,archived_at,version,created_at,updated_at)
+			 FROM calendars ORDER BY id`,
+			`SELECT json_array(id,default_calendar_id,timezone,work_week,work_start,work_end,default_minutes,version)
+			 FROM calendar_preferences ORDER BY id`,
+			`SELECT json_array(id,uid,calendar_id,title,description,location,color,busy,all_day,start_date,end_date,
+			 start_time,end_time,tzid,start_offset,end_offset,start_at,end_at,rule,version,created_at,updated_at,deleted_at)
+			 FROM calendar_events ORDER BY id`,
+			`SELECT json_array(instance,request_id,operation,fingerprint,result_id,result_version,receipt,created_at)
+			 FROM calendar_requests ORDER BY instance,request_id`)
 	}
 	h := sha256.New()
 	for i, query := range queries {

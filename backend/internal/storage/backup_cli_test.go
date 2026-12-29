@@ -3,6 +3,7 @@ package storage
 import (
 	"bytes"
 	"database/sql"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -29,7 +30,7 @@ func backupWALFixture(t *testing.T, dir string) {
         INSERT INTO habit_achievements(record_id,code,rule_version,name,condition,earned_date,created_at,read_at)
            VALUES(42,'first',1,'首次打卡','第一次','2025-12-31',42,54);
         INSERT INTO habit_pending_reads VALUES(42,'2025-12-31',60);
-        UPDATE prefs SET value='fixture-private-pair-value' WHERE key='pair';`)
+        UPDATE prefs SET value='fixture-private-pair-value' WHERE key='pair';`+calendarFixture)
 	// 特意不关闭连接，进程退出后保留 WAL。
 }
 
@@ -110,6 +111,9 @@ func TestDaybookBackupCLI(t *testing.T) {
 			t.Fatal(err)
 		}
 		taskCount(t, db, "SELECT count(*) FROM task_migrations", 9)
+		taskCount(t, db, "SELECT count(*) FROM calendar_migrations", 1)
+		taskCount(t, db, "SELECT count(*) FROM calendar_events WHERE uid='fixture-uid' AND title='fixture-private-event' AND end_date='2024-03-02'", 1)
+		taskCount(t, db, "SELECT count(*) FROM calendar_requests WHERE request_id='fixture-command' AND result_id=1 AND result_version=1", 1)
 		taskCount(t, db, "SELECT count(*) FROM habit_events WHERE record_id=42 AND amount=1000", 1)
 		taskCount(t, db, "SELECT count(*) FROM records r JOIN health_details d ON d.record_id=r.id WHERE d.metric='water' AND r.amount=250", 1)
 		taskCount(t, db, "SELECT count(*) FROM habit_achievements WHERE record_id=42 AND read_at=54", 1)
@@ -128,6 +132,30 @@ func TestDaybookBackupCLI(t *testing.T) {
 	original := read(manifest)
 	if bytes.Contains(original, []byte("fixture-private")) {
 		t.Fatal("明文信息进入清单")
+	}
+	// 在恢复目录中仅修改事件标题，验证日历内容也计入业务摘要。
+	digest := func(dir string) string {
+		t.Helper()
+		run("", "create", "-data", dst, "-backup", dir)
+		var manifest struct {
+			Database struct{ SummarySHA256 string }
+		}
+		if err := json.Unmarshal(read(filepath.Join(dir, "manifest.json")), &manifest); err != nil || manifest.Database.SummarySHA256 == "" {
+			t.Fatalf("备份摘要缺失: %v", err)
+		}
+		return manifest.Database.SummarySHA256
+	}
+	prior := digest(filepath.Join(root, "日程变更前"))
+	changed, err := sql.Open("sqlite", filepath.Join(dst, "daybook.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	taskSQL(t, changed, "UPDATE calendar_events SET title='另一条标题' WHERE uid='fixture-uid'")
+	if err := changed.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if digest(filepath.Join(root, "日程变更后")) == prior {
+		t.Fatal("日程标题未纳入业务摘要")
 	}
 	tampered := bytes.Replace(original, []byte("assets/附件.bin"), []byte("../escaped.bin"), 1)
 	write(manifest, tampered)
@@ -149,6 +177,9 @@ func TestDaybookBackupCLI(t *testing.T) {
 	for _, tc := range []struct{ sql, reason string }{
 		{"DELETE FROM task_migrations WHERE version=5", "迁移序列"},
 		{"INSERT INTO task_migrations VALUES(10,1)", "迁移序列"},
+		{"INSERT INTO calendar_migrations VALUES(2,1)", "日历数据库版本"},
+		{"DROP TABLE calendar_migrations", "日历数据库版本"},
+		{"DROP INDEX calendar_events_start", "日历数据库结构"},
 		{"PRAGMA foreign_keys=off; INSERT INTO habit_entries(record_id,date,amount) VALUES(990,'2025-10-01',1)", "外键校验失败"},
 	} {
 		broken := t.TempDir()
@@ -162,7 +193,7 @@ func TestDaybookBackupCLI(t *testing.T) {
 		}
 		run(tc.reason, "create", "-data", broken, "-backup", rejected)
 	}
-	for _, version := range []int{7, 8} {
+	for _, version := range []int{7, 8, 9} {
 		old := t.TempDir()
 		snapshot, restored := filepath.Join(old, "archive"), filepath.Join(old, "restored")
 		original := t.TempDir()
@@ -175,9 +206,19 @@ func TestDaybookBackupCLI(t *testing.T) {
 			INSERT INTO task_migrations VALUES(1,1),(2,2),(3,3),(4,4),(5,5),(6,6),(7,7);
 			INSERT INTO prefs VALUES('pair','fixture-private');
 			INSERT INTO records VALUES(91,'habit','阅读','2024-02-29','','说明','',0,0,0,0,0,42);
-			INSERT INTO habit_entries(record_id,date,amount,note) VALUES(91,'2024-02-29',1000,'原备注');`)
-		if version == 8 {
+			INSERT INTO habit_entries(record_id,date,amount,note) VALUES(91,'2024-02-29',1000,'原备注');
+			INSERT INTO records VALUES(92,'task','原任务','2024-02-29','09:30','详情','',0,0,0,0,1,43);
+			UPDATE task_meta SET version=4 WHERE record_id=92;
+			UPDATE prefs SET value='Asia/Shanghai' WHERE key='tasks.timezone';
+			CREATE TABLE expected_records AS SELECT * FROM records;`)
+		instance := Pref(db, "tasks.instance")
+		if version >= 8 {
 			taskSQL(t, db, taskHabitHealth+"INSERT INTO task_migrations VALUES(8,8);")
+		}
+		if version >= 9 {
+			taskSQL(t, db, taskHabitAchievements+"INSERT INTO task_migrations VALUES(9,9);")
+			// 旧任务服务允许没有时区偏好，此时按 Local 解释。
+			taskSQL(t, db, "DELETE FROM prefs WHERE key='tasks.timezone'")
 		}
 		if err = db.Close(); err != nil {
 			t.Fatal(err)
@@ -189,9 +230,39 @@ func TestDaybookBackupCLI(t *testing.T) {
 			t.Fatal(err)
 		}
 		taskCount(t, db, "SELECT count(*) FROM task_migrations", version)
+		taskCount(t, db, "SELECT count(*) FROM sqlite_schema WHERE name GLOB 'calendar*'", 0)
 		taskCount(t, db, "SELECT count(*) FROM habit_entries WHERE record_id=91 AND amount=1000 AND note='原备注'", 1)
 		if err = db.Close(); err != nil {
 			t.Fatal(err)
+		}
+		// 备份恢复不迁移。首次运行新程序才升级，随后重启仍保留实例和旧数据。
+		for range 2 {
+			db, err = Open(filepath.Join(restored, "daybook.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { db.Close() })
+			taskCount(t, db, "SELECT count(*) FROM task_migrations", 9)
+			taskCount(t, db, "SELECT count(*) FROM calendar_migrations", 1)
+			taskCount(t, db, "SELECT count(*) FROM calendars", 1)
+			if version == 9 {
+				taskCount(t, db, "SELECT count(*) FROM prefs WHERE key='tasks.timezone'", 0)
+				taskCount(t, db, "SELECT count(*) FROM calendar_preferences WHERE timezone='Local'", 1)
+			} else {
+				taskCount(t, db, "SELECT count(*) FROM calendar_preferences WHERE timezone='Asia/Shanghai'", 1)
+			}
+			taskCount(t, db, "SELECT count(*) FROM calendar_events", 0)
+			taskCount(t, db, "SELECT count(*) FROM (SELECT * FROM expected_records EXCEPT SELECT * FROM records)", 0)
+			taskCount(t, db, "SELECT count(*) FROM (SELECT * FROM records EXCEPT SELECT * FROM expected_records)", 0)
+			taskCount(t, db, "SELECT count(*) FROM task_meta WHERE record_id=92 AND due_time='09:30' AND version=4", 1)
+			taskCount(t, db, "SELECT count(*) FROM habit_entries WHERE record_id=91 AND amount=1000 AND note='原备注'", 1)
+			taskCount(t, db, "SELECT count(*) FROM pragma_foreign_key_check", 0)
+			if Pref(db, "tasks.instance") != instance || Pref(db, "pair") != "fixture-private" {
+				t.Fatal("旧库实例或配对配置被覆盖")
+			}
+			if err = db.Close(); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 }

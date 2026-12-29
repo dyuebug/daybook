@@ -121,7 +121,7 @@ module.exports = async function taskSmoke(browser, url) {
       await saving
       await quick.fill('下一条快速输入')
       release()
-      await page.getByText('快速新增' + title, { exact: true }).waitFor()
+      await page.locator('.panel-task .row.task').getByText('快速新增' + title, { exact: true }).waitFor()
       assert.equal(await quick.inputValue(), '下一条快速输入')
       await workspace(page, api, widths, touch, title)
       assert.deepEqual(errors, [])

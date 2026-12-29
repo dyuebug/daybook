@@ -4,6 +4,23 @@ import { requestId } from './drafts.js'
 
 // 定时器只检查服务器已投递的站内消息。离开页面后由 Go 调度器继续处理。
 let started, timer, reading, again, target, workspace, banner, current, instance
+// 首页订阅既有轮询。只保留计数，不缓存任务或用药正文。
+let unreadState
+function reportUnread(value) {
+  unreadState = value
+  window.dispatchEvent(new Event('daybook:unread'))
+}
+export function watchUnread(callback, signal) {
+  const notify = () => callback(unreadState)
+  window.addEventListener('daybook:unread', notify, { signal })
+  notify()
+}
+globalThis.addEventListener?.('daybook:unpair', () => reportUnread(undefined))
+export function openInbox(id) {
+  if (!id || id !== instance) return
+  target = { instance:id, inbox:true }
+  location.hash = 'task'
+}
 const seen = new Set()
 const settings = new Map()
 const key = 'daybook.taskNotices.'
@@ -56,6 +73,7 @@ function announce(data) {
   // 主页也会轮询。先校验实例，再更新横幅、系统通知和去重记录。
   const owner = workspace?.instance()
   if (!data.instance || (instance && data.instance !== instance) || (owner && data.instance !== owner)) {
+    reportUnread({ failed:true })
     clearBanner()
     workspace?.failed({status:409,message:'数据已切换，请重新加载页面'})
     return
@@ -74,6 +92,7 @@ function announce(data) {
   }
   if (extra.length) data.items = [...extra,...data.items].sort((a,b)=>(b.sentAt || 0)-(a.sentAt || 0))
   const items = data.items.filter(unread)
+  reportUnread({ instance, count:items.length })
   workspace?.update(data)
   const next = items[0]
   if (!next) {
@@ -118,6 +137,7 @@ async function poll() {
   } catch (err) {
     if (again) return
     if (err.message === 'PAIR') clearBanner()
+    reportUnread({ failed:true })
     workspace?.failed(err)
   } finally {
     clearTimeout(stop)
@@ -138,6 +158,7 @@ export function startNotices() {
   if (started) {
     clearBanner()
     instance = null
+    reportUnread(undefined)
     return poll()
   }
   started = true
@@ -334,6 +355,6 @@ export function bindNotices(root,{store,signal,layer,openTask:showTask,toast}) {
     if (!target) return
     const to = target
     target = null
-    queueMicrotask(() => { if (!signal.aborted) local.open(to) })
+    queueMicrotask(() => { if (!signal.aborted && to.instance === model.instance) to.inbox ? entry.click() : local.open(to) })
   }}
 }

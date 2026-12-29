@@ -116,7 +116,21 @@ button:disabled { cursor: not-allowed; }
   --tint: color-mix(in srgb, var(--accent, var(--green)) 12%, var(--paper));
 }
 .progress i { background: var(--info); }
+@media (forced-colors: none) {
+  :is(.home-progress,.metric-info) progress {
+    --fill: var(--green);
+    appearance: none;
+    border: none;
+    background: var(--line);
+    overflow: hidden;
+    border-radius: var(--radius);
+  }
+  :is(.home-progress,.metric-info) progress::-webkit-progress-bar { background: transparent; }
+  :is(.home-progress,.metric-info) progress::-webkit-progress-value { background: var(--fill); }
+  :is(.home-progress,.metric-info) progress::-moz-progress-bar { background: var(--fill); }
+}
 .metric-info progress {
+  --fill: var(--info);
   display: block;
   width: 100%;
   max-width: 175px;

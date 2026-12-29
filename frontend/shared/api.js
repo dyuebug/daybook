@@ -1,3 +1,5 @@
+import { s } from './state.js'
+
 let token = ''
 // 绑定页面第一次读取的知识库实例。旧标签页不能自动切换到恢复后的实例。
 let knowledgeInstance = ''
@@ -8,6 +10,7 @@ export const knowledgeScope = () => knowledgeOwner
 function forgetKnowledge() {
   sessionVersion++
   knowledgeOwner = undefined
+  globalThis.dispatchEvent?.(new Event('daybook:knowledge-invalid'))
 }
 
 // 其他标签页断开或更换配对时，立即锁定旧会话，保留未同步的 IndexedDB 草稿。
@@ -33,6 +36,7 @@ function needsKnowledge(path,body) {
 function request(path, body, { pair, signal } = {}) {
   const multipart = body instanceof FormData
   const headers = { 'X-Daybook': '1' }
+  if (s.page === 'home' && s.instance && path !== 'info') headers['X-Daybook-Instance'] = s.instance
   if (knowledgeInstance && needsKnowledge(path,body)) headers['X-KB-Instance'] = knowledgeInstance
   if (!multipart) headers['Content-Type'] = 'application/json'
   if (pair) headers.Authorization = 'Bearer ' + pair

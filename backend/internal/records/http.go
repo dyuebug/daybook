@@ -30,6 +30,14 @@ func ServeWithAccess(db *sql.DB, local bool, w http.ResponseWriter, r *http.Requ
 	case "GET /api/health", "POST /api/health":
 		result, err = healthHTTP(db, local, w, r)
 	case "GET /api/list":
+		if q.Get("view") == "home" {
+			var tx *sql.Tx
+			if tx, err = db.BeginTx(r.Context(), nil); err == nil {
+				defer tx.Rollback()
+				result, err = CalendarDay(tx, q.Get("day"), []string{"task", "habit", "health", "note"})
+			}
+			break
+		}
 		f := Filter{Day: q.Get("day"), Kind: q.Get("kind"), Search: q.Get("q")}
 		if q.Has("offset") {
 			if f.Offset, err = strconv.Atoi(q.Get("offset")); err != nil {
@@ -65,10 +73,26 @@ func ServeWithAccess(db *sql.DB, local bool, w http.ResponseWriter, r *http.Requ
 	case "GET /api/metrics":
 		result, err = Metrics(db, q.Get("from"), q.Get("to"))
 	case "GET /api/ledger":
-		result, err = Summary(db, q.Get("from"), q.Get("to"))
+		if q.Get("view") == "home" {
+			if !finance.Ready(db) {
+				webapi.Reply(w, map[string]bool{"ready": false})
+				return
+			}
+			privacy, precision := finance.DisplaySettings(db)
+			out := map[string]any{"ready": true, "privacy": privacy, "precision": precision}
+			if !privacy && q.Get("mask") != "1" {
+				var totals LedgerSummary
+				totals, err = Summary(db, q.Get("day"), q.Get("day"))
+				out["expense"], out["income"] = totals.Expense, totals.Income
+			}
+			result = out
+		} else {
+			result, err = Summary(db, q.Get("from"), q.Get("to"))
+		}
 	case "POST /api/save":
 		var p struct {
 			Record
+			Instance     string  `json:"instance"`
 			HabitVersion *int64  `json:"habitVersion"`
 			Tag          *string `json:"tag"`
 			Version      *int64  `json:"version"`
@@ -100,7 +124,11 @@ func ServeWithAccess(db *sql.DB, local bool, w http.ResponseWriter, r *http.Requ
 				}
 				rec.Version = *p.Version
 			}
-			err = save(db, &rec, p.Tag == nil)
+			if p.Instance != "" || rec.Kind == "task" && rec.RequestID != "" {
+				err = saveQuickTask(db, &rec, p.Instance)
+			} else {
+				err = save(db, &rec, p.Tag == nil)
+			}
 			result = rec
 		}
 	case "POST /api/check":

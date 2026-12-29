@@ -15,6 +15,17 @@ window.addEventListener('daybook:unpair', () => {
   positions.clear()
 })
 
+// 仅在当前标签页记录所点击的日程，不将原件链接、日期或内容写入浏览器历史。
+export function rememberHomeEntry(entry, day) {
+  if (!visible || visible.hash !== location.hash) return
+  // 重复访问同一 Hash 可能产生没有状态的新历史项，不覆盖上一项的位置。
+  if (positions.get(history.state?.daybookPosition) !== visible) {
+    showPosition({page:'home', instance:visible.instance, offset:visible.offset})
+  }
+  capture()
+  visible.homeEntry = { day, href:entry.hash, top:entry.getBoundingClientRect().top }
+}
+
 export function enterPosition(state) {
   visible = undefined
   if (!sharedPages.has(state.page)) return

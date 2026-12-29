@@ -222,10 +222,38 @@ func focusHistory(tx *sql.Tx, now time.Time, instance string, history bool, offs
 	return out, rows.Err()
 }
 
+type focusSnapshot struct {
+	focusState
+	Instance string `json:"instance"`
+	Now      int64  `json:"now"`
+}
+
+// 首页只读快照不结算到期会话，也不查询专注历史和备注列表。
+func peekFocus(db *sql.DB, expected string, now time.Time) (focusSnapshot, error) {
+	return transaction(db, func(tx *sql.Tx) (focusSnapshot, error) {
+		instance, err := instanceID(tx)
+		if err != nil {
+			return focusSnapshot{}, err
+		}
+		if expected != instance {
+			return focusSnapshot{}, ErrConflict
+		}
+		state, err := readFocus(tx)
+		return focusSnapshot{focusState: state, Instance: instance, Now: now.Unix()}, err
+	})
+}
+
 func focusHTTP(db *sql.DB, w http.ResponseWriter, r *http.Request, now time.Time) (any, error) {
 	q, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil {
 		return nil, ErrInvalid
+	}
+	if q.Has("peek") {
+		if (r.Method != http.MethodGet && r.Method != http.MethodHead) || len(q) != 2 ||
+			len(q["peek"]) != 1 || q.Get("peek") != "1" || len(q["instance"]) != 1 || q.Get("instance") == "" {
+			return nil, ErrInvalid
+		}
+		return peekFocus(db, q.Get("instance"), now)
 	}
 	for key, values := range q {
 		if len(values) != 1 || (key != "instance" && key != "taskId" && key != "history" && key != "offset") {

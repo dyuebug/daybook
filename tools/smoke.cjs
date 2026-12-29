@@ -600,7 +600,8 @@ async function main() {
     }
     await click('mark:3')
     await page.locator('.done.task').waitFor()
-    assert.equal(await page.locator('.panel-task em').innerText(), '1 / 3')
+    assert.equal(await page.locator('.panel-task .home-progress span').innerText(), '已完成 1 / 3')
+    assert.deepEqual(await page.locator('.panel-task progress').evaluate(el => [el.value, el.max]), [1, 3])
     await click('template:0')
     assert.equal(await page.inputValue('#editor [name=title]'), '阅读 30 分钟')
     await page.keyboard.press('Escape')

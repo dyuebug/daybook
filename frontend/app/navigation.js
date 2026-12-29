@@ -3,10 +3,10 @@ import { readScope } from '../shared/async.js'
 import { add, date, monthStart } from '../shared/dates.js'
 import { isHabitReport, meta, pageSize, s, selectDay } from '../shared/state.js'
 import { $ } from '../shared/ui.js'
-import { home } from '../pages/home/overview.js'
+import { loadDay } from '../pages/home/cards.js'
+import { home, mountHome } from '../pages/home/overview.js'
 import { countEvents } from '../pages/countdown/api.js'
-import { calendarCounts, selectEvents, localDay } from '../pages/countdown/dates.js'
-import { todayReminders } from '../pages/countdown/milestones.js'
+import { calendarCounts } from '../pages/countdown/dates.js'
 import { list } from '../pages/records/list.js'
 import { notebook } from '../pages/notebook/notebook.js'
 import { stats } from '../pages/stats/statistics.js'
@@ -32,6 +32,13 @@ let workspace, calendarRoute
 // 快速输入只在当前标签页内暂存。跨日、跨实例不能把旧标题提交给新记录。
 const quickDrafts = new Map()
 window.addEventListener('daybook:unpair', () => {
+  if (pageReads.home) {
+    pageReads.home.abort()
+    // 配对失效后不保留旧业务卡片，待办输入仍留在原表单以便复制。
+    for (const el of document.querySelectorAll('[data-home-card] .home-content, .home-head .summary')) {
+      el.textContent = '连接已失效，请重新配对。'
+    }
+  }
   quickDrafts.clear()
   // 保持当前 DOM 可复制，但不再把失效会话的表单转交给下一次挂载。
   pageReads.quick = undefined
@@ -205,17 +212,35 @@ async function renderPage({ signal, current }, offset = s.offset) {
     rows = day.filter(r => r.kind !== 'count').concat(projected.rows)
     view = () => calendar(summary.filter(m => m.kind !== 'count').concat(projected.metrics), start)
   } else if (page === 'home') {
-    const [day, events] = await Promise.all([records(s.day, '', 0, '', signal), countEvents(signal)]).catch(err => {
-      // 切日失败时旧首页仍在显示，后续操作使用可见的日期。晚到失败不能回滚新页面。
-      const quick = pageReads.quick
-      if (current() && quick?.form.isConnected && quick.instance === s.instance) selectDay(quick.day)
-      throw err
-    })
-    const today = localDay()
-    const upcoming = selectEvents(events, {}, today)
-    const due = todayReminders(upcoming, today)
-    rows = day
-    view = () => home(upcoming, due.length)
+    const owner = pageReads
+    const day = s.day, instance = s.instance
+    if (owner.rendered && owner.quick?.instance !== instance) {
+      owner.home?.abort()
+      owner.quick = undefined
+      quickDrafts.clear()
+      owner.rendered = false
+    }
+    let failed = false
+    try {
+      rows = await loadDay(day,signal)
+    } catch (err) {
+      if (!current() || err.message === 'PAIR') throw err
+      if (owner.rendered) {
+        // 切日失败保持旧日期和原稿，给保存调用者保留“已写入但刷新失败”语义。
+        selectDay(owner.quick.day)
+        owner.home?.retry()
+        throw err
+      }
+      failed = true
+    }
+    if (day !== s.day || instance !== s.instance) return
+    if (owner.rendered && document.querySelector('#modal[open] :is(#hp-date,#hp-picker,#home-layout)')) {
+      owner.home?.defer()
+      return
+    }
+    owner.home?.abort()
+    owner.homeFailed = failed
+    view = () => home(failed)
   } else if (page === 'stats') {
     const summary = await metrics(add(s.today, 1 - s.span), s.today, signal)
     view = () => stats(summary)
@@ -287,6 +312,7 @@ async function renderPage({ signal, current }, offset = s.offset) {
     } else {
       pageReads.quick = { day: s.day, instance: s.instance, form: $('#quick') }
     }
+    pageReads.home = mountHome($('#view'), render, pageReads.homeFailed, pageReads.position?.homeEntry)
   }
   if (page === 'settings') {
     // 同页后台刷新与保存回执都可能晚于用户下一次输入。沿用原表单和提交锁。
@@ -440,6 +466,7 @@ export async function navigate(page, connectionDraft = false) {
     $('#view').innerHTML = '<section class="empty" role="status">正在读取账本…</section>'
   }
   for (const scope of [pageReads.view, pageReads.info, pageReads.alerts, pageReads.countEditor]) scope.cancel()
+  pageReads.home?.abort()
   keepQuickDraft(pageReads.quick)
   pageReads = createPage()
   pageReads.route = route
@@ -449,6 +476,8 @@ export async function navigate(page, connectionDraft = false) {
   if (validDay(ledgerDay)) {
     setLedgerFilters({from:ledgerDay,to:ledgerDay})
     selectDay(ledgerDay)
+  } else if (s.page === 'home' && validDay(pageReads.position?.homeEntry?.day)) {
+    selectDay(pageReads.position.homeEntry.day)
   } else if (!withinBook) selectDay(s.today)
   window.scrollTo(0, 0)
   return render()

@@ -10,11 +10,25 @@ export const validDay = day => typeof day === 'string' && /^\d{4}-\d\d-\d\d$/.te
 
 export function routeFor(path, saved, today) {
   const [,mode,day,...extra] = path.split('/')
+  if (extra.length === 4 && extra[0] === 'event' && mode === 'day' && validDay(day)) {
+    const [, instance, id, occurrence] = extra
+    if (/^[0-9a-f]{32}$/.test(instance) && /^[1-9]\d{0,18}$/.test(id) &&
+        (id.length < 19 || id <= '9223372036854775807') && (occurrence === 'single' || validDay(occurrence))) {
+      return { mode, day, eventRef: { instance, key: 'event:' + id + ':' + occurrence } }
+    }
+  }
   if (extra.length === 2 && extra[0] === 'task' && /^[1-9]\d*$/.test(extra[1]) &&
       Number.isSafeInteger(+extra[1]) && mode === 'day' && validDay(day))
     return {mode,day,taskId:+extra[1]}
   if (!extra.length && Object.hasOwn(modes,mode) && validDay(day)) return {mode,day}
   return {mode:Object.hasOwn(modes,saved?.mode) ? saved.mode : 'month',day:validDay(saved?.day) ? saved.day : today}
+}
+
+// 日程深链接只允许打开当前日视图已返回且可见的实例，不用 URL 直接查询日程详情。
+export function visibleEvent(model, ref) {
+  if (ref.instance !== model.instance) return
+  const item = model.itemsByKey.get(ref.key)
+  if (item?.source === 'event' && item.capabilities?.view && !model.hidden.includes(item.calendarId)) return item
 }
 
 export function viewDays(mode, day) {

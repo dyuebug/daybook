@@ -21,7 +21,7 @@ import { calendarEditor } from './editor.js'
 import { calendarGestures } from './gestures.js'
 import { renderView } from './views.js'
 import { labels, toolbar, layers, detail } from './panels.js'
-import { indexItems, routeFor, step, validDay, viewDays, windowFor } from './range.js'
+import { indexItems, routeFor, step, validDay, viewDays, visibleEvent, windowFor } from './range.js'
 
 const defaults = ['task','habit','count','note']
 function restore(key) {
@@ -235,6 +235,20 @@ export function mountCalendar(view, path) {
       find('.cw-float > :not([hidden]) button, .cw-float > button')?.focus({preventScroll:true})
     }
   }
+  function revealEvent(item) {
+    const clock = find('[data-cw-clock]')
+    const target = clock?.querySelector('[data-cw-open="' + CSS.escape(item.key) + '"]')
+    // 密集日程可能折叠为集合，仍允许打开已校验过的原件。
+    if (!target) return
+    if (!item.allDay) {
+      const top = clock.querySelector('.cv-head').getBoundingClientRect().bottom
+      const room = clock.getBoundingClientRect().bottom - top
+      const rect = target.getBoundingClientRect()
+      // 以固定表头下方的可用区域为准，超长日程优先显示起点。
+      clock.scrollTop += rect.top - top - Math.max(0, (room - rect.height) / 2)
+    }
+    target.focus({preventScroll:true})
+  }
   async function load(metadata,reset) {
     if (!valid()) return
     if (editing()) { deferred = true; return }
@@ -309,6 +323,14 @@ export function mountCalendar(view, path) {
       }
       s.rows = []
       draw()
+      if (m.eventRef) {
+        const item = visibleEvent(m, m.eventRef)
+        m.eventRef = null
+        if (item) {
+          revealEvent(item)
+          editor.open(m,{item,day:m.day})
+        } else toast('日程已变化、不可见或不属于当前实例')
+      }
       if (manageOnLoad) {
         manageOnLoad = false
         if (m.prefs.canManage) editor.open(m,{manage:true})
@@ -326,10 +348,11 @@ export function mountCalendar(view, path) {
       }
     }
   }
-  function move(mode,day,{today=false,stepping=false,replace=false,metadata=false,show=false,target=null,detailId=null}={}) {
+  function move(mode,day,{today=false,stepping=false,replace=false,metadata=false,show=false,target=null,detailId=null,eventRef=null}={}) {
     if (!valid() || !validDay(day)) return
     locate=target
     m.taskId=detailId
+    m.eventRef=eventRef
     if (!stepping) desired = +day.slice(8)
     follow = today
     overlay = null
@@ -469,7 +492,7 @@ export function mountCalendar(view, path) {
       const route = routeFor(next,m,m.today)
       if (route.taskId && !m.layers.includes('task')) m.layers.push('task')
       return move(route.mode,route.day,{replace:true,today:next==='calendar' && follow,metadata:true,
-        target:route.taskId,detailId:route.taskId})
+        target:route.taskId,detailId:route.taskId,eventRef:route.eventRef})
     },
     leave:()=>sources.leave() && habits.leave() && blocks.leave() && tasks.leave() && editor.leave(),
     destroy() {

@@ -258,8 +258,17 @@ section {
   background: radial-gradient(closest-side, var(--paper) 58%, transparent 64%),
     conic-gradient(var(--heading, var(--green)) var(--done), var(--line) 0);
 }
-.section-title .plain:last-child { margin-right: -7px; }
-.section-title .plain + .plain { margin-left: -9px; }
+.section-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.section-title .section-actions .plain {
+  min-width: var(--control-height);
+  min-height: var(--control-height);
+}
+.section-title > .plain:last-child { margin-right: -7px; }
+.section-title > .plain + .plain { margin-left: -9px; }
 .chips {
   flex-wrap: wrap;
   gap: 8px;

@@ -1,0 +1,96 @@
+.home-priority-task, .home-priority-line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding-block: var(--space-2);
+}
+.home-priority-line {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  font-size: var(--font-control);
+  color: var(--sub);
+}
+.home-priority-line strong {
+  font-size: var(--font-heading);
+  color: var(--green);
+}
+.home-priority-task {
+  gap: 2px;
+  border-top: 1px solid var(--line);
+}
+.home-priority-task > span:first-child:not(.home-priority-done) { flex: 1; color: var(--muted); }
+.home-priority-task .home-priority-title {
+  min-width: 0;
+  flex: 1;
+  display: grid;
+  justify-content: stretch;
+  text-align: start;
+  gap: 2px;
+  padding: 5px;
+}
+.home-priority-title b, .home-priority-title small, .home-priority-context {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.home-priority-title small, .home-priority-context { color: var(--muted); font-size: var(--font-small); }
+.home-priority-task :is(.home-priority-done, .home-priority-check, .plain) {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 34px;
+  min-height: 36px;
+  padding: 0;
+}
+.home-priority-check svg { border-radius: 50%; border: 1px solid var(--edge); color: transparent; width: 18px; height: 18px; }
+.home-priority-check:is(:hover,:focus-visible) svg, .home-priority-done { color: var(--green); }
+.home-priority-done + .home-priority-title b { color: var(--muted); text-decoration: line-through; }
+/* 将短屏可用空间分给任务列表，筛选框、选择计数与提交操作留在视口内。 */
+#modal[open]:has(> #hp-picker), #hp-picker {
+  display: flex;
+  flex-direction: column;
+}
+#hp-picker {
+  min-height: 0;
+  gap: var(--space-3);
+}
+#hp-picker > :is(label,.actions) {
+  flex: none;
+  margin: 0;
+}
+#hp-picker .hp-list {
+  overflow-y: auto;
+  min-height: var(--control-height);
+  max-height: min(42dvh, 390px);
+  overscroll-behavior: contain;
+}
+#hp-picker .hp-list label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 44px;
+  margin: 0;
+  padding-block: var(--space-2);
+  border-bottom: 1px solid var(--line);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.hp-list label:hover { background: var(--hover); }
+.hp-list input[type=checkbox] {
+  flex: none;
+  width: 17px;
+  height: 17px;
+  accent-color: var(--green);
+}
+#hp-picker output { color: var(--sub); }
+@media (max-height: 480px) {
+  #modal:has(> #hp-picker) {
+    max-height: 94dvh;
+    padding-block: var(--space-2);
+  }
+  #modal:has(> #hp-picker) > .section-title { margin-bottom: var(--space-1); }
+  #hp-picker { gap: var(--space-2); }
+}
+@media (max-width: 760px), (pointer: coarse) {
+  .home-priority-task :is(.home-priority-done, .home-priority-check, .plain) { width: var(--control-height); min-height: var(--control-height); }
+}

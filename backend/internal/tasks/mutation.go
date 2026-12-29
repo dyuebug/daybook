@@ -120,6 +120,17 @@ type result struct {
 	undoToken string
 }
 
+// CreateQuickTask 与待办页共用收集箱、日期校验和幂等凭证。
+func CreateQuickTask(db *sql.DB, instance, requestID, title, day string) (Task, error) {
+	if instance == "" || requestID == "" {
+		return Task{}, ErrInvalid
+	}
+	out, err := mutate(db, "collection", 0, mutation{Instance: instance, RequestID: requestID, edits: edits{
+		Title: &title, DueDate: &day,
+	}})
+	return out.task, err
+}
+
 // 凭证与业务写入同事务提交。重试时仅回读原结果，绝不重新执行已提交的请求。
 func mutate(db *sql.DB, op string, id int64, m mutation) (result, error) {
 	if err := m.validate(op, id); err != nil {

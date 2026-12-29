@@ -64,6 +64,11 @@ func (a *App) routes() http.Handler {
 }
 
 func (a *App) api(w http.ResponseWriter, r *http.Request) {
+	// 旧客户端可省略。首页的跨模块请求必须仍指向挂载时的数据实例。
+	if id := r.Header.Get("X-Daybook-Instance"); id != "" && id != storage.Pref(a.db, "tasks.instance") {
+		webapi.Fail(w, http.StatusConflict, "数据实例已变化，请刷新后核对")
+		return
+	}
 	if strings.HasPrefix(r.URL.Path, "/api/system/") {
 		a.system(w, r)
 		return

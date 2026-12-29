@@ -11,6 +11,19 @@ import (
 	"daybook/backend/internal/tasks"
 )
 
+// 首页单行输入复用任务创建事务及请求回执，拒绝把完整编辑误当作快捷新增。
+func saveQuickTask(db *sql.DB, r *Record, instance string) error {
+	if instance == "" || r.RequestID == "" || !ValidDate(r.Date) ||
+		*r != (Record{Kind: "task", Title: r.Title, Date: r.Date, RequestID: r.RequestID}) {
+		return tasks.ErrInvalid
+	}
+	t, err := tasks.CreateQuickTask(db, instance, r.RequestID, r.Title, r.Date)
+	if err == nil {
+		r.ID, r.TaskVersion, r.Updated, r.Title = t.ID, t.Version, t.UpdatedAt, t.Title
+	}
+	return err
+}
+
 // Save 在新增时回填 ID。更新须匹配原类别，习惯开始日不能晚于已有打卡。
 func Save(db *sql.DB, r *Record) error {
 	return save(db, r, false)

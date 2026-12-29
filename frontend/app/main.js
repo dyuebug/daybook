@@ -124,6 +124,8 @@ async function init(code,reconnecting=false) {
 }
 
 // 同名待办也可能是下一条输入。回执只能清空提交时的那一版。
+// 写入响应丢失时，同一张表单再次提交原内容必须沿用原请求号。
+const quickRequests = new WeakMap()
 const quickEdits = new WeakMap()
 document.addEventListener('input', ({ target }) => {
   if (target.matches?.('#quick input')) quickEdits.set(target, (quickEdits.get(target) || 0) + 1)
@@ -153,6 +155,7 @@ async function update(path, body, msg, recordKind) {
   }
   const current = owner && modal.open && owner === modal.firstElementChild
   if (current) modal.close()
+  if (quick && body.requestId && quickRequests.get(quick.form) === body) quickRequests.delete(quick.form)
   if (path === 'save' && !body.id && body.kind === 'task' && quick &&
       quickEdits.get(quick) === revision && quick.value === initialTitle) quick.value = ''
   // 切走又返回时，首页可能已重新挂载同一份快速输入。只刷新这份表单的列表。
@@ -238,9 +241,10 @@ function openEditor(k, r = {}) {
   if (k === 'task') modal.querySelector('#editor').dataset.task = ''
   if (k === 'habit') modal.querySelector('#editor').dataset.habit = ''
 }
-let waterBusy = false
+let waterBusy = false, lastWater = -Infinity
 async function quickWater() {
-  if (waterBusy) return
+  if (waterBusy || performance.now() - lastWater < 550) return
+  lastWater = performance.now()
   waterBusy = true
   try {
     await update('health', {action:'drink',instance:s.instance,requestId:requestId(),date:s.day,amount:250}, '已记录 250 mL')
@@ -255,7 +259,7 @@ function staleHome() {
 }
 
 async function action(act,trigger) {
-  if (staleHome() && /^(new|edit|mark|drink|template|jump)(:|$)/.test(act))
+  if (staleHome() && /^(new|edit|mark|drink|home-drink|template|jump)(:|$)/.test(act))
     return toast('页面正在切换或已失效，请刷新核对后再操作')
   if (bookAction(act)) return ledgerAction(act)
   const [cmd, arg] = act.split(':')
@@ -293,7 +297,7 @@ async function action(act,trigger) {
     case 'edit':
       if (r.habitManaged) {
         if (s.page === 'calendar' && s.day > s.today) return toast('不能提前打卡，请选择今天或过去的日期')
-        return go('habit/'+r.id+(s.page === 'calendar' && s.day ? '/'+s.day : ''))
+        return go('habit/'+r.id+(['calendar','home'].includes(s.page) && s.day && s.day <= s.habitToday ? '/'+s.day : ''))
       }
       return openEditor(r.kind, r)
     case 'close':
@@ -323,6 +327,7 @@ async function action(act,trigger) {
         { id: r.id, date: s.day, done: !r.done, taskVersion: r.taskVersion, habitVersion: r.habitVersion },
         r.done ? '已撤销' : r.kind === 'habit' ? '打卡成功' : '已完成',
       )
+    case 'home-drink':
     case 'drink':
       if (s.habitHealthVersion && s.instance) return quickWater()
       return update('save', { kind: 'water', title: '喝水', amount: 250, date: s.day }, '已记录 250 mL')
@@ -427,7 +432,12 @@ async function submitForm(form) {
       const page = currentPage()
       form.setAttribute('aria-busy', 'true')
       try {
-        await update('save', { title: v.title, kind: 'task', date: s.day }, '待办已添加')
+        let command = quickRequests.get(form)
+        if (!command || command.title !== v.title || command.date !== s.day || command.instance !== s.instance) {
+          command = { title:v.title, kind:'task', date:s.day, instance:s.instance, requestId:requestId() }
+          quickRequests.set(form, command)
+        }
+        await update('save', command, '待办已添加')
         if (page === currentPage() && form.isConnected && !modal.open) form.elements.title.focus()
       } finally {
         form.removeAttribute('aria-busy')

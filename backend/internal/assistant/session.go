@@ -10,6 +10,9 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"daybook/backend/internal/storage"
+	"daybook/backend/internal/webapi"
 )
 
 type chatLine struct {
@@ -59,6 +62,11 @@ func (a *Service) run(ctx context.Context, in input, source string, first bool) 
 		return "", err
 	}
 	if in.Action == "configure" {
+		// 仅比较设置字段，消息收发不应造成无关冲突。旧客户端仍允许省略快照。
+		if before := in.Expected; before != nil && (before.Agent != s.Agent || before.Welcome != s.Welcome ||
+			!webapi.Match(before.Instance, storage.Pref(a.DB, "tasks.instance"))) {
+			return "", errConfigChanged
+		}
 		if !knownAgent(in.Agent) || !validModel(in.Model) || utf8.RuneCountInString(in.Welcome) > 500 {
 			return "", errors.New("请选择有效助手，检查本机模型名称和欢迎语（最多 500 字）")
 		}

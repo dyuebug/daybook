@@ -33,9 +33,15 @@ const stamp = (at) =>
 const empty = (text) => `<p class="wx-empty">${text}</p>`
 const heading = (name, text) => `<h2>${icon(name, 16)}${text}</h2>`
 
+function connectionLabel(channel) {
+  if (channel?.status === 'connected' && channel.online === false)
+    return channel.error ? '连接异常' : '等待平台确认'
+  return statusText[channel?.status] || '未连接'
+}
+
 export function sidebar(tab, wechat, qq) {
-  const wechatActive = wechat?.status === 'connected'
-  const qqActive = qq?.status === 'connected'
+  const wechatActive = wechat?.status === 'connected' && wechat.online !== false
+  const qqActive = qq?.status === 'connected' && qq.online !== false
   const active = wechatActive || qqActive
   const state =
     wechatActive && qqActive
@@ -45,7 +51,7 @@ export function sidebar(tab, wechat, qq) {
         : qqActive
           ? 'QQ 已连接'
           : wechat
-            ? statusText[wechat.status] || '未知状态'
+            ? connectionLabel(qq?.status === 'connected' ? qq : wechat)
             : '读取中'
   const available = active ? '对话助手可用' : '本机对话可用'
   return `<div class="wx-brand">${chatIcon}日序助手<span>Beta</span></div>
@@ -88,6 +94,7 @@ function connection({ wechat: w, qq }) {
   const verify = w.status === 'need_verifycode'
   return `${heading('smartphone', '微信助手')}
     <p>请使用自己的微信账号。连接后，该账号可以通过私聊查询日程、操作待办、记账、查询收支和查看助手资料。请保持日序后端运行。</p>
+    ${active ? `<p role="status">微信接收 · ${connectionLabel(w)}</p>` : ''}
     ${w.error ? `<p role="alert">${esc(w.error)}</p>` : ''}
     ${waiting && w.qr ? '<canvas class="wx-qr" role="img" aria-label="微信登录二维码"></canvas>' : ''}
     ${waiting ? `<p role="status">${verify ? '请输入微信提示的配对码' : w.status === 'scaned' ? '已扫码，请在微信中确认连接。' : '请用微信扫描二维码，请勿转发或截图分享。'}</p>` : ''}
@@ -101,7 +108,7 @@ function connection({ wechat: w, qq }) {
     }
     <hr><h2>QQ 助手</h2><p>${qq?.target ? `已绑定${qq.target === 'group' ? 'QQ群' : 'QQ私聊'}。` : '请先在「设置 → QQ」配置日序机器人并绑定私聊。群聊绑定仍可用于通知提醒。'}</p>
     ${qq?.error ? `<p role="alert">${esc(qq.error)}</p>` : ''}
-    <p role="status">连接状态：${statusText[qq?.status] || (qq?.status === 'error' ? '连接异常' : '未连接')}</p>
+    <p role="status">连接状态：${connectionLabel(qq)}</p>
     <div class="wx-actions">${action(qq?.status === 'connected' ? 'qq-disconnect' : 'qq-connect', qq?.status === 'connected' ? '停止 QQ 对话' : '连接 QQ 助手', qq?.status === 'connected' ? 'wx-danger' : 'wx-primary')}</div>
     <p>QQ 助手当前仅支持已绑定私聊的文本消息。为保护个人日程，暂不开放群聊对话。附件暂不处理。停止对话不会关闭 QQ 提醒。</p>`
 }

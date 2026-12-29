@@ -10,10 +10,15 @@ import { todayReminders } from '../pages/countdown/milestones.js'
 import { list } from '../pages/records/list.js'
 import { notebook } from '../pages/notebook/notebook.js'
 import { stats } from '../pages/stats/statistics.js'
+import { checkChannels } from '../pages/settings/notifications.js'
+import { category, cancelLocation } from '../pages/settings/catalog.js'
+import { closeBinding } from './dialog.js'
+import { mountCenter } from '../pages/settings/center.js'
+import { weekStart } from '../shared/preferences.js'
 import { mountModels } from '../pages/settings/models.js'
 import { appearance } from '../pages/settings/appearance.js'
 import { skeleton, errorState } from '../shared/controls.js'
-import { renderSettings } from '../pages/settings/channels.js'
+import { releaseSettings, renderSettings } from '../pages/settings/channels.js'
 import { shell } from './shell.js'
 import { enterPosition, showPosition } from './positions.js'
 import { restoreDetail } from './detail.js'
@@ -21,7 +26,7 @@ import { validDay } from '../pages/calendar/range.js'
 import { setFilters as setLedgerFilters } from '../pages/ledger/transactions.js'
 import { ledger, setLedgerPage } from '../pages/ledger/ledger.js'
 
-let closeAssistant, knowledge, models, notes, counts, tasks
+let closeAssistant, knowledge, models, notes, counts, tasks, center
 let efficiency, efficiencyRoute, health, healthRoute, report
 let workspace, calendarRoute
 // 快速输入只在当前标签页内暂存。跨日、跨实例不能把旧标题提交给新记录。
@@ -41,7 +46,7 @@ function keepQuickDraft(quick) {
 function settingsChanged() {
   const goal = $('#goal input')
   if (goal && goal.value !== goal.defaultValue) return true
-  return models?.changed()
+  return models?.changed() || center?.changed()
 }
 
 // Hash 切换会保留原表单，整页退出则会清空当前标签中所有日期的未提交输入。
@@ -96,7 +101,7 @@ async function loadPanel(current, read, offset) {
 // 工作区仍由各自的 refresh、leave 和 destroy 管理内部请求。
 async function renderPage({ signal, current }, offset = s.offset) {
   const page = s.page
-  let rows = [], view
+  let rows = [], view, section, config
   if (isHabitReport(page)) {
     if (report) return report.refresh()
     const { mountReport } = await import('../pages/habit-report/page.js')
@@ -139,7 +144,9 @@ async function renderPage({ signal, current }, offset = s.offset) {
       history.replaceState(history.state, '', '#' + owner.route)
       shell()
     })
-    return tasks.refresh()
+    await tasks.refresh()
+    if (current() && owner.route === 'task/preferences') await tasks.openPreferences()
+    return
   }
   if (page === 'count') {
     if (counts) return counts.refresh()
@@ -172,7 +179,7 @@ async function renderPage({ signal, current }, offset = s.offset) {
     if (!current()) return
     shell()
     s.rows = []
-    closeAssistant = openAssistant($('#view'), s.openChat ? 'agent' : 'help')
+    closeAssistant = openAssistant($('#view'), s.openChat || pageReads.route === 'assistant/agent' ? 'agent' : 'help')
     s.openChat = false
     return
   }
@@ -186,7 +193,7 @@ async function renderPage({ signal, current }, offset = s.offset) {
       workspace = mountCalendar($('#view'), calendarRoute)
       return workspace.refresh()
     }
-    const start = add(s.month, -((date(s.month).getUTCDay() + 6) % 7))
+    const start = add(s.month, -((date(s.month).getUTCDay() + 7 - weekStart()) % 7))
     const end = add(start, 41)
     const [day, summary, { calendar }, events] = await Promise.all([
       records(s.day, '', 0, '', signal),
@@ -224,13 +231,21 @@ async function renderPage({ signal, current }, offset = s.offset) {
   } else if (page === 'settings') {
     // 换实例或权限时先清除旧表单和密钥。读取失败也不能再操作旧实例的设置。
     if (pageReads.rendered && (pageReads.goalInstance !== s.instance || pageReads.goalLocal !== s.local)) {
+      releaseSettings()
+      center?.close()
+      center = null
       models?.close()
       models = null
       appearance.destroy()
       pageReads.rendered = false
     }
-    const config = s.local ? await loadPanel(current, () => api('settings', null, undefined, signal)) : {}
-    view = () => renderSettings(config)
+    if (center?.changed()) return
+    section = category(pageReads.route, s.local)
+    const path = section === 'notifications' ? 'settings?view=channels' : 'settings'
+    config = s.local && ['index','notifications','devices'].includes(section)
+      ? await loadPanel(current, async () => checkChannels(await api(path, null, undefined, signal))) : {}
+    if (center?.changed()) return
+    view = () => renderSettings(config, section)
   } else {
     const search = page === 'search'
     const data = await loadPanel(current, async () => {
@@ -259,6 +274,8 @@ async function renderPage({ signal, current }, offset = s.offset) {
   const modelFocused = models?.panel.contains(document.activeElement) && document.activeElement
   const goal = page === 'settings' && s.local && pageReads.goalInstance === s.instance && $('#goal')
   const goalFocused = goal && goal.contains(document.activeElement) && document.activeElement
+  center?.close()
+  center = null
   $('#view').innerHTML = view()
   pageReads.rendered = true
   if (page === 'home') {
@@ -282,9 +299,9 @@ async function renderPage({ signal, current }, offset = s.offset) {
     pageReads.goalInstance = s.instance
     pageReads.goalLocal = s.local
     appearance.destroy()
-    appearance.mount($('#appearance'))
+    if ($('#appearance')) appearance.mount($('#appearance'))
   }
-  if (page === 'settings' && s.local) {
+  if (page === 'settings' && s.local && $('#assistant-models')) {
     // 其他设置保存后会重绘页面，保留正在编辑的模型及尚未结束的测试。
     const slot = $('#assistant-models')
     if (models?.editing()) {
@@ -297,16 +314,23 @@ async function renderPage({ signal, current }, offset = s.offset) {
   }
   showPosition(s, pageReads.position)
   pageReads.position = undefined
+  if (page === 'settings') center = mountCenter($('.sc'), section, config, render)
   if (page === 'water') restoreDetail(render)
 }
 
-export async function navigate(page) {
+export async function navigate(page, connectionDraft = false) {
   if (s.page === 'settings' && s.local && pageReads.goalInstance === s.instance) {
-    if (page === 'settings') return render()
-    if (settingsChanged() && !confirm('设置中还有未保存的修改，确定放弃并离开？')) {
-      history.replaceState(null, '', '#settings')
+    if (page === pageReads.route) return render()
+    if ((connectionDraft || settingsChanged()) && !confirm('设置或连接中还有未保存的修改，确定放弃并离开？')) {
+      cancelLocation()
+      history.replaceState(history.state, '', '#' + pageReads.route)
       return
     }
+  }
+  closeBinding()
+  if (closeAssistant && !closeAssistant.leave()) {
+    history.replaceState(history.state, '', '#' + pageReads.route)
+    return
   }
   const route = page
   const calendar = page === 'calendar' || page.startsWith('calendar/')
@@ -388,17 +412,23 @@ export async function navigate(page) {
     healthRoute = page
     page = 'health'
   }
+  if (page.startsWith('settings/')) page = 'settings'
   if (page.startsWith('knowledge/')) page = 'knowledge'
+  if (page === 'assistant/agent') page = 'assistant'
+  if (page === 'task/preferences') page = 'task'
   if (page === 'task/inbox') page = 'task'
   const [kind,from,to,...extra] = page.split('/')
   const review = kind==='insights' && validDay(from) && validDay(to) && from<=to && !extra.length
-  if (review || /^(?:insights|habit(?:\/[1-9]\d*(?:\/\d{4}-\d{2}-\d{2})?)?|focus(?:\/[1-9]\d*)?)$/.test(page)) {
+  if (page === 'focus/settings' || review || /^(?:insights|habit(?:\/[1-9]\d*(?:\/\d{4}-\d{2}-\d{2})?)?|focus(?:\/[1-9]\d*)?)$/.test(page)) {
     efficiencyRoute = page
     page = page.split('/')[0]
   }
+  center?.close()
+  center = null
   appearance.destroy()
   models?.close()
   models = null
+  releaseSettings()
   closeAssistant?.()
   closeAssistant = null
   document.body.classList.remove('open')

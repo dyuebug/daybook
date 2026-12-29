@@ -150,7 +150,7 @@ func (a *Service) dispatchChannels(ctx context.Context, now time.Time, send send
    SELECT r.id,d.date,r.time,c.kind,'queued'
    FROM (SELECT ?1 AS date,?2 AS clock,0 AS task UNION ALL SELECT ?3,?4,1) d
    CROSS JOIN records r `+countdownMeta+` CROSS JOIN channels c
-   WHERE r.remind=1 AND r.time=d.clock AND (r.kind='task')=d.task AND r.done=0 AND `+dueOnDay+`
+   WHERE `+activeChannel+` AND r.remind=1 AND r.time=d.clock AND (r.kind='task')=d.task AND r.done=0 AND `+dueOnDay+`
     AND `+unchecked,
 			day, clock, taskTick.Format(time.DateOnly), taskTick.Format("15:04"))
 		if e != nil {
@@ -162,13 +162,13 @@ func (a *Service) dispatchChannels(ctx context.Context, now time.Time, send send
 	}
 	// 因改时区暂未到点的任务排在末尾，避免占满一批名额。实际到点与否仍按时间点判断。
 	taskNow := now.In(taskLoc)
-	query := `SELECT d.record,d.date,d.time,d.channel,d.attempts,c.config,r.kind,r.title FROM deliveries d
+	query := `SELECT d.record,d.date,d.time,d.channel,d.attempts,r.kind FROM deliveries d
  JOIN records r ON r.id=d.record ` + reminderMeta + ` JOIN channels c ON c.kind=d.channel
- WHERE d.state='queued' AND d.next<=? AND ` + eligibleReminder + `
+ WHERE d.state='queued' AND d.next<=? AND ` + activeChannel + ` AND ` + eligibleReminder + `
  ORDER BY (r.kind='task' AND (d.date,d.time)>(?,?)),d.date,d.time LIMIT 32`
 	// 整批读出再发送，避免网络等待占用唯一连接。
 	jobs, e := storage.Query(a.DB, query, func(rows *sql.Rows, j *reminderJob) error {
-		return rows.Scan(&j.id, &j.date, &j.clock, &j.channel, &j.attempt, &j.raw, &j.kind, &j.title)
+		return rows.Scan(&j.id, &j.date, &j.clock, &j.channel, &j.attempt, &j.kind)
 	}, now.Unix(), taskNow.Format(time.DateOnly), taskNow.Format("15:04"))
 	if e != nil {
 		return e
@@ -182,13 +182,11 @@ func (a *Service) dispatchChannels(ctx context.Context, now time.Time, send send
 			// next 仅用于发送失败后的退避。下一轮重读时区，防止再次改区后错过重试。
 			continue
 		}
-		if j.kind == "count" || j.kind == "task" {
-			// 同批前一条网络发送期间，用户可能已经归档、改期或关闭了提醒。
-			if err := a.refreshReminder(&j); errors.Is(err, sql.ErrNoRows) {
-				continue
-			} else if err != nil {
-				return err
-			}
+		// 前一条发送期间可能已暂停、改期或断开。发送前重读配置，避免使用旧凭据。
+		if err := a.refreshReminder(&j); errors.Is(err, sql.ErrNoRows) {
+			continue
+		} else if err != nil {
+			return err
 		}
 		state, reason := "expired", ""
 		if parseErr == nil && now.Sub(due) <= 30*time.Minute {
@@ -205,13 +203,13 @@ func (a *Service) dispatchChannels(ctx context.Context, now time.Time, send send
 }
 
 func (a *Service) refreshReminder(j *reminderJob) error {
-	query := `SELECT r.title,coalesce(m.reminder_days,0),(` + ordinaryDue + `),` + milestoneLabel + ` FROM deliveries d
- JOIN records r ON r.id=d.record ` + reminderMeta + `
- WHERE d.record=? AND d.date=? AND d.time=? AND d.channel=? AND d.state='queued' AND ` + eligibleReminder
+	query := `SELECT c.config,r.title,coalesce(m.reminder_days,0),(` + ordinaryDue + `),` + milestoneLabel + ` FROM deliveries d
+ JOIN records r ON r.id=d.record ` + reminderMeta + ` JOIN channels c ON c.kind=d.channel
+ WHERE ` + activeChannel + ` AND d.record=? AND d.date=? AND d.time=? AND d.channel=? AND d.state='queued' AND ` + eligibleReminder
 	var advance int
 	var ordinary bool
 	var label string
-	err := a.DB.QueryRow(query, j.id, j.date, j.clock, j.channel).Scan(&j.title, &advance, &ordinary, &label)
+	err := a.DB.QueryRow(query, j.id, j.date, j.clock, j.channel).Scan(&j.raw, &j.title, &advance, &ordinary, &label)
 	if err != nil {
 		return err
 	}

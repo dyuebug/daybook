@@ -171,6 +171,46 @@ function itemHTML(a) {
     (ops ? '<div>'+ops+'</div>' : '')+'</li>'
 }
 
+export function bindPermission(auth, instance, signal) {
+  function authState() {
+    const state = permission(), enabled = setting(instance()+'.enabled')
+    const asked = state === 'default' && setting('asked')
+    const unavailable = state === 'unsupported' || enabled === 'unsupported'
+    const on = state === 'granted' && enabled === '1'
+    auth.disabled = !!(unavailable || asked || state === 'denied')
+    auth.textContent = auth.disabled ? '仅站内提醒' : on ? '停用浏览器通知' : '开启浏览器通知'
+    auth.nextElementSibling.textContent = unavailable ? '当前浏览器或连接无法显示系统通知。' :
+      auth.disabled ? '通知权限未授予，可在浏览器站点设置中更改。' :
+        '此设备须保持页面打开。关闭页面后，可回来查看站内提醒。'
+  }
+  auth.onclick = async () => {
+    auth.disabled = true
+    const owner = instance()
+    const name = owner+'.enabled'
+    try {
+      let value = permission()
+      if (value === 'default' && !setting('asked')) {
+        setting('asked','1')
+        value = await Notification.requestPermission()
+      }
+      if (signal.aborted || owner !== instance()) return
+      if (value === 'granted') {
+        const next = setting(name) === '1' ? '0' : '1'
+        try {
+          localStorage.setItem(key + name, next)
+          settings.set(name, next)
+        } catch {
+          authState()
+          auth.nextElementSibling.textContent = '无法保存浏览器通知偏好，请检查存储权限。'
+          return
+        }
+      }
+    } catch { setting(name,'unsupported') }
+    authState()
+  }
+  return authState
+}
+
 export function bindNotices(root,{store,signal,layer,openTask:showTask,toast}) {
   const entry = document.createElement('button')
   entry.id = 'task-inbox-alerts'
@@ -189,30 +229,7 @@ export function bindNotices(root,{store,signal,layer,openTask:showTask,toast}) {
   const auth = find('#task-permission'), list = find('ul'), status = find('output')
   const model = store.model
   let items = [], busy = false, retry
-  function authState() {
-    const state = permission(), enabled = setting(model.instance+'.enabled')
-    const asked = state === 'default' && setting('asked')
-    const unavailable = state === 'unsupported' || enabled === 'unsupported'
-    const on = state === 'granted' && enabled === '1'
-    auth.disabled = !!(unavailable || asked || state === 'denied')
-    auth.textContent = auth.disabled ? '仅站内提醒' : on ? '停用浏览器通知' : '开启浏览器通知'
-    auth.nextElementSibling.textContent = unavailable ? '当前浏览器或连接无法显示系统通知。' :
-      auth.disabled ? '通知权限未授予，可在浏览器站点设置中更改。' :
-        '此设备须保持页面打开。关闭页面后，可回来查看站内提醒。'
-  }
-  auth.onclick = async () => {
-    auth.disabled = true
-    const key = model.instance+'.enabled'
-    try {
-      let value = permission()
-      if (value === 'default' && !setting('asked')) {
-        setting('asked','1')
-        value = await Notification.requestPermission()
-      }
-      if (value === 'granted') setting(key,setting(key) === '1' ? '0' : '1')
-    } catch { setting(key,'unsupported') }
-    authState()
-  }
+  const authState = bindPermission(auth, () => model.instance, signal)
   function clearList() {
     items = []
     list.innerHTML = list._html = ''

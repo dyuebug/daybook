@@ -86,6 +86,9 @@ func (c Config) Serve(wrap func(api http.Handler, local bool) http.Handler) erro
 	}
 	a := newApp(db, true)
 	a.devResources = c.DevResources
+	if shared != nil {
+		a.sharing = shareStatus{Enabled: true, Port: shared.Addr().(*net.TCPAddr).Port, Web: wrap != nil}
+	}
 	local := server(listener.Addr().String(), a)
 	var remote *http.Server
 	if shared != nil {

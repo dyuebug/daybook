@@ -1,3 +1,4 @@
+import { weekNames } from '../../shared/preferences.js'
 import { cn, monthStart } from '../../shared/dates.js'
 import { btn, esc, icon } from '../../shared/ui.js'
 import { meta } from '../../shared/state.js'
@@ -48,7 +49,7 @@ function mini(m) {
   }).join('')
   return `<div class="cw-heading"><b>${month(m.mini)}</b>
     ${tool('back','迷你月历上个月','chevron-left')}${tool('forward','迷你月历下个月','chevron-right')}</div>
-    <div class="cw-mini">${[...'一二三四五六日'].map(d => '<small>'+d+'</small>').join('')}${days}</div>`
+    <div class="cw-mini">${[...weekNames()].map(d => '<small>'+d+'</small>').join('')}${days}</div>`
 }
 
 function choice(type,key,name,on,symbol) {

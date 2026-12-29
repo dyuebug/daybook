@@ -1,0 +1,323 @@
+// 只接受 artifacts 子目录中的单程序，或同一批次的后端与分离前端。
+const { chromium } = require('playwright')
+const { spawn } = require('node:child_process')
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const path = require('node:path')
+const { start, client } = require('./habit-home-smoke.cjs')
+const root = fs.realpathSync(path.join(__dirname, '../artifacts'))
+const dev = process.argv.includes('--dev')
+const bins = process.argv
+  .slice(2)
+  .filter((s) => s !== '--dev')
+  .map((f) => fs.realpathSync(f))
+assert.ok(
+  [1, 2].includes(bins.length) &&
+    bins.every(
+      (f) => f.startsWith(root + path.sep) && path.dirname(f) === path.dirname(bins[0]) && path.dirname(f) !== root,
+    ),
+)
+const dir = fs.mkdtempSync(path.join(root, 'settings-review-'))
+const children = []
+async function service(file, args) {
+  const proc = spawn(file, ['-port', '0', ...args], { cwd: dir, windowsHide: true })
+  children.push(proc)
+  return start(proc)
+}
+async function main() {
+  let browser
+  try {
+    let url = await service(bins[0], ['-data', dir])
+    if (bins.length === 2)
+      url = await service(bins[1], [
+        '-dir',
+        dev ? path.resolve(__dirname, '../frontend') : path.join(path.dirname(bins[1]), 'frontend'),
+        '-api-port',
+        new URL(url).port,
+      ])
+    const api = client(url)
+    const { instance } = await api('info')
+    const list = await api('tasks/lists', { name: '测试清单 <日程>' })
+    await api('settings', { action:'goal', goal:2234, requestId:undefined })
+    const evidence = path.join(root, 'phase-review', 'phase-04')
+    fs.mkdirSync(evidence, { recursive: true })
+    const shots = fs.mkdtempSync(path.join(evidence, bins.length === 1 ? 'center-single-' : 'center-split-'))
+    console.log('截图', shots)
+    browser = await chromium.launch({ channel:'msedge' })
+    const ctx = await browser.newContext({ serviceWorkers:'block', viewport:{ width:1366, height:850 } })
+    const p = await ctx.newPage()
+    p.setDefaultTimeout(7000)
+    const errors = []
+    p.on('pageerror', e => { errors.push(e.message); console.log('页面脚本异常', e.message) })
+    const section = name => '.sc[data-section="' + name + '"]'
+    const visit = async name => {
+      await p.goto(url + '/#settings' + (name === 'index' ? '' : '/' + name))
+      await p.waitForSelector(section(name))
+    }
+    const shot = async name => {
+      await p.screenshot({ path:path.join(shots, name + '.png'), animations:'disabled' })
+      const overflow = await p.evaluate(() => document.documentElement.scrollWidth - innerWidth)
+      if (overflow > 1) console.log(name, overflow, await p.evaluate(() => [...document.querySelectorAll('.sc *')]
+        .filter(el => el.getBoundingClientRect().right > innerWidth + 1)
+        .map(el => [el.tagName, el.id, el.className, el.offsetWidth]).slice(-15)))
+      assert.ok(overflow <= 1, name)
+    }
+    let accept = false, asks = 0
+    p.on('dialog', dialog => { asks++; return accept ? dialog.accept() : dialog.dismiss() })
+    await visit('index')
+    assert.equal(await p.inputValue('#goal input'), '2234')
+    assert.equal(await p.locator('.sc-menu nav a').count(), 11)
+    await p.evaluate(() => { window.daybookAppearance.set({ font:'large' }); document.documentElement.style.zoom = 2 })
+    await shot('zoom')
+    await p.evaluate(() => { window.daybookAppearance.set({ font:'normal' }); document.documentElement.style.zoom = 1 })
+    await visit('overview')
+    const loaded = () => p.waitForFunction(() => {
+      const rows = [...document.querySelectorAll('[data-status]')]
+      return rows.length === 9 && rows.every(x => x.innerText && !x.innerText.includes('读取中'))
+    })
+    await loaded()
+    assert.equal(await p.locator('[data-status=version]').innerText(), (await api('system/version')).version)
+    assert.doesNotMatch(await p.innerText('.sc-content'), /暂不可用|undefined|NaN/)
+    await shot('overview')
+    await p.route('**/api/system/status', r => r.fulfill({ json:{} }), { times:1 })
+    await p.click('[data-sc=refresh]')
+    await loaded()
+    assert.equal(await p.innerText('[data-status=jobs]'),'暂不可用')
+    await p.route('**/api/system/status', r => r.fulfill({ status:503, json:{ error:'private-error' } }), { times:1 })
+    await p.click('[data-sc=refresh]')
+    await p.waitForSelector('[data-status=jobs]:has-text("暂不可用")')
+    await loaded()
+    assert.doesNotMatch(await p.innerText('.sc-content'), /private-error/)
+    await p.click('[data-sc=refresh]')
+    await loaded()
+    assert.doesNotMatch(await p.innerText('.sc-content'), /暂不可用/)
+    console.log('PASS 概览分源、失败隔离、手动重试')
+    const search = p.locator('.sc-search input')
+    await search.fill('饮水')
+    await search.press('Enter')
+    await p.waitForSelector('#goal:focus')
+    await p.fill('#goal input','2367')
+    await p.click('.sc-menu a[href="#settings/general"]')
+    await p.waitForFunction(() => location.hash === '#settings/preferences')
+    assert.equal(asks, 1)
+    assert.equal(await p.inputValue('#goal input'), '2367')
+    await p.click('#goal button')
+    await p.waitForSelector('#toast[data-kind=success]')
+    assert.equal((await api('info')).goal,2367)
+    await p.reload()
+    await p.waitForSelector('#task-list:enabled')
+    assert.equal(await p.inputValue('#goal input'), '2367')
+    await p.selectOption('#task-list', String(list.id))
+    await p.reload()
+    await p.waitForSelector('#task-list:enabled')
+    assert.equal(await p.inputValue('#task-list'), String(list.id))
+    await p.click('#pref-task')
+    await p.waitForFunction(id => document.querySelector('#task-quick [name=listId]')?.value === String(id),list.id)
+    await p.goto(url + '/#task/inbox')
+    await p.waitForFunction(() => document.querySelector('#task-quick [name=listId]')?.value === '1')
+    await visit('preferences')
+    await p.click('#pref-plan')
+    await p.waitForSelector('#task-ai .ta-prefs[open] [data-key=start]')
+    await p.keyboard.press('Escape')
+    await visit('preferences')
+    await p.click('#pref-focus')
+    await p.waitForSelector('.tf-settings:not([hidden])')
+    await visit('preferences')
+    await p.click('#pref-calendar')
+    await p.waitForSelector('[data-editor=work]')
+    await p.keyboard.press('Escape')
+    console.log('PASS 旧值、定位、未保存、目标回读、默认清单与收集箱优先、日历及专注')
+    await visit('ai')
+    await p.click('#agent-settings')
+    await p.click('#wx-config summary')
+    await p.fill('#wx-config textarea','合成欢迎语')
+    await p.evaluate(() => { location.hash = 'settings/ai' })
+    await p.waitForFunction(() => location.hash === '#assistant/agent')
+    assert.equal(await p.inputValue('#wx-config textarea'),'合成欢迎语')
+    await p.locator('#wx-config button').first().click()
+    await p.waitForSelector('.wx-feedback:has-text("已保存")')
+    await visit('ai')
+    await p.click('#kb-ai')
+    await p.waitForSelector('.kb-ai')
+    await visit('privacy')
+    await p.click('#privacy-ledger')
+    await p.click('[data-act="data:settings"]')
+    await p.waitForSelector('#data-settings [name=privacy]')
+    await p.keyboard.press('Escape')
+    await visit('privacy')
+    await p.click('#offline')
+    await p.locator('.kb-local-head').first().waitFor()
+    console.log('PASS 助手偏好离开保护、财务隐私表单、知识库模型与离线缓存')
+    await visit('general')
+    await p.waitForFunction(() => !document.querySelector('[data-zones]').textContent.includes('读取'))
+    assert.doesNotMatch(await p.innerText('#zones'),/undefined|暂不可用/)
+    for (const [id, value] of Object.entries({ start:'task', date:'cn', time:'12', shortcut:'off', create:'water', week:'sun' }))
+      await p.selectOption('#' + id, value)
+    await p.reload()
+    await p.waitForSelector('#week')
+    assert.equal(await p.inputValue('#week'),'sun')
+    assert.match(await p.innerText('[data-example]'), /年.*午/)
+    await p.keyboard.press('Control+k')
+    assert.equal(await p.locator('#modal[open]').count(),0)
+    await p.click('#top [data-act="new:choose"]')
+    await p.waitForSelector('#editor [name=amount]')
+    await p.keyboard.press('Escape')
+    await p.goto(url + '/#calendar/classic')
+    await p.waitForSelector('.grid [data-act^="day:"]')
+    assert.equal(await p.locator('.grid small').first().innerText(),'日')
+    assert.deepEqual(await p.locator('.grid small.weekend').allInnerTexts(),['日','六'])
+    await p.goto(url + '/#calendar/month/2026-12-17')
+    await p.locator('.cv-weekdays .cv-weekend').first().waitFor()
+    assert.deepEqual(await p.locator('.cv-weekdays .cv-weekend').allInnerTexts(),['日','六'])
+    await p.locator('[data-cw-pick="2026-11-29"]').first().waitFor({ state:'attached' })
+    const start = async hash => {
+      const tab = await ctx.newPage()
+      await tab.goto(url + '/')
+      await tab.waitForURL('**/#'+hash, { timeout:5000 })
+      await tab.close()
+    }
+    await start('task')
+    await visit('general')
+    await p.selectOption('#start','recent')
+    await p.goto(url + '/#water')
+    await p.waitForSelector('.listing')
+    await p.goto(url + '/#task/inbox')
+    await p.waitForSelector('#task-quick')
+    await visit('general')
+    await start('task/inbox')
+    await p.evaluate(() => {
+      const write = Storage.prototype.setItem
+      Storage.prototype.setItem = function(k,v) {
+        if (k === 'daybook.general.v1') throw Error('quota')
+        return write.call(this,k,v)
+      }
+    })
+    await p.selectOption('#week','mon')
+    assert.equal(await p.inputValue('#week'),'sun')
+    assert.match(await p.innerText('[data-general-status]'), /无法保存/)
+    await p.reload()
+    await p.click('[data-sc=general]')
+    assert.equal(await p.inputValue('#week'),'sun')
+    accept = true
+    await p.click('[data-sc=general]')
+    assert.equal(await p.inputValue('#week'),'mon')
+    console.log('PASS 启动、最近、快捷键、通用新建、周首、存储失败回滚与重置确认')
+    await visit('appearance')
+    await p.click('#nav')
+    await p.waitForSelector('#nav-editor[open]')
+    const prompts = asks
+    await p.click('#nav-editor [data-change=reset]')
+    assert.equal(asks,prompts+1)
+    await p.keyboard.press('Escape')
+    await p.click('#appearance [value=dark] + span')
+    await p.reload()
+    await p.waitForSelector('html[data-theme=dark] #appearance')
+    await p.click('[data-sc=appearance]')
+    assert.equal(await p.isChecked('#appearance [value=system]'),true)
+    await visit('privacy')
+    await p.evaluate(id => {
+      for (const k of [id, 'other']) localStorage.setItem('daybook.review.'+k,'[]')
+    },instance)
+    await p.click('[data-sc=history]')
+    assert.deepEqual(await p.evaluate(id => [id,'other'].map(k=>localStorage.getItem('daybook.review.'+k)), instance),[null,'[]'])
+    await visit('devices')
+    await p.waitForSelector('[data-sharing]:has-text("未启用")')
+    await p.evaluate(() => {
+      Object.defineProperty(navigator,'clipboard',{value:{ writeText:async text => {
+        if (!text || text.includes('undefined')) throw Error()
+        window.copies = (window.copies || 0) + 1
+      }}})
+    })
+    for (const key of ['pair','feed']) await p.click('[data-act="copy:'+key+'"]')
+    assert.equal(await p.evaluate(() => window.copies),2)
+    for (const key of ['pair','feed']) {
+      const previous = (await api('settings'))[key]
+      accept = false
+      const button = p.locator('[data-act="reset:'+key+'"]')
+      await button.click()
+      assert.ok((await api('settings'))[key] === previous)
+      accept = true
+      await Promise.all([p.waitForResponse(r => r.url().endsWith('/api/settings') && r.request().method()==='GET'),button.click()])
+      assert.ok((await api('settings'))[key] !== previous)
+      if (key === 'feed') assert.equal((await fetch(url+'/calendar/'+previous+'.ics')).status,404)
+    }
+    await ctx.grantPermissions(['notifications'],{origin:url})
+    await visit('notifications')
+    await p.click('#browser-notify')
+    await p.reload()
+    await p.waitForSelector('#browser-notify:has-text("停用")')
+    await p.click('#browser-notify')
+    await p.click('[data-act="connect:email"]')
+    await p.fill('#connection [name=host]','localhost')
+    accept = false
+    await p.evaluate(() => { location.hash = 'settings/general' })
+    await p.waitForFunction(() => location.hash === '#settings/notifications')
+    assert.equal(await p.inputValue('#connection [name=host]'),'localhost')
+    await p.keyboard.press('Escape')
+    assert.ok(await p.isVisible('#connection [name=host]'))
+    accept = true
+    await p.keyboard.press('Escape')
+    await p.waitForSelector('#modal', {state:'hidden'})
+    console.log('PASS 外观导航、缓存隔离、设备复制、系统通知、频道草稿')
+    for (const width of [1366,768,375,320]) {
+      await p.setViewportSize({ width, height:850 })
+      await p.emulateMedia({colorScheme:width <= 375 ? 'dark' : 'light'})
+      await visit('index')
+      const keys = await p.locator('.sc-menu nav a').evaluateAll(items => items.map(a => a.hash.split('/')[1]))
+      if (width === 375) await shot('mobile')
+      for (const key of keys) {
+        await p.click('.sc-menu a[href="#settings/'+key+'"]')
+        await p.waitForSelector(section(key))
+        await p.reload()
+        await p.waitForSelector(section(key))
+        assert.equal(await p.locator('.sc-menu [aria-current=page]').getAttribute('href'),'#settings/'+key)
+        if (key==='overview') await loaded()
+        if (key==='general') await shot('general-'+width)
+        assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth+1), width+' '+key)
+        if (width <= 800) await p.click('.sc-heading a')
+        else await p.goBack()
+        await p.waitForSelector(section('index'))
+      }
+      console.log('PASS 11 分类导航、刷新、返回、无横向溢出', width)
+    }
+    // 只改 info 的身份标记以验证 UI 不主动访问本机接口。实际共享拒绝另由 Go 测试验证。
+    await p.route('**/api/info',async route => {
+      const reply = await route.fetch()
+      await route.fulfill({ response:reply, json:{ ...await reply.json(), local:false } })
+    })
+    const forbidden = []
+    const backupReads = []
+    p.on('request',r => {
+      if (/\/api\/(settings|assistant|system\/|finance\/backup)/.test(r.url())) forbidden.push(r.method())
+      if (r.url().includes('/api/knowledge/backups')) backupReads.push(r.method())
+    })
+    await p.reload()
+    await p.waitForSelector('.sc[data-section=index] [data-act=unpair]')
+    assert.equal(await p.locator('.sc-menu nav a').count(),8)
+    for (const name of ['ai','wechat','system']) {
+      await p.goto(url+'/#settings/'+name)
+      await p.waitForSelector(section('overview'))
+    }
+    for (const name of ['general','preferences','notifications','devices','privacy']) await visit(name)
+    assert.deepEqual(forbidden,[])
+    assert.deepEqual(backupReads,[])
+    await visit('data')
+    await p.waitForSelector('#settings-data .sys-facts')
+    assert.deepEqual(forbidden,[])
+    assert.deepEqual(backupReads,['GET'])
+    assert.equal(await p.locator('#settings-data .sys-section').count(),1)
+    assert.equal(await p.locator('#settings-data [href="#knowledge/backups"]').count(),1)
+    assert.equal(await p.locator('#settings-data [href="#ledger/data"]').count(),0)
+    assert.match(await p.innerText('#settings-data'),/已配对设备也能/)
+    assert.doesNotMatch(await p.innerText('#settings-data'),/SQLite|daybook-backup/)
+    assert.deepEqual(errors,[])
+    console.log('PASS 共享端隐藏受限设置且不请求管理接口')
+  } finally {
+    await browser?.close()
+    for (const proc of children.reverse()) if (proc.pid && proc.exitCode === null) proc.kill()
+  }
+}
+main().catch((e) => {
+  console.error(e)
+  process.exitCode = 1
+})

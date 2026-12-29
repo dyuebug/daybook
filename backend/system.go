@@ -8,7 +8,14 @@ import (
 	"daybook/internal/buildinfo"
 )
 
-// 不探测数据库或外部服务，主连接排队时仍可读取最近一轮状态。
+// 只返回实际监听的端口和服务能力，不公开主机、证书、路径或配对信息。
+type shareStatus struct {
+	Enabled bool `json:"enabled"`
+	Port    int  `json:"port"`
+	Web     bool `json:"web"`
+}
+
+// 仅 storage 查询 SQLite。主连接排队时仍可读取状态、作业及版本。
 func (a *App) system(w http.ResponseWriter, r *http.Request) {
 	if !a.local {
 		apierror.Reply(w, 403, apierror.Forbidden, "仅本机可查看系统诊断")
@@ -36,9 +43,11 @@ func (a *App) system(w http.ResponseWriter, r *http.Request) {
 				failures++
 			}
 		}
-		webapi.Reply(w, map[string]any{"failedJobs": failures, "database": map[string]any{
+		webapi.Reply(w, map[string]any{"failedJobs": failures, "sharing": a.sharing, "database": map[string]any{
 			"maxOpen": stats.MaxOpenConnections, "inUse": stats.InUse, "waitCount": stats.WaitCount, "waitMs": stats.WaitDuration.Milliseconds(),
 		}})
+	case "/api/system/storage":
+		a.storageInfo(w, r)
 	default:
 		apierror.Reply(w, 404, apierror.NotFound, "诊断项不存在")
 	}

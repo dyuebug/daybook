@@ -1,3 +1,4 @@
+import { general, rememberPage } from '../shared/preferences.js'
 import { isHabitReport, kinds, label, meta, s } from '../shared/state.js'
 import { $, btn, icon } from '../shared/ui.js'
 import { habitAppearance, mountHabitTools } from '../shared/habit-appearance.js'
@@ -120,13 +121,7 @@ side.addEventListener('click', (event) => {
     button.setAttribute('aria-expanded', String(!closing))
     persist()
   } else if (button.hasAttribute('data-custom')) {
-    customize(layout, s.local, (draft) => {
-      Object.assign(layout, draft)
-      paintNav(true)
-      side.querySelector('[data-custom]').focus({ preventScroll: true })
-      if (saveLayout(layout)) toast('导航布局已保存', 'success')
-      else toast('无法保存导航布局，仅本次有效', 'warning')
-    })
+    editNavigation(button)
   }
 })
 
@@ -148,13 +143,24 @@ export function shell() {
   syncTablet()
   paintNav()
   const key = activeKey()
+  rememberPage(key, s.instance)
   const title = key === s.page ? meta[s.page][0] : entry(key)[0]
   $('#top').innerHTML = `${btn('menu', icon('menu'), 'mobile', '打开导航')}<h1>${title}</h1>
- ${btn('search', icon('search', 17) + '<span>搜索记录</span><kbd>Ctrl K</kbd>', 'search', '搜索记录')}
+ ${btn('search', icon('search', 17) + '<span>搜索记录</span>' + (general.shortcut === 'on' ? '<kbd>Ctrl K</kbd>' : ''), 'search', '搜索记录')}
  ${btn('alerts', icon('bell', 21), 'plain bell', '提醒中心')}
  ${primaryActions()}`
   if (document.body.classList.contains('habit-shell')) {
     if (s.page !== 'habit') mountHabitTools($('#top'), $('#top .soft'))
   }
   document.title = title + ' · 日序'
+}
+
+export function editNavigation(trigger) {
+  customize(layout, s.local, (draft) => {
+    Object.assign(layout, draft)
+    paintNav(true)
+    trigger.focus({ preventScroll: true })
+    if (saveLayout(layout)) toast('导航布局已保存', 'success')
+    else toast('无法保存导航布局，仅本次有效', 'warning')
+  })
 }

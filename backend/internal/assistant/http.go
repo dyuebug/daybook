@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"daybook/backend/internal/jobs"
@@ -27,12 +28,21 @@ type Service struct {
 	wx                   wechatRuntime
 	qq                   qqRuntime
 	modelTransport       http.RoundTripper
+	lastModelIssue       atomic.Pointer[modelIssue]
 	qqReply              func(context.Context, notify.Config, string, string) error
 }
 
+type configSnapshot struct {
+	Instance, Agent, Welcome string
+}
+
+var errConfigChanged = errors.New("助手设置或数据实例已变化，请保留输入后刷新核对")
+
 type input struct {
+	Expected                                                                 *configSnapshot
 	RequestID                                                                string
 	scope                                                                    string
+	connectionRevision                                                       string
 	Action, Agent, Model, Welcome, Code, Text, Name, Data, Title, Date, Time string
 	Provider, BaseURL, APIKey                                                string
 	ClearAPIKey                                                              bool
@@ -60,6 +70,10 @@ func (a *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		a.serveModels(w, r)
 		return
 	}
+	if view := r.URL.Query().Get("view"); view == "connections" || view == "wechat" {
+		a.serveConnections(w, r, view == "wechat")
+		return
+	}
 	out := workspace{Agents: profiles, Commands: commands}
 	var err error
 	if r.Method == "POST" {
@@ -70,7 +84,11 @@ func (a *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(110 * time.Second))
 		if err = a.applyAction(r.Context(), in, &out); err != nil {
-			webapi.Fail(w, 400, err.Error())
+			status := http.StatusBadRequest
+			if errors.Is(err, errConfigChanged) {
+				status = http.StatusConflict
+			}
+			webapi.Fail(w, status, err.Error())
 			return
 		}
 	}

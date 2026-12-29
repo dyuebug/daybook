@@ -66,8 +66,8 @@ func (a *Service) enqueueCalendar(ctx context.Context, now time.Time) error {
 				// 同一渠道同一实例的两个提前量碰巧落在同一秒也只投递一次。
 				_, err = a.DB.ExecContext(ctx, `INSERT INTO calendar_deliveries(event_id,original_key,rule_id,channel,fire_at,event_version,state)
  SELECT ?1,?2,?3,?4,?5,?6,'queued' FROM calendar_events e JOIN calendar_event_reminders r ON r.event_id=e.id
- JOIN calendars c ON c.id=e.calendar_id JOIN channels ch ON ch.kind=r.channel
- WHERE e.id=?1 AND e.version=?6 AND e.deleted_at IS NULL AND c.archived_at IS NULL
+ JOIN calendars cal ON cal.id=e.calendar_id JOIN channels c ON c.kind=r.channel
+ WHERE e.id=?1 AND e.version=?6 AND e.deleted_at IS NULL AND cal.archived_at IS NULL AND `+activeChannel+`
  AND r.id=?3 AND r.enabled=1 AND r.active_from<=?5 AND r.channel=?4 AND NOT EXISTS(
  SELECT 1 FROM calendar_deliveries WHERE event_id=?1 AND original_key=?2 AND channel=?4 AND fire_at=?5 AND state!='cancelled')
  ON CONFLICT DO UPDATE SET state='queued',event_version=excluded.event_version WHERE state='cancelled' AND attempts<3`, e.ID, o.Key, r.ID, r.Channel, at.Unix(), e.Version)
@@ -91,8 +91,9 @@ func (a *Service) dispatchCalendar(run context.Context, now time.Time, send send
 	ctx, cancel := context.WithTimeout(run, 10*time.Second)
 	defer cancel()
 	scanErr := a.enqueueCalendar(ctx, now)
-	rows, err := storage.Query(a.DB, `SELECT rowid FROM calendar_deliveries WHERE state='queued' AND next_at<=? AND fire_at<=?
- ORDER BY max(next_at,fire_at),rowid LIMIT 16`, func(rows *sql.Rows, row *int64) error { return rows.Scan(row) }, now.Unix(), now.Unix())
+	rows, err := storage.Query(a.DB, `SELECT d.rowid FROM calendar_deliveries d JOIN channels c ON c.kind=d.channel
+ WHERE d.state='queued' AND d.next_at<=? AND d.fire_at<=? AND `+activeChannel+`
+ ORDER BY max(d.next_at,d.fire_at),d.rowid LIMIT 16`, func(rows *sql.Rows, row *int64) error { return rows.Scan(row) }, now.Unix(), now.Unix())
 	if err != nil {
 		return err
 	}
@@ -148,7 +149,7 @@ func (a *Service) claimCalendar(row int64, now time.Time) (calendarJob, error) {
 	}
 	defer tx.Rollback()
 	err = tx.QueryRow(`SELECT d.channel,c.config,d.attempts FROM calendar_deliveries d JOIN channels c ON c.kind=d.channel
- WHERE d.rowid=? AND d.state='queued' AND d.next_at<=? AND d.fire_at BETWEEN ? AND ?`, row, now.Unix(), now.Unix()-1800, now.Unix()).Scan(&j.channel, &j.config, &j.attempt)
+ WHERE `+activeChannel+` AND d.rowid=? AND d.state='queued' AND d.next_at<=? AND d.fire_at BETWEEN ? AND ?`, row, now.Unix(), now.Unix()-1800, now.Unix()).Scan(&j.channel, &j.config, &j.attempt)
 	if err == sql.ErrNoRows {
 		return j, nil
 	}

@@ -53,6 +53,7 @@ func (a *Service) receiveWechat(ctx context.Context, client wechatClient, accoun
 		batch, next, err := client.Updates(ctx, account, cursor)
 		a.wx.Lock()
 		if a.wx.running == ctx && ctx.Err() == nil {
+			a.wx.online = err == nil
 			a.Connection.Finish(time.Now(), err)
 		}
 		a.wx.Unlock()
@@ -98,9 +99,11 @@ func (a *Service) consumeWechat(ctx context.Context, client wechatClient, accoun
 			s.Context = m.ContextToken
 		}
 		w.cursorRetry = false
+		w.messageAt, w.messageState = time.Now().Unix(), "running"
 		a.Messages.Start(time.Now())
 		err := a.saveWechat(s, false)
 		if err != nil {
+			w.messageState = "failed"
 			w.messageFailed = true
 			a.Messages.Finish(time.Now(), err)
 		}
@@ -116,6 +119,10 @@ func (a *Service) consumeWechat(ctx context.Context, client wechatClient, accoun
 		w.Lock()
 		if w.running == ctx {
 			w.messageFailed = processErr != nil || err != nil
+			w.messageState = "ok"
+			if w.messageFailed {
+				w.messageState = "failed"
+			}
 			a.Messages.Finish(time.Now(), errors.Join(processErr, err))
 			if processErr != nil {
 				w.problem = "微信消息处理未完成，请检查记录"

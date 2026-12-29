@@ -39,7 +39,7 @@ func (a *Service) enqueueMilestones(slots map[string]string) error {
  SELECT r.id,d.date,d.time,c.kind,'queued' FROM prefs ms
  JOIN ticks d ON d.time=CASE WHEN json_valid(ms.value) THEN json_extract(ms.value,'$.time') END
  CROSS JOIN records r JOIN countdown_meta m ON m.record_id=r.id CROSS JOIN channels c
- WHERE ms.key GLOB '` + records.MilestonePrefix + `[0-9]*'
+ WHERE ` + activeChannel + ` AND ms.key GLOB '` + records.MilestonePrefix + `[0-9]*'
  AND r.id=CAST(substr(ms.key,length('` + records.MilestonePrefix + `')+1) AS INTEGER)
  AND ms.key='` + records.MilestonePrefix + `'||r.id AND r.done=0
  AND (` + milestoneLabel + `)!=''

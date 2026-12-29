@@ -162,6 +162,7 @@ export function customize(layout, local, apply) {
       return apply(draft)
     }
     if (action === 'reset') {
+      if (location.hash === '#settings/appearance' && !confirm('仅将本浏览器的侧栏和手机底栏恢复为默认选择？保存布局后生效。')) return
       draft = normalize()
       draw()
       content.scrollTop = 0

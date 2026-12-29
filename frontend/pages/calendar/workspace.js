@@ -41,6 +41,7 @@ export function mountCalendar(view, path) {
   const floating = side => side === 'left' ? narrow.matches : compact.matches
   let overlay, request, record, expired = false, pending = false
   let desired = +m.day.slice(8), follow = path === 'calendar' && (!validDay(saved.day) || saved.follow === true)
+  let manageOnLoad = path === 'calendar/settings'
   let rendered, deferred = false
   const hash = () => '#calendar/'+m.mode+'/'+m.day
   const valid = () => !signal.aborted && !expired && instance === s.instance && view.contains(root)
@@ -308,6 +309,10 @@ export function mountCalendar(view, path) {
       }
       s.rows = []
       draw()
+      if (manageOnLoad) {
+        manageOnLoad = false
+        if (m.prefs.canManage) editor.open(m,{manage:true})
+      }
     } catch (e) {
       if (e.message === 'PAIR' && !signal.aborted && !editor.busy()) return error(e)
       if (!current()) return
@@ -460,6 +465,7 @@ export function mountCalendar(view, path) {
   return {
     hash,valid,busy:()=>busy() || pending,refresh,lock,
     navigate(next) {
+      manageOnLoad = next === 'calendar/settings'
       const route = routeFor(next,m,m.today)
       if (route.taskId && !m.layers.includes('task')) m.layers.push('task')
       return move(route.mode,route.day,{replace:true,today:next==='calendar' && follow,metadata:true,

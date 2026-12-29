@@ -1,3 +1,4 @@
+import { displayDate, displayTime } from './preferences.js'
 import { describe } from '../pages/countdown/dates.js'
 import { badge, btn, esc, icon } from './ui.js'
 import { projectedMoney } from '../pages/ledger/api.js'
@@ -24,8 +25,8 @@ export function row(r, compact = false, action = '') {
   const k = r.kind,
     check = k === 'task' || k === 'med'
   const detail = [
-    compact ? '' : r.occurrenceDate || r.date,
-    r.time,
+    compact ? '' : displayDate(r.occurrenceDate || r.date),
+    displayTime(r.time),
     k === 'habit' ? r.habitManaged ? '按计划打卡' : '每天' : '',
     r.tag,
     k === 'sport' ? `${r.amount} 分钟 · ${r.distance} km · ${r.kcal} kcal` : '',

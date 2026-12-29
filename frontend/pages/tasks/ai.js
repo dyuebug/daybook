@@ -5,7 +5,7 @@ import { refreshNotices } from './notices.js'
 import { pendingAdvice, rememberAdvice, rejected } from './pending.js'
 import { operations,periods,horizons,options,preferences,settingsFrom,renderItems,readItem } from './ai-fields.js'
 
-export function openAI(root,{store,signal,layer,toast,op,id,quick,refresh}) {
+export function openAI(root,{store,signal,layer,toast,op,id,quick,refresh,preferencesOpen=false}) {
   if (signal.aborted || root.querySelector('#task-ai')) return
   const m = store.model
   const dialog = document.createElement('dialog')
@@ -149,6 +149,10 @@ export function openAI(root,{store,signal,layer,toast,op,id,quick,refresh}) {
     settingsDirty=false
     locked=new Set(info.settings.plan.locked)
     find('[data-settings]').innerHTML=preferences(info.settings,info.local)
+    if (preferencesOpen) {
+      find('.ta-prefs').open = true
+      find('.ta-prefs summary').scrollIntoView({block:'nearest'})
+    }
     find('[data-model]').textContent=[info.notice||info.model,!info.settings.enabled?'待办 AI 已关闭，可展开设置启用':'发送前将显示具体内容'].filter(Boolean).join(' · ')
     find('[data-tools]').hidden=false
     find('[data-tools]').inert=false

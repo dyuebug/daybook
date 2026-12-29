@@ -152,7 +152,11 @@ const app = require('node:child_process').spawn(binary, ['-data', data, '-port',
       assert.equal(await p.evaluate(() => document.activeElement.matches('#side .brand')), true)
     }
     console.log('collapsed navigation + targets OK')
+    assert.ok(await p.evaluate(() => history.state?.daybookMenu && document.body.classList.contains('open')))
     await p.setViewportSize({ width: 1366, height: 768 })
+    // 转桌面时菜单异步退出临时历史项。先核对返回和背景解锁，再开始独立的重载导航。
+    await p.waitForFunction(() => !history.state?.daybookMenu && !document.body.classList.contains('open') &&
+      !document.querySelector('main[inert],#bottom[inert]'))
     await p.reload()
     await p.locator('#quick-title').waitFor()
     const checkContrast = async (selector, bg, min = 4.5) => {

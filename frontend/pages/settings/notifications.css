@@ -1,0 +1,17 @@
+#settings-channels .rowbody {
+  flex: 1 1 13rem;
+  overflow-wrap: anywhere;
+}
+#settings-channels .channel-actions {
+  max-width: 100%;
+  row-gap: var(--space-2);
+}
+#settings-channels .channel-actions button { min-height: var(--control-height); }
+#settings-channels .test-result.failure {
+  color: var(--danger);
+  background: var(--canvas);
+}
+@media (max-width: 630px) {
+  #settings-channels .channel-actions { width: 100%; }
+  #settings-channels .channel-actions button { min-height: 44px; }
+}

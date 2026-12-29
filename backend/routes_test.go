@@ -163,6 +163,13 @@ func TestManagementAccess(t *testing.T) {
 	auth := "Bearer " + storage.Pref(db, "pair")
 	for _, tt := range []struct{ path, body string }{
 		{"/api/assistant", ""},
+		{"/api/assistant?view=wechat", ""},
+		{"/api/assistant?view=wechat", `{"action":"test"}`},
+		{"/api/assistant?view=connections", ""},
+		{"/api/assistant?view=connections", `{"action":"qq-connect"}`},
+		{"/api/settings?view=summary", ""},
+		{"/api/settings?view=channels", ""},
+		{"/api/settings", `{"action":"pause","kind":"qq"}`},
 		{"/api/assistant/models", ""},
 		{"/api/assistant/models", `{"action":"enable","enabled":true,"revision":0}`},
 		{"/api/assistant", `{"action":"configure","agent":"学习"}`},
@@ -177,4 +184,18 @@ func TestManagementAccess(t *testing.T) {
 	}
 	testutil.Request(t, local, "/api/settings", `{"action":"disconnect","kind":"wechat"}`, 400)
 	testutil.Request(t, local, "/api/assistant", "", 200)
+}
+
+func TestSettingsSummaries(t *testing.T) {
+	a := testApp(t)
+	h := a.routes()
+	for _, view := range []string{"summary", "channels"} {
+		w := testutil.Request(t, h, "/api/settings?view="+view, "", 200)
+		body := w.Body.String()
+		if w.Header().Get("Cache-Control") != "no-store" || strings.Contains(body, `"pair"`) ||
+			strings.Contains(body, `"feed"`) || !strings.Contains(body, `"channels"`) ||
+			strings.Contains(body, `"qqAssistant"`) != (view == "channels") {
+			t.Fatal("设置摘要字段或缓存策略错误")
+		}
+	}
 }

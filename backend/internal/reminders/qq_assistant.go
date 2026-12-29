@@ -91,13 +91,14 @@ func validAssistantQR(qr string) bool {
 func (a *Service) configureQQAssistant(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		qqAssistant
-		Clear bool
+		Clear              bool
+		Instance, Revision *string
 	}
 	if err := webapi.Decode(w, r, &input); err != nil || (input.Clear && input.qqAssistant != (qqAssistant{})) {
 		webapi.Fail(w, 400, "助手配置格式或内容长度有误")
 		return
 	}
-	if !a.reserveQQ(w) {
+	if !checkInstance(w, a.DB, input.Instance) || !a.reserveQQ(w) {
 		return
 	}
 	defer a.pendingTests.Delete("qq")
@@ -107,7 +108,7 @@ func (a *Service) configureQQAssistant(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if input.Clear {
-		err = a.clearQQAssistant()
+		err = a.saveQQAssistant("", input.Revision)
 	} else {
 		if err := notify.ValidateQQCredentials(input.AppID, input.Secret); err != nil {
 			webapi.Fail(w, 400, err.Error())
@@ -120,8 +121,12 @@ func (a *Service) configureQQAssistant(w http.ResponseWriter, r *http.Request) {
 		var raw string
 		raw, err = credentials.Encode(input.qqAssistant)
 		if err == nil {
-			_, err = a.DB.Exec("INSERT OR REPLACE INTO prefs VALUES('qqAssistant',?)", raw)
+			err = a.saveQQAssistant(raw, input.Revision)
 		}
+	}
+	if errors.Is(err, errSettingsChanged) {
+		conflict(w, "VERSION_CONFLICT", err.Error())
+		return
 	}
 	if err != nil {
 		webapi.Fail(w, 500, "无法保存日序小助手配置")
@@ -132,12 +137,21 @@ func (a *Service) configureQQAssistant(w http.ResponseWriter, r *http.Request) {
 }
 
 // 兼容旧版的会话副本，只去掉凭据，保留停用、已处理消息和未知字段。
-func (a *Service) clearQQAssistant() error {
+func (a *Service) saveQQAssistant(value string, revision *string) error {
 	tx, err := a.DB.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	if err = nextRevision(tx, "qq", revision); err != nil {
+		return err
+	}
+	if value != "" {
+		if err = requireOne(tx.Exec("INSERT OR REPLACE INTO prefs VALUES('qqAssistant',?)", value)); err != nil {
+			return err
+		}
+		return tx.Commit()
+	}
 	if _, err = tx.Exec("DELETE FROM prefs WHERE key='qqAssistant'"); err != nil {
 		return err
 	}

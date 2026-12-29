@@ -152,6 +152,21 @@ async function main() {
       assert.deepEqual(await p.locator(modelName).evaluate((el) =>
         [el === document.activeElement, el.selectionStart, el.selectionEnd, el.value]), [true, 1, 3, '保持输入位置'])
     })
+    // info 切换实例时，模型读响应也必须归属于新实例。分别覆盖不一致和一致两种情况。
+    async function switchModelInstance(p) {
+      await p.route('**/api/assistant/models',async route => {
+        const res = await route.fetch()
+        await route.fulfill({response:res,json:{...await res.json(),instance:'review-changed'}})
+      },{times:1})
+    }
+    await check('模型响应实例不一致时不展示可编辑表单', async (p) => {
+      await switchModelInstance(p)
+      await p.goto(url + '/#settings/ai')
+      await p.waitForSelector('#assistant-models [data-am=reload]')
+      assert.equal(await p.locator('#model-service').count(),0)
+      await p.click('#assistant-models [data-am=reload]')
+      assert.equal(await p.inputValue(modelName),'')
+    })
     await check('目标保存后发现实例变化，不得继续复用旧实例模型面板', async (p) => {
       await p.goto(url + '/#settings')
       await p.fill(modelName, '上一实例的未保存配置')
@@ -159,6 +174,7 @@ async function main() {
         const res = await route.fetch()
         await route.fulfill({ response: res, json: { ...(await res.json()), instance: 'review-changed' } })
       }, { times: 1 })
+      await switchModelInstance(p)
       await p.fill('#goal input', '2203')
       await p.click('#goal .primary')
       await p.locator('#toast[data-kind=success]').waitFor()
@@ -203,6 +219,7 @@ async function main() {
       assert.equal(status, 503)
       await p.waitForSelector('[data-act=retry-panel]')
       assert.equal(await p.locator('#goal, #model-service').count(), 0)
+      await switchModelInstance(p)
       await p.click('[data-act=retry-panel]')
       assert.equal(await p.inputValue(modelName), '')
       assert.equal((await api('assistant/models')).models.length, 0)

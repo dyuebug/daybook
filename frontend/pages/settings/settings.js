@@ -1,77 +1,14 @@
-import { appearancePanel } from './appearance.js'
-import { s } from '../../shared/state.js'
-import { btn, esc, icon } from '../../shared/ui.js'
+import { btn } from '../../shared/ui.js'
 import { choose, dialog, field } from '../../shared/forms.js'
+import { frame } from './catalog.js'
+import { settingsContent } from './content.js'
+import { channels } from './notifications.js'
+import { s } from '../../shared/state.js'
 
-const channels = { wecom: '企业微信', feishu: '飞书', dingtalk: '钉钉', qq: 'QQ 机器人', email: '邮箱' }
-function deliverySummary(state, info) {
-  if (!info?.planned) return ''
-  const attempts = info.attempts ? ` · 已尝试 ${info.attempts} 次` : ''
-  const reason = info.reason || (state === 'failed' ? '旧记录未保存具体原因' : '')
-  return `<small>计划时间 ${esc(info.planned)}${esc(attempts)}</small>${
-    reason ? `<small class="delivery-reason">${esc(reason)}</small>` : ''
-  }`
+export function settings(config, tests, key) {
+  return frame(key, settingsContent(key, config, tests), s.local)
 }
-function channelRow(k, name, state, test, assistant, summary) {
-  const busy = test?.state === 'pending'
-  let connect = state ? '重新配置' : '配置'
-  let detail = state || '未配置'
-  if (assistant) {
-    if (assistant.ready) connect = assistant.bound ? '重新绑定' : '绑定助手'
-    else if (!state) connect = '自定义机器人'
-    if (assistant.bound) name = assistant.target === 'group' ? '日序小助手 · QQ 群' : '日序小助手 · QQ 私聊'
-    else if (state) name = 'QQ 机器人 · 自定义'
-    else if (assistant.ready) detail = '助手已设置 · 未绑定'
-  }
-  const send = btn(
-    'test:' + k,
-    icon('send', 15) + '<span>' + (busy ? '发送中…' : '发送测试消息') + '</span>',
-    'soft',
-  )
-  const feedback = test
-    ? `<small role="status" class="test-result ${test.state}">${esc(test.text)}</small>`
-    : ''
-  return `<div class="channel-row">
-    <div class="row">${icon(k === 'email' ? 'mail' : 'send')}<div class="rowbody">${name}<small>${detail}</small>${summary}</div>
-      <fieldset class="channel-actions" ${busy ? 'disabled' : ''}>
-        ${state ? send : ''}
-        ${assistant && !assistant.bound ? btn('qq-setup', assistant.ready ? '助手设置' : '设置日序小助手', 'line') : ''}
-        ${btn('connect:' + k, connect, 'line')}
-        ${state ? btn('disconnect:' + k, assistant?.bound ? '解绑' : '断开', 'danger') : ''}
-      </fieldset>
-    </div>${state ? feedback : ''}
-  </div>`
-}
-export function settings(config, tests) {
-  if (!s.local)
-    return `${appearancePanel()}<section><h2>已连接电脑端</h2><p>通知、订阅和目标请在电脑上管理。</p>${btn('unpair', '断开配对', 'line')}</section>`
-  const status = {
-    ready: '已配置 · 暂无提醒记录',
-    sent: '最近定时提醒 · 平台已受理',
-    queued: '最近定时提醒 · 等待发送',
-    failed: '最近定时提醒 · 发送失败',
-    expired: '最近定时提醒 · 已过期',
-  }
-  return `${appearancePanel()}<section class="goal-panel"><h2>每日饮水目标</h2><form id="goal">${field('goal', '目标（mL）', s.goal, 'number', 'min="1" max="50000" required')}<button class="primary">保存目标</button></form></section>
- <section id="assistant-models" aria-label="Agent 助手模型服务"></section>
- <section><h2>通知渠道</h2><p>群成员可见待办和倒数日的标题。习惯和用药仅站内提醒，请保持页面打开。<br>点击「发送测试消息」会立即向该渠道发送一条不含个人记录的消息。</p>
- ${Object.entries(channels)
-   .map(([k, name]) =>
-     channelRow(
-       k,
-       name,
-       status[config.channels[k]],
-       tests[k],
-       k === 'qq' && config.qqAssistant,
-       deliverySummary(config.channels[k], config.deliveries?.[k]),
-     ),
-   )
-   .join('')}</section>
- <section><h2>全局 ICS 日历订阅</h2><p>使用日历客户端的「从网址订阅」功能。订阅不含习惯与健康记录，笔记仅显示类别。默认链接仅限本机，跨设备请替换为可访问的 HTTPS 服务地址。</p>
- <div class="chips">${btn('copy:feed', icon('copy', 16) + '复制订阅链接', 'soft')}${btn('reset:feed', '重置链接', 'line')}</div></section>
- <section><h2>手机配对</h2><p>启用 HTTPS 访问后，在手机浏览器打开服务地址并粘贴配对码。重置会断开其他设备。</p>
- <div class="chips">${btn('copy:pair', icon('smartphone', 16) + '复制配对码', 'soft')}${btn('reset:pair', '重置配对码', 'line')}</div></section>`
-}
+
 const qqCredentials = () =>
   field(
     'appId',
@@ -84,7 +21,7 @@ const qqCredentials = () =>
 export function assistantSetup(ready) {
   return dialog(
     '设置日序小助手',
-    '<p>在本机填写一次 QQ 开放平台的机器人凭据。以后绑定私聊或群聊时，无需再次填写。</p>' +
+    '<p>在本机填写一次 QQ 开放平台的机器人凭据。以后绑定私聊时，无需再次填写。</p>' +
       qqCredentials() +
       '<label>机器人添加二维码（可选）<input type="file" name="qr" accept="image/png"></label>' +
       '<small>使用官方提供的 PNG 图片，最大 90 KiB，宽高均不超过 1024 像素。</small>' +
@@ -100,13 +37,14 @@ function qqConnection(assistant, custom) {
   const intro = builtin
     ? '<input type="hidden" name="ticket">' +
       (assistant.qr
-        ? '<canvas class="qq-qr" role="img" aria-label="日序小助手添加二维码"></canvas><small>请用手机 QQ 扫码添加助手。群聊提醒需先邀请助手入群。</small>'
-        : '<small>请先在 QQ 添加助手为好友，或邀请助手加入目标群。</small>')
+        ? '<canvas class="qq-qr" role="img" aria-label="日序小助手添加二维码"></canvas><small>请用手机 QQ 扫码添加助手。群聊提醒请使用自定义机器人。</small>'
+        : '<small>请先在 QQ 添加助手为好友，，群聊提醒请使用自定义机器人。</small>')
     : qqCredentials()
-  const target = `<label>接收方式<select name="target"><option value="group">QQ 群</option><option value="c2c" ${builtin ? 'selected' : ''}>QQ 私聊</option></select></label>`
+  const target = `<label>接收方式<select name="target">${builtin ? '' : '<option value="group">QQ 群</option>'}<option value="c2c" ${builtin ? 'selected' : ''}>QQ 私聊</option></select></label>`
   const bind =
     '<div class="qq-bind"><button type="button" class="soft">开始绑定</button>' +
-    '<small role="status">匹配绑定码后将自动发送一条「日序测试消息」，群成员可见。</small></div>'
+    '<small role="status">匹配绑定码后将自动发送一条「日序测试消息」。' +
+    (builtin ? '助手仅支持私聊。' : '群聊中的所有成员均可见。') + '</small></div>'
   const manual = builtin
     ? ''
     : field(

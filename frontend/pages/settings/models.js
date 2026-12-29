@@ -1,3 +1,4 @@
+import { s } from '../../shared/state.js'
 import { api } from '../../shared/api.js'
 import { esc, icon } from '../../shared/ui.js'
 
@@ -115,6 +116,16 @@ function report(out, text, failed = false) {
   out.textContent = text
 }
 
+function lastFailure(issue) {
+  const operation = {
+    get: '读取', save: '保存', default: '切换默认模型', enable: '启停',
+    list: '获取模型列表', test: '连接测试', delete: '删除',
+  }[issue?.operation]
+  if (!operation || !issue.at) return '暂无记录'
+  const when = new Date(issue.at * 1000).toLocaleString('zh-CN')
+  return esc(when + ' · ' + operation + ' · HTTP ' + issue.status)
+}
+
 function bindForm(form) {
   const { provider, baseUrl, apiKey, clearApiKey, model } = form.elements
   const choice = form.querySelector('#model-choice')
@@ -162,8 +173,31 @@ function showChoices(form, names) {
   choice.parentElement.hidden = false
 }
 
+// 只接受和提交动作一致的最新配置，避免异常响应清空编辑中的参数。
+function matchesSettings(result, data, previous) {
+  if (!Array.isArray(result?.models) || !Number.isSafeInteger(result.revision) ||
+    typeof result.enabled !== 'boolean' || typeof result.defaultId !== 'string') return false
+  const ids = new Set(result.models.map(m => m?.id))
+  if (ids.size !== result.models.length || result.models.some(m => !m?.id || !m.name || !m.model || !m.baseUrl)) return false
+  if (ids.size ? !ids.has(result.defaultId) : result.defaultId || result.enabled) return false
+  if (!data) return true
+  if (result.revision !== data.revision + 1) return false
+  const old = previous.models
+  if (data.action === 'enable') return result.enabled === data.enabled && result.defaultId === previous.defaultId
+  if (data.action === 'default') return result.defaultId === data.id
+  if (data.action === 'delete') return !ids.has(data.id) && ids.size === old.length - 1
+  const edit = data.model
+  const saved = result.models.find(m => edit.id ? m.id === edit.id : !old.some(p => p.id === m.id))
+  if (!saved || ids.size !== old.length + (edit.id ? 0 : 1)) return false
+  const hadKey = old.find(m => m.id === edit.id)?.apiKeySet
+  if (saved.apiKeySet !== !!(edit.apiKey || (hadKey && !edit.clearApiKey))) return false
+  return ['name', 'model', 'provider', 'baseUrl', 'maxTokens', 'contextLimit', 'temperature', 'timeoutSeconds', 'stream']
+    .every(key => saved[key] === edit[key])
+}
+
 // 表单和请求只存在于本次页面生命周期内。测试、列表读取均由用户发起。
 export function mountModels(panel) {
+  const instance = s.instance
   let state, editing, active
   const dispose = new AbortController()
 
@@ -176,7 +210,9 @@ export function mountModels(panel) {
         <span></span>${enabled ? '已启用' : '已关闭'}</button>` : ''}
       ${button('new', icon('plus', 16) + '添加模型', 'primary')}
     </div>
-    <p>日程与学习问答、图片识别及记账辅助共用默认模型。密钥保存在本机，不会回显。</p>
+    <p>日程与学习问答、图片识别及记账辅助共用默认模型。图片识别需模型支持视觉输入。
+      启用后，相关对话、记录和资料可能发送至所选服务。密钥保存在本机，不会回显。</p>
+    <small class="am-history">本次服务启动以来，模型设置最近错误 · ${lastFailure(state.lastError)}</small>
     <output role="status">${esc(message)}</output>
     <div class="am-list">${chosen ? modelRow(chosen, true) : '<small>还没有模型，保存首个模型后将自动启用。</small>'}
       ${models.filter((m) => m.id !== defaultId).map((m) => modelRow(m, false)).join('')}</div>`
@@ -218,25 +254,34 @@ export function mountModels(panel) {
       const result = await api(endpoint, data, undefined, controller.signal)
       if (dispose.signal.aborted || !panel.isConnected || active !== controller) return
       if (action === 'list') {
+        if (!Array.isArray(result?.models) || result.models.some(name => typeof name !== 'string'))
+          throw new Error('模型列表回执不完整，请检查服务。')
         showChoices(box, result.models)
         report(out, `已获取 ${result.models.length} 个模型，请选择或手动输入。`)
       } else if (action === 'test') {
+        if (typeof result?.text !== 'string' || !result.text.trim())
+          throw new Error('模型测试未返回文字，请检查服务。')
         const usage = result.usage
         report(out, '连接成功 · ' + result.text + (usage ? `\n用量 · 输入 ${usage.promptTokens}，输出 ${usage.completionTokens} Token` : ''))
       } else {
+        if (!instance || s.instance !== instance || result?.instance !== instance || !matchesSettings(result, data, state))
+          throw new Error('模型配置回执不完整，请重新加载。')
         state = result
         render(action === 'load' ? '' : '已保存')
         if (action === 'load' && !state.models.length) edit()
       }
     } catch (err) {
       if (dispose.signal.aborted || !panel.isConnected || active !== controller) return
-      if (controller.signal.aborted) {
+      const unknown = data && !check && (!err.status || err.status >= 500)
+      if (unknown) {
+        report(out, '未确认保存结果。请保留当前输入，先重新加载核对配置，再决定是否重试。', true)
+      } else if (controller.signal.aborted) {
         const message = controller.signal.reason === 'timeout' ? '请求超时，请重试。' : action === 'list' ? '已取消获取' : '已取消测试'
         report(out, message, true)
       } else {
         report(out, err instanceof TypeError ? '连接失败，请检查服务后重试。' : err.message, true)
       }
-      if (action === 'load' || err.status === 409) out.insertAdjacentHTML('afterend', button('reload', '重新加载'))
+      if (action === 'load' || err.status === 409 || unknown) out.insertAdjacentHTML('afterend', button('reload', '重新加载'))
     } finally {
       clearTimeout(timer)
       if (active === controller) {
@@ -256,7 +301,7 @@ export function mountModels(panel) {
     const form = box.matches('form')
     const m = form ? readForm(box, editing, action) : state.models.find((m) => m.id === (box.dataset.id || state.defaultId))
     if (!m) return
-    const data = { revision: state.revision, action }
+    const data = { instance, revision: state.revision, action }
     if (form) data.model = m
     else if (action === 'enable') data.enabled = !state.enabled
     else data.id = m.id

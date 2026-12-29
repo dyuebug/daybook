@@ -16,6 +16,7 @@ import (
 
 type qqView struct {
 	Status string `json:"status"`
+	Online bool   `json:"online"`
 	Target string `json:"target,omitempty"`
 	Error  string `json:"error,omitempty"`
 }
@@ -33,6 +34,7 @@ type qqRuntime struct {
 	running context.Context
 	cancel  context.CancelFunc
 	problem string
+	online  bool
 }
 
 func (a *Service) loadQQSession() (qqSession, error) {
@@ -107,6 +109,7 @@ func (a *Service) qqStatus() qqView {
 	}
 	if q.running != nil {
 		view.Status = "connected"
+		view.Online = q.online
 	} else if q.problem != "" {
 		view.Status = "error"
 	}
@@ -169,6 +172,7 @@ func (a *Service) RestoreQQ() {
 
 func (a *Service) startQQLocked() {
 	q := &a.qq
+	q.online = false
 	q.running, q.cancel = context.WithCancel(context.Background())
 	run, session := q.running, q.session
 	go a.receiveQQ(run, session)
@@ -232,7 +236,13 @@ func (a *Service) receiveQQ(ctx context.Context, session qqSession) {
 			case <-time.After(delay):
 			}
 		}
-		err := receive(ctx, session.Config, nil, func(msg notify.QQMessage) error { return a.consumeQQ(ctx, msg) })
+		err := receive(ctx, session.Config, func() {
+			a.qq.Lock()
+			defer a.qq.Unlock()
+			if a.qq.running == ctx {
+				a.qq.online, a.qq.problem = true, ""
+			}
+		}, func(msg notify.QQMessage) error { return a.consumeQQ(ctx, msg) })
 		if ctx.Err() != nil {
 			return
 		}
@@ -242,6 +252,7 @@ func (a *Service) receiveQQ(ctx context.Context, session qqSession) {
 			q.Unlock()
 			return
 		}
+		q.online = false
 		q.problem = "QQ 接收暂时中断，正在重试"
 		if err != nil {
 			q.problem = fmt.Sprintf("QQ 接收异常，正在重试（%s）", safeQQError(err))

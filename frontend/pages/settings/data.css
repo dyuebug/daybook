@@ -1,0 +1,46 @@
+.sys-section {
+  padding-block: var(--space-4);
+  font-size: var(--font-control);
+  overflow-wrap: anywhere;
+}
+.sys-section:first-child { padding-top: 0; }
+.sys-section:last-child { padding-bottom: 0; }
+.sys-section + .sys-section, .sys-job + .sys-job { border-top: 1px solid var(--line); }
+.sys-heading, .sys-links { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+.sys-heading { justify-content: space-between; margin-bottom: var(--space-2); }
+.sys-heading h2 { margin: 0; }
+.sys-heading button, .sys-links a { min-height: var(--control-height); }
+.sys-links a {
+  display: inline-flex;
+  align-items: center;
+  padding-inline: var(--space-3);
+  background: var(--light);
+  color: var(--green);
+  border-radius: var(--radius);
+  font-weight: 500;
+  text-decoration: none;
+}
+.sys-links a:hover { text-decoration: underline; }
+.sys-section p { color: var(--sub); margin: var(--space-2) 0; font-size: inherit; }
+.sys-section .sys-warning { color: var(--danger); }
+.sys-facts { margin: 0; }
+.sys-facts > div {
+  display: grid;
+  grid-template-columns: minmax(7em, 27%) minmax(0, 1fr);
+  gap: var(--space-1) var(--space-3);
+  padding-block: var(--space-1);
+}
+.sys-facts dt, .sys-guide ol { color: var(--sub); }
+.sys-facts dd { margin: 0; font-variant-numeric: tabular-nums; }
+.sys-job summary, .sys-guide summary {
+  cursor: pointer;
+  min-height: var(--row-height);
+  padding-block: var(--row-space);
+}
+.sys-job summary span { float: right; color: var(--sub); }
+.sys-job[open] { padding-bottom: var(--space-2); }
+.sys-guide ol { margin: 0; padding-inline-start: 1.5em; }
+@media (max-width: 620px) {
+  .sys-section :is(summary, a, button) { min-height: 44px; }
+  .sys-facts > div { grid-template-columns: minmax(0, 1fr); }
+}

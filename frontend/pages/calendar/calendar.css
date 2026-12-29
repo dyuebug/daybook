@@ -30,7 +30,7 @@
 }
 .grid small { padding-bottom: 10px; }
 .grid .out { color: var(--muted); background: var(--paper); }
-.grid small:nth-child(n + 6), .grid .weekend:not(.now, :has(.work)) b { color: #a8593c; }
+.grid small.weekend, .grid .weekend:not(.now, :has(.work)) b { color: #a8593c; }
 .grid b {
   display: inline-block;
   width: 26px;

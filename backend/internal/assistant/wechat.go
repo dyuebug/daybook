@@ -25,11 +25,16 @@ type wechatClient interface {
 
 // 网页只接收显示状态。密钥、游标和对话令牌随本机账号加密保存。
 type wechatView struct {
-	Status    string `json:"status"`
-	QR        string `json:"qr,omitempty"`
-	Error     string `json:"error,omitempty"`
-	Notify    bool   `json:"notify"`
-	CanNotify bool   `json:"canNotify"`
+	Status       string `json:"status"`
+	Bound        bool   `json:"bound"`
+	Online       bool   `json:"online"`
+	Revision     string `json:"revision"`
+	MessageAt    int64  `json:"messageAt,omitempty"`
+	MessageState string `json:"messageState,omitempty"`
+	QR           string `json:"qr,omitempty"`
+	Error        string `json:"error,omitempty"`
+	Notify       bool   `json:"notify"`
+	CanNotify    bool   `json:"canNotify"`
 }
 
 type wechatSession struct {
@@ -40,19 +45,22 @@ type wechatSession struct {
 
 type wechatRuntime struct {
 	sync.Mutex
-	receivers     sync.WaitGroup
-	stopping      int
-	messageFailed bool
-	cursorRetry   bool
-	client        wechatClient
-	session       wechatSession
-	pending       weixin.Login
-	until         time.Time
-	qr, problem   string
-	expired       bool
-	generation    uint64
-	cancel        context.CancelFunc
-	running       context.Context
+	receivers              sync.WaitGroup
+	stopping               int
+	messageFailed          bool
+	cursorRetry            bool
+	online, testing        bool
+	messageAt              int64
+	messageState, revision string
+	client                 wechatClient
+	session                wechatSession
+	pending                weixin.Login
+	until                  time.Time
+	qr, problem            string
+	expired                bool
+	generation             uint64
+	cancel                 context.CancelFunc
+	running                context.Context
 }
 
 func (w *wechatRuntime) transport() wechatClient {
@@ -74,6 +82,9 @@ func (w *wechatRuntime) reset(expired bool) {
 	w.qr, w.problem = "", ""
 	w.messageFailed = false
 	w.cursorRetry = false
+	w.online, w.testing = false, false
+	w.messageAt, w.messageState = 0, ""
+	w.revision = rand.Text()
 	w.expired = expired
 }
 
@@ -84,10 +95,16 @@ func (a *Service) wechatStatus() wechatView {
 	if w.pending.Code != "" && !time.Now().Before(w.until) {
 		w.reset(true)
 	}
-	view := wechatView{Status: "disconnected", Error: w.problem}
+	if w.revision == "" {
+		w.revision = rand.Text()
+	}
+	view := wechatView{Status: "disconnected", Error: w.problem, Revision: w.revision}
 	switch {
 	case w.running != nil:
 		view.Status = "connected"
+		view.Bound = w.session.Account.UserID != "" && w.session.Account.Token != ""
+		view.Online = w.online
+		view.MessageAt, view.MessageState = w.messageAt, w.messageState
 		view.Notify = w.session.ReminderID != ""
 		view.CanNotify = w.session.Context != ""
 	case w.pending.Code != "":
@@ -102,6 +119,9 @@ func (a *Service) wechatAction(ctx context.Context, in input) error {
 	w := &a.wx
 	w.Lock()
 	defer w.Unlock()
+	if in.connectionRevision != "" && in.connectionRevision != w.revision {
+		return errSessionChanged
+	}
 	switch in.Action {
 	case "disconnect":
 		if err := a.saveWechat(wechatSession{}, true); err != nil {
@@ -271,6 +291,7 @@ func (a *Service) startWechat() {
 	w.pending = weixin.Login{}
 	w.qr, w.problem = "", ""
 	w.expired = false
+	w.revision = rand.Text()
 	w.running, w.cancel = context.WithCancel(context.Background())
 	a.Messages.Resume()
 	w.receivers.Add(1)

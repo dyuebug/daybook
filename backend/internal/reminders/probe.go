@@ -11,19 +11,22 @@ import (
 )
 
 // 只测试已保存的单个渠道。请求结束即释放，不进入正式提醒队列。
-func (a *Service) testChannel(ctx context.Context, kind string) (int, string) {
+func (a *Service) testChannel(ctx context.Context, kind string, revision *string) (int, string) {
 	if _, busy := a.pendingTests.LoadOrStore(kind, struct{}{}); busy {
 		return http.StatusConflict, "该渠道正在发送测试消息，请稍候"
 	}
 	defer a.pendingTests.Delete(kind)
 
-	var raw string
-	err := a.DB.QueryRowContext(ctx, "SELECT config FROM channels WHERE kind=?", kind).Scan(&raw)
+	var raw, current string
+	err := a.DB.QueryRowContext(ctx, "SELECT config, COALESCE((SELECT value FROM prefs WHERE key=?),'') FROM channels WHERE kind=?", revisionPrefix+kind, kind).Scan(&raw, &current)
 	if errors.Is(err, sql.ErrNoRows) {
 		return http.StatusBadRequest, "请先配置并保存该通知渠道"
 	}
 	if err != nil {
 		return http.StatusInternalServerError, "无法读取通知配置，请稍后重试"
+	}
+	if revision != nil && *revision != current {
+		return http.StatusConflict, errSettingsChanged.Error()
 	}
 	config, err := a.channelConfig(kind, raw)
 	if err != nil || notify.Validate(kind, config) != nil {

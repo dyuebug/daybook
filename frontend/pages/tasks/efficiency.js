@@ -92,7 +92,8 @@ export function mountEfficiency(view,page,id,day) {
     component = (focus ? createFocus : createHabits)(host,{
       store,signal,layer,toast,openTask:taskId=>openLinkedTask(taskId,store.model.instance),
     })
-    return component.show(id,day)
+    await component.show(id,day)
+    if (!signal.aborted && focus && location.hash === '#focus/settings') component.openSettings()
   }
   status.querySelector('button').addEventListener('click',refresh,{signal})
   window.addEventListener('beforeunload',e=>{

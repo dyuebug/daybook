@@ -352,5 +352,5 @@ export function createFocus(host,{store,signal,toast,openTask}) {
     if (!dirty && !retry && !writing) closeEditor()
   }
   signal.addEventListener('abort',hide,{once:true})
-  return {show,hide,refresh,pending:()=>dirty || !!retry,busy:()=>writing}
+  return {show,hide,refresh,openSettings:()=>data && edit('settings'),pending:()=>dirty || !!retry,busy:()=>writing}
 }

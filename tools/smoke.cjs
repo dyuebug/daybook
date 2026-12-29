@@ -72,7 +72,9 @@ async function main() {
   assert.equal(invalid.status, 403)
   const settings = await fetch(url + '/api/settings', { headers, signal: AbortSignal.timeout(5000) })
   assert.equal(settings.status, 200)
-  const { feed } = await settings.json()
+  const { feed, revisions } = await settings.json()
+  const { instance: settingsInstance } = await (await fetch(url + '/api/info', { headers })).json()
+  const qqRevision = async () => (await (await fetch(url + '/api/settings', { headers })).json()).revisions['channel.qq']
   const calendar = await fetch(url + '/calendar/' + feed + '.ics', { signal: AbortSignal.timeout(5000) })
   assert.equal(calendar.status, 200)
   assert.match(await calendar.text(), /^BEGIN:VCALENDAR\r\n/)
@@ -147,7 +149,7 @@ async function main() {
   }
   const snap = async (name) => {
     await page.waitForTimeout(280)
-    await page.screenshot({ path: path.join(dir, name + '.png'), fullPage: true })
+    await page.screenshot({ path: path.join(dir, name + '.png'), fullPage: true, mask: [page.locator('.qq-bind strong, .qq-qr, #connection input, #qq-assistant input')] })
     assert.ok(
       await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
       name + ' overflow',
@@ -369,7 +371,7 @@ async function main() {
     assert.match(await row('feishu').innerText(), /等待发送[\s\S]*测试超时/)
     assert.deepEqual(
       probes,
-      ['qq', 'qq', 'email', 'wecom', 'feishu', 'dingtalk'].map((kind) => ({ action: 'test', kind })),
+      ['qq', 'qq', 'email', 'wecom', 'feishu', 'dingtalk'].map((kind) => ({ action: 'test', kind, instance: settingsInstance })),
     )
     await snap('notification-test')
     await page.setViewportSize({ width: 320, height: 680 })
@@ -420,6 +422,7 @@ async function main() {
       assert.ok(await save.isDisabled())
       assert.ok(await page.locator('#connection [name=target]').isDisabled())
       assert.deepEqual(await page.evaluate(() => JSON.parse(window.binding.body)), {
+        instance: settingsInstance,
         appID: '123456',
         secret: 'fake-qq-secret',
         target,
@@ -468,6 +471,8 @@ async function main() {
     await submit()
     assert.deepEqual((await request).postDataJSON(), {
       action: 'connect',
+      instance: settingsInstance,
+      revision: revisions['channel.qq'],
       kind: 'qq',
       config: { appId: '123456', secret: 'fake-qq-secret', target: 'c2c', openid: 'bound-id' },
     })
@@ -519,6 +524,8 @@ async function main() {
     assert.ok(await save.isDisabled())
     const bindPath = '**/api/qq/bind'
     const settingsPath = '**/api/settings'
+    const revision = await qqRevision()
+    assert.ok(revision)
     const binds = []
     await page.route(bindPath, (route) => {
       binds.push(route.request().postDataJSON())
@@ -533,27 +540,32 @@ async function main() {
         return route.fulfill({ json: { ok: true } })
       }
       return route.fulfill({
-        json: { channels: { qq: 'ready' }, qqAssistant: { ready: true, bound: true, target: 'group' } },
+        json: { channels: { qq: 'ready' }, qqAssistant: { ready: true, bound: true, target: 'c2c' } },
       })
     }
     await page.route(settingsPath, mockConfirmation)
     await page.click('.qq-bind button')
     await wait('确认收到并保存')
+    // 内置助手只允许私聊。切换模式必须丢弃旧票据，自定义机器人仍可选群。
+    assert.deepEqual(await target.locator('option').evaluateAll(els => els.map(el => el.value)), ['c2c'])
+    await click('qq-mode:custom')
     await target.selectOption('group')
+    assert.equal(await target.inputValue(), 'group')
+    await click('qq-mode:assistant')
     assert.ok(await save.isDisabled())
     await page.click('.qq-bind button')
     await wait('确认收到并保存')
     assert.deepEqual(
       binds,
-      ['c2c', 'group'].map((target) => ({ assistant: true, target })),
+      ['c2c', 'c2c'].map((target) => ({ assistant: true, target, instance: settingsInstance })),
     )
     await page.setViewportSize({ width: 320, height: 680 })
     await snap('mobile-qq-assistant')
     assert.ok(await page.locator('#modal').evaluate((m) => m.scrollWidth <= m.clientWidth))
     await submit()
     await wait('解绑')
-    assert.match(await page.locator('#view').innerText(), /日序小助手 · QQ 群/)
-    assert.deepEqual(confirmed, { action: 'connect', kind: 'qq', ticket: 'mock-ticket' })
+    assert.match(await page.locator('#view').innerText(), /日序小助手 · QQ 私聊/)
+    assert.deepEqual(confirmed, { action: 'connect', kind: 'qq', ticket: 'mock-ticket', instance: settingsInstance, revision })
     await page.unroute(settingsPath, mockConfirmation)
     await page.unroute(bindPath)
     await click('disconnect:qq')

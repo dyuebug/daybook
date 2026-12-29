@@ -18,7 +18,7 @@ export async function assistantConfig({ appId, secret, qr }) {
   return { ...config, qr: base64(bytes) }
 }
 
-export function setupQQBinding(form, qr) {
+export function setupQQBinding(form, qr, instance) {
   const { appId, secret, target, openid, ticket } = form.elements
   const button = form.querySelector('.qq-bind button')
   const mode = form.querySelector('.qq-mode')
@@ -30,7 +30,7 @@ export function setupQQBinding(form, qr) {
     const canvas = form.querySelector('canvas')
     paintQR(canvas, qr).catch(() => {
       if (!canvas.isConnected) return
-      canvas.nextElementSibling.textContent = '二维码显示失败，请直接在 QQ 添加助手或邀请助手入群。'
+      canvas.nextElementSibling.textContent = '二维码显示失败，请直接在 QQ 添加助手为好友。'
       canvas.remove()
     })
   }
@@ -71,7 +71,7 @@ export function setupQQBinding(form, qr) {
     busy(true)
     status.textContent = '正在连接 QQ 机器人…'
     try {
-      const result = await bindQQ(credentials, signal, (code) => {
+      const result = await bindQQ({ ...credentials, instance }, signal, (code) => {
         if (signal.aborted) return
         const group = credentials.target === 'group'
         status.textContent = group

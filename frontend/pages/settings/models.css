@@ -1,4 +1,5 @@
 #assistant-models {
+  container-type: inline-size;
   --am-warning: var(--warning, #955115);
   --am-danger: var(--danger, #ad4137);
   overflow-wrap: anywhere;
@@ -115,6 +116,10 @@
   scroll-margin-block: 16px 86px;
 }
 #model-service output { background: var(--paper); }
+@container (max-width: 540px) {
+  #assistant-models .am-grid,
+  #assistant-models .am-picker { display: grid; grid-template-columns: minmax(0, 1fr); }
+}
 @media (max-width: 740px) {
   #assistant-models .am-title h2 { flex: 1 0 100%; font-size: 17px; }
   #assistant-models .am-title .primary { margin-left: auto; }

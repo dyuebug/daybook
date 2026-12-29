@@ -161,7 +161,7 @@ button:disabled { cursor: not-allowed; }
 :root[data-theme=dark] :is(#writer,.fortune) { background: var(--paper); border-color: var(--line); }
 :root[data-theme=dark] :is(.date-leaf, .folder-tools button:hover, .writer-tool:hover) { background: var(--light); color: var(--ink); }
 :root[data-theme=dark] :is(.fortune p,.date-leaf small) { color: var(--sub); }
-:root[data-theme=dark] :is(.fortune > strong,.fortune .section-title svg,.grid small:nth-child(n + 6),.grid .weekend:not(.now) b,#cw .cv-festival) { color: var(--warning); }
+:root[data-theme=dark] :is(.fortune > strong,.fortune .section-title svg,.grid small.weekend,.grid .weekend:not(.now) b,#cw .cv-festival) { color: var(--warning); }
 :root[data-theme=dark] :is(.income-text,.expense-text) { color: color-mix(in srgb, var(--amount) 52%, var(--ink)); }
 .income-text { --amount: var(--income, var(--success)); }
 .expense-text { --amount: var(--expense, var(--danger)); }

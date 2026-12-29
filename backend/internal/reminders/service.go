@@ -32,7 +32,23 @@ func (a *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "POST /api/qq/assistant":
 		a.configureQQAssistant(w, r)
 	case "GET /api/settings":
+		w.Header().Set("Cache-Control", "no-store")
 		result, err := a.settings()
+		switch r.URL.Query().Get("view") {
+		case "summary", "channels":
+			delete(result, "pair")
+			delete(result, "feed")
+			if versions, ok := result["revisions"].(map[string]string); ok {
+				delete(versions, "pair")
+				delete(versions, "feed")
+			}
+			if r.URL.Query().Get("view") == "summary" {
+				delete(result, "qqAssistant")
+				delete(result, "signed")
+				delete(result, "revisions")
+				delete(result, "deliveries")
+			}
+		}
 		webapi.Result(w, result, err)
 	case "POST /api/settings":
 		a.updateSettings(w, r)

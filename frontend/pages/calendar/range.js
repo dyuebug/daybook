@@ -1,3 +1,4 @@
+import { weekStart } from '../../shared/preferences.js'
 import { add, date, monthStart } from '../../shared/dates.js'
 import { clampDay, period } from '../tasks/calendar-time.js'
 import { segment } from './layout.js'
@@ -17,7 +18,7 @@ export function routeFor(path, saved, today) {
 }
 
 export function viewDays(mode, day) {
-  const days = mode === 'month' || mode === 'week' ? period(mode,day) :
+  const days = mode === 'month' || mode === 'week' ? period(mode,day,weekStart()) :
     Array.from({length:lengths[mode] || 1}, (_,i) => add(day,i))
   return days.map(d => d === clampDay(d) ? d : '')
 }

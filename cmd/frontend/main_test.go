@@ -158,7 +158,7 @@ func TestVersionResponseRequiresUpstreamApproval(t *testing.T) {
 func TestUnavailableProxy(t *testing.T) {
 	// 使用主动中断的临时上游，避免探测其它服务或复用已释放端口。
 	ui := testUI(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { panic(http.ErrAbortHandler) }))
-	for _, path := range []string{versionPath, "/api/system/jobs", "/api/system/status", "/api/info"} {
+	for _, path := range []string{versionPath, "/api/system/jobs", "/api/system/status", "/api/system/storage", "/api/info"} {
 		res, err := ui.Client().Get(ui.URL + path)
 		if err != nil {
 			t.Fatal(err)
@@ -201,7 +201,7 @@ func TestInvalidDiagnosticHost(t *testing.T) {
 	ui := testUI(t, httpserver.Protect(true, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t.Error("无效 Host 不应进入业务处理")
 	})))
-	for _, path := range []string{versionPath, "/api/system/jobs", "/api/system/status"} {
+	for _, path := range []string{versionPath, "/api/system/jobs", "/api/system/status", "/api/system/storage"} {
 		req, err := http.NewRequest("GET", ui.URL+path, nil)
 		if err != nil {
 			t.Fatal(err)

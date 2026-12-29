@@ -1,4 +1,5 @@
 import { api } from '../../shared/api.js'
+import { s } from '../../shared/state.js'
 import { icon } from '../../shared/ui.js'
 import { base64, paintQR } from '../../shared/images.js'
 import { messages, pages, sidebar, tabs } from './views.js'
@@ -47,7 +48,8 @@ export function openAssistant(view, initialTab = 'help') {
   const root = view.querySelector('#assistant')
   const find = (selector) => root.querySelector(selector)
   const panel = find('.wx-page')
-  let state, request, timer, retry
+  const instance = s.instance
+  let state, request, timer, retry, expected
   let tab = initialTab,
     pending = false
 
@@ -80,9 +82,24 @@ export function openAssistant(view, initialTab = 'help') {
     if (nav.scrollWidth > nav.clientWidth)
       nav.scrollLeft = selected.offsetLeft - nav.offsetLeft - (nav.clientWidth - selected.offsetWidth) / 2
   }
+  function changed() {
+    const form = find('#wx-config')
+    return form && (form.elements.agent.value !== form.querySelector('[selected]')?.value ||
+      form.elements.welcome.value !== form.elements.welcome.defaultValue)
+  }
+  function beforeUnload(event) {
+    if (!changed()) return
+    event.preventDefault()
+    event.returnValue = ''
+  }
+  const leave = () => !changed() || confirm('放弃尚未保存的助手角色或欢迎语？')
   function updateChat(old) {
     const form = find('#wx-config')
-    if (form.elements.agent.value === old.agent) form.elements.agent.value = state.agent
+    if (form.elements.agent.value === old.agent && old.agent !== state.agent) {
+      for (const option of form.elements.agent.options) option.defaultSelected = option.value === state.agent
+      form.elements.agent.value = state.agent
+      expected.agent = state.agent
+    }
     if (JSON.stringify(old.current) === JSON.stringify(state.current)) return
     const box = find('#wx-current')
     box.innerHTML = messages(state.current) || '<p>当前没有消息。</p>'
@@ -100,6 +117,7 @@ export function openAssistant(view, initialTab = 'help') {
       })
     if (tab === 'logs') logs()
     if (tab === 'agent') {
+      expected = { instance, agent: state.agent, welcome: state.welcome }
       find('#wx-current').scrollTop = find('#wx-current').scrollHeight
       if (draft) find('#wx-chat textarea').value = draft
     }
@@ -135,8 +153,11 @@ export function openAssistant(view, initialTab = 'help') {
         if (retry?.text !== body.text) retry = { text: body.text, requestId: crypto.randomUUID() }
         body.requestId = retry.requestId
       }
+      if (body?.action === 'configure') body.expected = expected
       const data = await api('assistant', body, undefined, signal)
       if (signal.aborted) return
+      if (body?.action === 'configure' && (data?.agent !== body.agent || data?.welcome !== body.welcome.trim()))
+        throw new Error('未确认助手设置保存结果，请保留输入并刷新核对。')
       if (!data?.wechat || !data?.qq) throw new Error('助手状态读取失败，请刷新后重试。')
       const old = state
       state = data
@@ -165,7 +186,9 @@ export function openAssistant(view, initialTab = 'help') {
       schedule()
     } catch (err) {
       if (signal.aborted) return
-      feedback(err instanceof TypeError ? '暂时无法连接日序后端，请检查后刷新。' : err.message, true)
+      const unknown = body?.action === 'configure' && (!err.status || err.status >= 500)
+      feedback(unknown ? '未确认助手设置保存结果，请保留输入并刷新核对。' :
+        err instanceof TypeError ? '暂时无法连接日序后端，请检查后刷新。' : err.message, true)
       if (background && !body) schedule()
       if (background && body?.action === 'poll')
         timer = setTimeout(() => run(undefined, true), 5000)
@@ -196,8 +219,17 @@ export function openAssistant(view, initialTab = 'help') {
   }
   root.onclick = (e) => {
     const btn = e.target.closest('button')
-    if (!btn || pending) return
+    if (!btn) return
     const { wx, id, tab: page } = btn.dataset
+    // 首次读取已包含全部页签数据。保留最新选择，避免请求未完成时点击无效。
+    if (pending) {
+      if (!state && page && Object.hasOwn(tabs, page)) {
+        tab = page
+        chrome()
+      }
+      return
+    }
+    if ((page || wx === 'refresh' || wx === 'chat' || Object.hasOwn(tabs, wx)) && !leave()) return
     if (page) return select(page)
     if (!wx) return
     if (wx === 'refresh') return run()
@@ -242,10 +274,14 @@ export function openAssistant(view, initialTab = 'help') {
   chrome()
   window.addEventListener('resize', alignMenu)
   run()
-  return () => {
+  window.addEventListener('beforeunload', beforeUnload)
+  function close() {
+    window.removeEventListener('beforeunload', beforeUnload)
     stop()
     window.removeEventListener('resize', alignMenu)
     root.remove()
     document.body.classList.remove('assistant-open')
   }
+  close.leave = leave
+  return close
 }

@@ -1,3 +1,4 @@
+import { general, startup } from '../shared/preferences.js'
 import { openRecordDetail, detailOpen, leaveDetail, restoreDetail } from './detail.js'
 import { $, empty, esc, icon } from '../shared/ui.js'
 import { s, selectDay } from '../shared/state.js'
@@ -11,7 +12,7 @@ import { chooser, editor, saveRecord } from '../pages/records/editor.js'
 import { search } from '../pages/records/list.js'
 import { openNote, writing } from './note-dialog.js'
 import { saveSettings, settingsAction, tests } from '../pages/settings/channels.js'
-import { closeBinding, confirmDialog, error, feedback, modal, rememberTrigger, show, toast } from './dialog.js'
+import { confirmDialog, error, feedback, modal, rememberTrigger, show, toast } from './dialog.js'
 import { activeCalendar, activeCounts, activeNotebook, currentPage, go, navigate, render, turnPage } from './navigation.js'
 import { countEvents } from '../pages/countdown/api.js'
 import { announceHealth } from '../shared/health-sync.js'
@@ -110,6 +111,10 @@ async function init(code,reconnecting=false) {
   connectRecords(info)
   modal.close()
   try {
+    if (!location.hash) {
+      const start = startup(s.instance)
+      if (start !== 'home') history.replaceState(null, '', '#' + start)
+    }
     await navigate(location.hash.slice(1))
     // 菜单是临时浮层。重载只恢复业务页，避免遮住首个可见操作。
     if (history.state?.daybookMenu) history.back()
@@ -254,6 +259,7 @@ async function action(act,trigger) {
     return toast('页面正在切换或已失效，请刷新核对后再操作')
   if (bookAction(act)) return ledgerAction(act)
   const [cmd, arg] = act.split(':')
+  if (['close','qq-mode'].includes(cmd) && !canDiscardConnection()) return
   const r = s.rows.find((x) => x.id === +arg)
   switch (cmd) {
     case 'detail':
@@ -279,6 +285,8 @@ async function action(act,trigger) {
       if (closeMenu) return closeMenu()
       return openMenu(trigger)
     case 'new':
+      if (arg === 'choose' && general.create !== 'choose' && trigger?.closest('#top, #bottom'))
+        return action('new:' + general.create, trigger)
       if (arg === 'choose') return show(chooser())
       if (arg === 'task' && $('#quick[aria-busy]')) return toast('待办正在保存，请稍候')
       return openEditor(arg, arg === 'task' ? { title: $('#quick input')?.value || '' } : {})
@@ -507,7 +515,7 @@ document.addEventListener('keydown', (e) => {
     if (!e.isComposing && !e.repeat) session.flush().catch(error)
     return
   }
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+  if (general.shortcut === 'on' && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
     e.preventDefault()
     if (!modal.open && !document.querySelector('#cw dialog[open],#th-dialog[open],#hp-dialog[open],.habit-shell dialog[open]')) show(search())
   }
@@ -520,12 +528,24 @@ document.addEventListener('keydown', (e) => {
 window.addEventListener('popstate', () => {
   if (location.hash === '#water' && !detailOpen() && history.state?.daybookDetail) restoreDetail(render)
 })
+function unsavedConnection() {
+  const form = modal.open && modal.querySelector('#connection, #qq-assistant')
+  if (form?.elements?.ticket?.value) return true
+  return form && [...form.querySelectorAll('input:not([type=hidden]),select')].some(el =>
+    el.type === 'checkbox' ? el.checked !== el.defaultChecked :
+    el.tagName === 'SELECT' ? el.value !== (el.querySelector('[selected]') || el.options[0]).value :
+    el.value !== el.defaultValue)
+}
+function canDiscardConnection() {
+  return !unsavedConnection() || confirm('放弃尚未保存的连接配置？')
+}
 window.addEventListener('hashchange', (event) => {
   if (!leaveDetail(event)) return
-  if (writing || !canLeave()) return history.replaceState(null, '', event.oldURL)
+  if (writing || !canLeave())
+    return history.replaceState(null, '', event.oldURL)
   if (modal.open && financialForm(modal.querySelector('form'))) modal.close()
-  closeBinding()
-  navigate(location.hash.slice(1)).catch(error)
+  // 设置页与其连接弹窗共用一次确认，取消时两份输入都保留。
+  navigate(location.hash.slice(1), unsavedConnection()).catch(error)
 })
 modal.addEventListener('cancel', (e) => {
   if (composing.has(document.activeElement)) return e.preventDefault()
@@ -536,7 +556,7 @@ modal.addEventListener('cancel', (e) => {
     e.preventDefault()
     return back.click()
   }
-  if (!canLeave()) e.preventDefault()
+  if (!canLeave() || !canDiscardConnection()) e.preventDefault()
   if (writing) {
     e.preventDefault()
     Promise.resolve(writing.escape()).catch(error)
@@ -544,7 +564,7 @@ modal.addEventListener('cancel', (e) => {
   if (modal.querySelector('#pairing')) e.preventDefault()
 })
 window.addEventListener('beforeunload', (e) => {
-  if (!writing?.changed() && !activeNotebook()?.writing()?.changed() && !dirty()) return
+  if (!unsavedConnection() && !writing?.changed() && !activeNotebook()?.writing()?.changed() && !dirty()) return
   e.preventDefault()
   e.returnValue = true
 })
@@ -568,7 +588,9 @@ async function refresh() {
     if (counts !== activeCounts() || workspace !== activeCalendar() || workspace?.busy() || modal.open || $('#quick input')?.value) return
     if (workspace && info.instance !== s.instance) return workspace.lock()
     if (!workspace && s.day === s.today && info.today !== s.today) selectDay(info.today)
+    const stable = s.instance === info.instance && s.local === info.local
     Object.assign(s, info)
+    if (stable && s.page === 'settings' && page.route.startsWith('settings/') && page.rendered) return
     await render()
   })
 }

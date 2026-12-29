@@ -6,9 +6,9 @@ const pad = n => String(n).padStart(2,'0')
 export const minute = time => time ? +time.slice(0,2)*60 + +time.slice(3) : 0
 export const clock = n => pad(Math.floor(n/60))+':'+pad(n%60)
 
-export function period(mode,day) {
+export function period(mode,day,firstWeekday = 1) {
   const anchor = mode === 'month' ? monthStart(day) : day
-  const start = mode === 'month' || mode === 'week' ? add(anchor,-((date(anchor).getUTCDay()+6)%7)) : anchor
+  const start = mode === 'month' || mode === 'week' ? add(anchor,-((date(anchor).getUTCDay()+7-firstWeekday)%7)) : anchor
   const length = mode === 'month' ? 42 : mode === 'day' ? 1 : 7
   return Array.from({length},(_,i) => add(start,i))
 }

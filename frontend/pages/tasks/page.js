@@ -759,6 +759,11 @@ export function mountTasks(view, inbox = false, onInboxChange) {
   })
   const timer = setInterval(() => { if (!document.hidden && m.today) draw() },30000)
   return {
+    async openPreferences() {
+      if (!m.instance || m.error || signal.aborted) return
+      const {openAI} = await import('./ai.js')
+      openAI(root,{store,signal,layer,toast,op:'plan',refresh:store.afterAdvice,preferencesOpen:true})
+    },
     refresh() {
       scheduleFocus()
       return store.refresh()

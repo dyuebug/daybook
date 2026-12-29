@@ -73,7 +73,7 @@ func proxyTo(port int, frontend buildinfo.Info) http.Handler {
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			w.Header().Set("Cache-Control", "no-store")
 			switch r.URL.Path {
-			case versionPath, "/api/system/status", "/api/system/jobs":
+			case versionPath, "/api/system/status", "/api/system/jobs", "/api/system/storage":
 				apierror.Reply(w, http.StatusBadGateway, apierror.Unavailable, "无法连接日序后端，请检查服务和端口")
 				return
 			}

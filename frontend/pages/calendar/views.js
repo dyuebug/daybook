@@ -1,3 +1,4 @@
+import { weekNames } from '../../shared/preferences.js'
 import { cn, date } from '../../shared/dates.js'
 import { esc, icon } from '../../shared/ui.js'
 import { financeLabel } from './finance.js'
@@ -7,7 +8,7 @@ import { canDrag } from './gesture-time.js'
 import { clockChanges, clockLayout, dayParts, minuteOf, weekBands } from './layout.js'
 import { monthDays } from './range.js'
 
-const weekdays = [...'一二三四五六日'].map(name => `<span>${name}</span>`).join('')
+const weekdays = () => [...weekNames()].map(name => `<span class="${'六日'.includes(name) ? 'cv-weekend' : ''}">${name}</span>`).join('')
 const hours = Array.from({ length: 24 }, (_, h) => String(h).padStart(2, '0'))
 const percent = minute => (minute / 1440) * 100 + '%'
 const color = item => item.source === 'task' ? 'var(--cw-task-color)' :
@@ -128,7 +129,7 @@ function monthCell(m, day, parts) {
   if (!day) return '<div class="cv-cell"></div>'
   const { description, marker, caption } = dayInfo(m, day, parts)
   const outside = m.day.slice(0, 7) !== day.slice(0, 7)
-  return `<div class="cv-cell${outside ? ' cv-out' : ''}${day === m.day ? ' cv-selected' : ''}" data-cv-day="${day}">
+  return `<div class="cv-cell${[0,6].includes(date(day).getUTCDay()) ? ' cv-weekend' : ''}${outside ? ' cv-out' : ''}${day === m.day ? ' cv-selected' : ''}" data-cv-day="${day}">
     <button type="button" class="cv-date" data-cw-day="${day}" ${hint(description)} ${state(m, day)}>
       <b>${+day.slice(8)}</b>${marker}${caption}
     </button>
@@ -145,7 +146,7 @@ function month(m) {
       ${bands(m, groups, 4)}
     </div>`
   }).join('')
-  return `<div data-cw-scroll class="cv-month"><div class="cv-weekdays">${weekdays}</div>${weeks}</div>`
+  return `<div data-cw-scroll class="cv-month"><div class="cv-weekdays">${weekdays()}</div>${weeks}</div>`
 }
 
 function clockHeading(m, day, parts) {
@@ -237,7 +238,7 @@ function year(m) {
     }).join('')
     return `<div><button type="button" class="cv-month-title" data-cw-mode="month" data-cw-date="${first}">
         ${i + 1} 月${icon('chevron-right', 14)}
-      </button><div class="cv-year-grid">${weekdays}${days}</div></div>`
+      </button><div class="cv-year-grid">${weekdays()}${days}</div></div>`
   }).join('')
   return `<div data-cw-scroll class="cv-year">${months}</div>`
 }

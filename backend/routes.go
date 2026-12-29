@@ -29,6 +29,7 @@ type Metric = records.Metric
 // App 为每个监听入口固定权限。只有本机实例启动后台任务。
 type App struct {
 	devResources string
+	sharing      shareStatus
 	jobs         *jobs.Registry
 	assets       string
 	db           *sql.DB

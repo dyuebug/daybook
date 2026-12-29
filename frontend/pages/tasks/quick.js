@@ -1,3 +1,4 @@
+import { defaultList } from '../../shared/preferences.js'
 import { add } from '../../shared/dates.js'
 import { dateLabel, updateDestination } from './views.js'
 import { message } from './store.js'
@@ -58,7 +59,7 @@ export function createQuick(form, { store, created, close, signal }) {
     context = m.view + '/' + m.today
     dueDate.value = m.view === 'today' ? m.today : m.view === 'tomorrow' ? add(m.today,1) : ''
     priority.value = m.view === 'high' ? '3' : '0'
-    listId.value = m.view.startsWith('list:') ? m.view.slice(5) : '1'
+    listId.value = m.view.startsWith('list:') ? m.view.slice(5) : m.view === 'inbox' ? '1' : defaultList(m.instance, m.lists)
     picks()
   }
   function sync() {

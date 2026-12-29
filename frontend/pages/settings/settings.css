@@ -1,4 +1,8 @@
 @import './models.css';
+@import './notifications.css';
+@import './wechat.css';
+@import './data.css';
+@import './center.css';
 
 .qq-qr {
   display: block;
@@ -165,7 +169,7 @@
   .pref-options.accent :checked + span svg { color: ButtonText; }
 }
 
-@media (min-width: 1240px) {
+@container (min-width: 860px) {
   .pref-grid { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); column-gap: 4%; }
   #appearance .pref-line:nth-child(2) { border-top: 0; }
   #appearance .pref-line:last-child { grid-column: 1/-1; }

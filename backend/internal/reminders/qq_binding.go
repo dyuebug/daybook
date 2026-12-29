@@ -18,12 +18,13 @@ func (a *Service) qqBinding(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		AppID, Secret, Target string
 		Assistant             bool
+		Instance              *string
 	}
 	if err := webapi.Decode(w, r, &input); err != nil {
 		webapi.Fail(w, 400, err.Error())
 		return
 	}
-	if !a.reserveQQ(w) {
+	if !checkInstance(w, a.DB, input.Instance) || !a.reserveQQ(w) {
 		return
 	}
 	defer a.pendingTests.Delete("qq")

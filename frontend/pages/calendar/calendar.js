@@ -1,3 +1,4 @@
+import { weekNames } from '../../shared/preferences.js'
 import { groupBy, kinds, label, s } from '../../shared/state.js'
 import { add, cn, date, diff } from '../../shared/dates.js'
 import { btn, empty, icon } from '../../shared/ui.js'
@@ -92,9 +93,9 @@ export function calendar(metrics, start) {
   const days = Array.from({ length: 42 }, (_, i) => add(start, i))
   const info = new Map(days.map((d) => [d, almanac(d)]))
   return `<div class="month-layout">
-    <section class="calendar"><div class="section-title"><h2>${btn('jump', cn(s.month).split('月')[0] + '月' + icon('chevron-down', 16), 'jump', '跳转到指定日期')}</h2>
+    <section class="calendar"><div class="section-title"><h2>${btn('jump', s.month.slice(0,4) + '年' + +s.month.slice(5,7) + '月' + icon('chevron-down', 16), 'jump', '跳转到指定日期')}</h2>
     ${btn('prev', icon('chevron-left'), 'line', '上个月')}${btn('today', '今天', 'line')}${btn('next', icon('chevron-right'), 'line', '下个月')}</div>
-    <div class="grid">${[...'一二三四五六日'].map((x) => `<small>${x}</small>`).join('')}
+    <div class="grid">${[...weekNames()].map((x) => `<small class="${'六日'.includes(x) ? 'weekend' : ''}">${x}</small>`).join('')}
       ${days.map((d) => cell(d, info.get(d), byDay(d))).join('')}
     </div>
     <div class="legend">${kinds.map((k) => `<span><i class="${k}"></i>${label(k)}</span>`).join('')}</div></section>

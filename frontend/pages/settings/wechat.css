@@ -1,0 +1,22 @@
+#settings-wechat, #settings-qq-chat {
+  overflow-wrap: anywhere;
+}
+:is(#settings-wechat, #settings-qq-chat) :is(p, .chips) { margin-block: 12px; }
+:is(#settings-wechat, #settings-qq-chat) [role=alert] { color: var(--danger); }
+:is(#settings-wechat, #settings-qq-chat) output:not(:empty) { display: block; margin-top: 12px; }
+#settings-wechat .link-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr));
+  gap: 12px;
+  border-block: 1px solid var(--line);
+  padding-block: 14px;
+}
+#settings-wechat .link-summary small { display: block; margin-bottom: 4px; }
+#settings-wechat canvas { display: block; width: min(100%, 220px); height: auto; }
+#settings-wechat form { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
+#settings-wechat form label { margin: 0; flex: 1 1 140px; }
+#settings-wechat a { color: var(--green); text-decoration: underline; text-underline-offset: 3px; }
+@media (max-width: 740px) {
+  :is(#settings-wechat, #settings-qq-chat) :is(a, button) { min-height: 44px; }
+  #settings-wechat .chips a { display: inline-flex; align-items: center; }
+}

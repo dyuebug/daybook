@@ -15,7 +15,7 @@
 | `note` | [notebook](../frontend/pages/notebook/) | 备忘录文件夹、列表搜索、编辑器与自动保存 |
 | `calendar` | [calendar](../frontend/pages/calendar/) | 月历、节气、假期与离线数据，更新方式见 [日历维护](calendar.md) |
 | `stats` | [stats](../frontend/pages/stats/) | 时间范围、分类摘要和趋势 |
-| `settings` | [settings](../frontend/pages/settings/) | 本机渠道、测试状态、QQ 绑定与配对设置 |
+| `settings` | [settings](../frontend/pages/settings/) | [设置中心](daybook-3-upgrade/11-设置中心与配置迁移.md)、设备偏好、权限过滤、连接、数据与本机诊断 |
 | `assistant` | [assistant](../frontend/pages/assistant/) | 助手七个标签页、表单、草稿和登录轮询 |
 
 [main.js](../frontend/app/main.js) 通过 `data-act` 分派点击，通过表单 ID 分派提交。[navigation.js](../frontend/app/navigation.js) 使用[页面读取作用域](../frontend/shared/async.js)管理取消、代次和在途请求，工作区保留自己的刷新与销毁协议。离开助手会注销监听并停止轮询。[dialog.js](../frontend/app/dialog.js) 在替换或关闭弹窗时释放绑定请求。

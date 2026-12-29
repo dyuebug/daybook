@@ -13,8 +13,8 @@ import { measurements, measurementAction, measurementBody, measurementDirty } fr
 import { moodRecord, moodLabels } from '../../shared/mood.js'
 import { bindTimer, timerTarget } from '../../shared/habit-timer.js'
 import { prepareLinks, previewLinks, linkRequest } from './habit-links.js'
-import { createHome, isBinary } from './habit-home.js'
-import { habitDetail, button, dayStep } from './habits-view.js'
+import { createHome } from './habit-home.js'
+import { habitDetail, button, dayStep, quickCheck } from './habits-view.js'
 import { definition, entry, fillPreset, readDefinition, reminder, syncGoal } from './habits-form.js'
 
 const success = {
@@ -22,18 +22,6 @@ const success = {
   create:'已新建习惯', update:'已保存习惯', archive:'已归档', restore:'已恢复', delete:'已删除习惯',
   editEvent:'已修改记录', revokeEvent:'已撤销记录', confirm:'已确认零值', pause:'已暂停', resume:'已继续',
   up:'已调整顺序', down:'已调整顺序', check:'已打卡', set:'已保存记录', cancel:'已取消打卡',
-}
-
-// 在线和离线快捷操作使用相同的原件类型、步长及版本。需要实测值的指标保留表单入口。
-function quickCheck(h,link,date) {
-  if (!link) {
-    const binary=isBinary(h.day.goal)
-    return {path:'tasks/habits',binary,body:{action:'check',id:h.id,version:h.version,date,amount:binary?1:dayStep(h)}}
-  }
-  const {metric,mode}=link
-  if (mode==='exists' || ['sleep','distance','kcal'].includes(metric)) return null
-  const action=metric==='water'?{action:'drink'}:{action:'create',metric}
-  return {path:'health',body:{...action,date,habitId:h.id,habitVersion:h.version,amount:dayStep(h)}}
 }
 
 export function createHabits(host,{store,signal,layer,toast,openTask}) {

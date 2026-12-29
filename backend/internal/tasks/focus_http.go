@@ -2,6 +2,7 @@ package tasks
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
@@ -26,10 +27,15 @@ type focusCommand struct {
 	Minutes   int64        `json:"minutes"`
 	Note      string       `json:"note"`
 	Settings  *focusConfig `json:"settings"`
+	Event     *focusEvent  `json:"event,omitempty"`
 }
 
-func (r focusCommand) apply(tx *sql.Tx, f *focusState, now int64) error {
+func (r focusCommand) apply(ctx context.Context, tx *sql.Tx, f *focusState, now int64) error {
 	s := f.Active
+	if r.Event != nil && (r.Action != "start" || r.TaskID != 0 || (r.Mode != "pomodoro" && r.Mode != "countup") ||
+		r.Event.Version <= 0 || r.Event.OccurrenceID == "") {
+		return ErrInvalid
+	}
 	if (r.Action == "settings") != (r.Settings != nil) || (r.Action != "start" && (r.Minutes != 0 || r.Mode != "" || r.TaskID != 0)) ||
 		(r.Action != "note" && r.Action != "finish" && r.Note != "") || (r.Note != "" && !validText(r.Note, 240)) {
 		return ErrInvalid
@@ -55,7 +61,7 @@ func (r focusCommand) apply(tx *sql.Tx, f *focusState, now int64) error {
 		if r.Minutes > 0 {
 			minutes = r.Minutes
 		}
-		return startFocus(tx, now, r.Mode, minutes*60, r.TaskID)
+		return startFocus(ctx, tx, now, r.Mode, minutes*60, r.TaskID, r.Event)
 	case "delete", "note":
 		if r.Action == "delete" {
 			return checkChange(tx.Exec(`UPDATE focus_sessions SET deleted_at=? WHERE id=? AND state='finished'
@@ -79,7 +85,12 @@ func (r focusCommand) apply(tx *sql.Tx, f *focusState, now int64) error {
 		if err := s.stop(tx, now, "discarded", "", false); err != nil {
 			return err
 		}
-		return startFocus(tx, now, s.Mode, s.Planned, s.TaskID)
+		// 重启只继承原会话已绑定的键，仍按当前日程验证该实例是否存在。
+		var event *focusEvent
+		if s.EventID != "" {
+			event = &focusEvent{ID: s.EventID, OccurrenceID: s.OccurrenceID}
+		}
+		return startFocus(ctx, tx, now, s.Mode, s.Planned, s.TaskID, event)
 	case "discard":
 		return s.stop(tx, now, "discarded", "", false)
 	case "finish":
@@ -97,7 +108,7 @@ func (r focusCommand) apply(tx *sql.Tx, f *focusState, now int64) error {
 	}
 }
 
-func (r focusCommand) save(tx *sql.Tx, now int64) error {
+func (r focusCommand) save(ctx context.Context, tx *sql.Tx, now int64) error {
 	if !requestKey.MatchString(r.RequestID) || r.Version == nil || *r.Version < 0 {
 		return ErrInvalid
 	}
@@ -124,7 +135,7 @@ func (r focusCommand) save(tx *sql.Tx, now int64) error {
 	if f.Version != *r.Version {
 		return fmt.Errorf("%w：专注状态已更新，请核对后再操作", ErrConflict)
 	}
-	if err = r.apply(tx, &f, now); err != nil {
+	if err = r.apply(ctx, tx, &f, now); err != nil {
 		return err
 	}
 	if err = f.save(tx); err != nil {
@@ -184,7 +195,7 @@ func focusHistory(tx *sql.Tx, now time.Time, instance string, history bool, offs
 	if err := rows.Err(); err != nil {
 		return out, err
 	}
-	query := "SELECT " + focusColumns + " FROM focus_sessions WHERE " + focusSaved
+	query := focusSelect + focusSaved
 	var args []any
 	if !history {
 		query += " AND ended_at>=? AND ended_at<?"
@@ -276,7 +287,7 @@ func focusHTTP(db *sql.DB, w http.ResponseWriter, r *http.Request, now time.Time
 			return focusResult{}, ErrConflict
 		}
 		if r.Method == http.MethodPost {
-			if err = command.save(tx, now.Unix()); err != nil {
+			if err = command.save(r.Context(), tx, now.Unix()); err != nil {
 				return focusResult{}, err
 			}
 		}

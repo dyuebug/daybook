@@ -84,6 +84,7 @@
 #cw .cw-classic svg:last-child { margin-left: auto; }
 #cw .cw-quiet { text-align: center; color: var(--muted); font-size: 14px; padding: 32px 10px; overflow-wrap: anywhere; }
 #cw .cw-quiet button { margin: 12px auto; }
+#cw .cw-health-summary { background:var(--canvas); padding:10px 12px; font-size:13px; line-height:1.6; overflow-wrap:anywhere; border-radius:12px; }
 #cw .cw-items { margin: 8px 0 16px; }
 #cw .cw-items .cv-entry { flex-wrap: wrap; gap: 4px; }
 #cw .cw-items .cv-name { width: 100%; order: 1; white-space: normal; overflow-wrap: anywhere; }

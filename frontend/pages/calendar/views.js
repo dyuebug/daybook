@@ -1,5 +1,7 @@
 import { cn, date } from '../../shared/dates.js'
 import { esc, icon } from '../../shared/ui.js'
+import { financeLabel } from './finance.js'
+import { reading } from '../health/trend.js'
 import { almanac } from './almanac.js'
 import { canDrag } from './gesture-time.js'
 import { clockChanges, clockLayout, dayParts, minuteOf, weekBands } from './layout.js'
@@ -13,12 +15,28 @@ const color = item => item.source === 'task' ? 'var(--cw-task-color)' :
 const hint = text => `title="${esc(text)}" aria-label="${esc(text)}"`
 const state = (m, day) => `aria-pressed="${m.day === day}"${m.today === day ? ' aria-current="date"' : ''}`
 
+export function healthValue(item) {
+  const h=item.health
+  if (h.metric==='med') return item.status==='done'?'已服用':'待服用'
+  return reading(h.value,h.secondary)+' '+h.unit
+}
+
 function when({ item, before, after, fold }) {
+  if (item.finance) return financeLabel(item)
+  if (item.countdown) return [item.countdown.repeatType === 'lunar' ? '农历' : '公历', item.countdown.milestone].filter(Boolean).join(' · ')
+  if (item.health) return [item.clock,healthValue(item)].filter(Boolean).join(' ')
+  if (item.habit) {
+    const {goal,progress,periodDone,daily} = item.habit.day
+    const weekly = goal.kind === 'weekly'
+    const target = (['limit','quit'].includes(goal.recordType) ? '≤' : '') + goal.target + (goal.unit || '')
+    if (item.status === 'future') return (weekly ? '周目标 ' : '目标 ') + target
+    return (weekly ? '今日 '+daily+' · 本周 ' : '') + progress + '/' + target + (periodDone ? ' 达标' : '')
+  }
   if (item.source === 'task' && item.allDay) {
     const role = {deadline:'截止',target:'开始',preview:'预览'}[item.timeKind]
     return [item.clock,role].filter(Boolean).join(' ')
   }
-  if (item.source !== 'event' && item.source !== 'task') {
+  if (item.source !== 'event' && item.source !== 'task' && item.source !== 'focus') {
     const kind = { deadline: '截止', target: '目标', business: '记录' }[item.timeKind]
     return [item.clock, kind].filter(Boolean).join(' ')
   }
@@ -33,8 +51,8 @@ function when({ item, before, after, fold }) {
 export function card(m, part, kind, style = '', continues = part.after, row = 0) {
   const { item, day, before } = part
   const task = item.source === 'task'
-  const source = task ? (item.timeKind === 'planned' ? '计划执行' : '待办') : m.labels[item.source] || item.source
-  const done = item.status === 'done'
+  const source = item.finance ? '账本' : task ? (item.timeKind === 'planned' ? '计划执行' : '待办') : m.labels[item.source] || item.source
+  const done = item.habit ? item.habit.day.state === 'done' : item.status === 'done'
   const priority = task && item.priority ? ['','低','中','高'][item.priority] : ''
   const name = item.title || source
   const time = when(part)
@@ -46,7 +64,7 @@ export function card(m, part, kind, style = '', continues = part.after, row = 0)
   const handle = edge => resize ? `<span aria-hidden="true" data-cv-resize="${edge}"></span>` : ''
   const help = move ? '，可拖动改期或点击编辑' : kind !== 'entry' && item.source === 'event' &&
     item.capabilities?.move ? '，请设置具名日历时区以启用拖动，或点击编辑' : ''
-  const brief = item.allDay ? (task ? time : item.clock) : !before && item.start.slice(11, 16)
+  const brief = item.finance ? (item.timeKind==='planned'?'计划':'实际') : item.allDay ? (task ? time : item.countdown?.repeatType === 'lunar' ? '农历' : item.clock) : !before && item.start.slice(11, 16)
   const label = compact ? brief : time
   const shortRole = compact && task && item.allDay ? time.split(' ').at(-1) : ''
   const short = kind === 'block' && part.bottom - part.top < 40
@@ -58,7 +76,7 @@ export function card(m, part, kind, style = '', continues = part.after, row = 0)
     ${label ? `<span class="cv-when">${esc(label)}</span>` : ''}
     ${shortRole ? `<span class="ct-role">${esc(shortRole)}</span>` : ''}
     ${kind === 'block' ? `<span class="cv-start">${esc(time.slice(0, 5))}</span>` : ''}
-    <span class="cv-name">${task && done ? icon('check',12) : ''}${item.recurring ? icon('repeat-2', 12) : ''}${priority ? `<span class="ct-priority">${priority} · </span>` : ''}${esc(name)}</span>
+    <span class="cv-name">${(task || item.habit?.day.state === 'done') && done ? icon('check',12) : ''}${item.recurring ? icon('repeat-2', 12) : ''}${priority ? `<span class="ct-priority">${priority} · </span>` : ''}${esc(name)}</span>
     ${continues ? '<span>›</span>' : ''}
     ${kind === 'entry' ? `<small>${esc(source)}</small>` : ''}
     ${before ? '' : handle('start')}${continues ? '' : handle('end')}

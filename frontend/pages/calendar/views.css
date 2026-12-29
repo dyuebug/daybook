@@ -349,6 +349,13 @@
 #cw .cv-entry { width: 100%; min-height: 44px; margin: 3px 0; padding: 7px; gap: 7px; font-size: 13px; }
 #cw .cv-entry small { color: var(--sub); margin-left: auto; white-space: nowrap; }
 #cw .cv-entry .cv-when { max-width: 45%; }
+#cw .cv-entry:is([data-cw-open^="financeSummary:"],[data-cw-open^="count:"]) { flex-wrap: wrap; }
+#cw .cv-entry:is([data-cw-open^="financeSummary:"],[data-cw-open^="count:"]) .cv-when {
+  flex-basis: 100%;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 #cw .cv-empty {
   display: flex;
   flex-direction: column;

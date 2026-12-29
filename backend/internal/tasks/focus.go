@@ -1,9 +1,13 @@
 package tasks
 
 import (
+	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"time"
+
+	"daybook/backend/internal/calendar"
 )
 
 type focusConfig struct {
@@ -15,21 +19,23 @@ type focusConfig struct {
 }
 
 type focusSession struct {
-	ID        int64  `json:"id"`
-	TaskID    int64  `json:"taskId"`
-	Title     string `json:"title"`
-	Mode      string `json:"mode"`
-	State     string `json:"state"`
-	Planned   int64  `json:"planned"`
-	Elapsed   int64  `json:"elapsed"`
-	StartedAt int64  `json:"startedAt"`
-	ResumedAt int64  `json:"resumedAt"`
-	TargetAt  int64  `json:"targetAt"`
-	PausedAt  int64  `json:"pausedAt"`
-	EndedAt   int64  `json:"endedAt"`
-	Note      string `json:"note"`
-	Day       string `json:"day,omitempty"`
-	Clock     string `json:"clock,omitempty"`
+	ID           int64  `json:"id"`
+	TaskID       int64  `json:"taskId"`
+	EventID      string `json:"eventId,omitempty"`
+	OccurrenceID string `json:"occurrenceId,omitempty"`
+	Title        string `json:"title"`
+	Mode         string `json:"mode"`
+	State        string `json:"state"`
+	Planned      int64  `json:"planned"`
+	Elapsed      int64  `json:"elapsed"`
+	StartedAt    int64  `json:"startedAt"`
+	ResumedAt    int64  `json:"resumedAt"`
+	TargetAt     int64  `json:"targetAt"`
+	PausedAt     int64  `json:"pausedAt"`
+	EndedAt      int64  `json:"endedAt"`
+	Note         string `json:"note"`
+	Day          string `json:"day,omitempty"`
+	Clock        string `json:"clock,omitempty"`
 }
 
 type focusState struct {
@@ -39,12 +45,14 @@ type focusState struct {
 	Active   *focusSession `json:"active"`
 }
 
-const focusColumns = `id,coalesce(task_id,0),title,mode,state,planned,elapsed,started_at,
- coalesce(resumed_at,0),coalesce(target_at,0),coalesce(paused_at,0),coalesce(ended_at,0),note`
+const focusSelect = `SELECT id,coalesce(task_id,0),title,mode,state,planned,elapsed,started_at,
+ coalesce(resumed_at,0),coalesce(target_at,0),coalesce(paused_at,0),coalesce(ended_at,0),note,
+ coalesce(l.event_id,''),coalesce(l.original_key,'')
+ FROM focus_sessions s LEFT JOIN focus_event_links l ON l.session_id=s.id WHERE `
 
 func (s *focusSession) scan(row interface{ Scan(...any) error }) error {
 	return row.Scan(&s.ID, &s.TaskID, &s.Title, &s.Mode, &s.State, &s.Planned, &s.Elapsed, &s.StartedAt,
-		&s.ResumedAt, &s.TargetAt, &s.PausedAt, &s.EndedAt, &s.Note)
+		&s.ResumedAt, &s.TargetAt, &s.PausedAt, &s.EndedAt, &s.Note, &s.EventID, &s.OccurrenceID)
 }
 
 func readFocus(tx *sql.Tx) (focusState, error) {
@@ -55,7 +63,7 @@ func readFocus(tx *sql.Tx) (focusState, error) {
 		return state, err
 	}
 	var s focusSession
-	err := s.scan(tx.QueryRow("SELECT " + focusColumns + " FROM focus_sessions WHERE state IN ('running','paused')"))
+	err := s.scan(tx.QueryRow(focusSelect + "state IN ('running','paused')"))
 	if err == sql.ErrNoRows {
 		return state, nil
 	}
@@ -85,7 +93,36 @@ func (c focusConfig) minutes(mode string) int64 {
 	return -1
 }
 
-func startFocus(tx *sql.Tx, now int64, mode string, planned, taskID int64) error {
+type focusEvent struct {
+	ID           string `json:"id"`
+	OccurrenceID string `json:"occurrenceId"`
+	Version      int64  `json:"version"`
+}
+
+// 使用日程原实例键。改期例外读取实际标题，取消、归档或删除的实例不能发起新专注。
+func (ref focusEvent) title(ctx context.Context, tx *sql.Tx) (string, error) {
+	event, err := calendar.Detail(tx, ref.ID)
+	if err == nil {
+		if ref.Version != 0 && ref.Version != event.Version {
+			return "", fmt.Errorf("%w：日程已变化，请刷新后再开始", ErrConflict)
+		}
+		var fields calendar.EventFields
+		fields, _, err = calendar.Selected(ctx, tx, event, ref.OccurrenceID)
+		if err == nil {
+			return fields.Title, nil
+		}
+	}
+	switch {
+	case errors.Is(err, calendar.ErrInvalid), errors.Is(err, calendar.ErrLimit):
+		return "", fmt.Errorf("%w：请核对日程实例", ErrInvalid)
+	case errors.Is(err, calendar.ErrNotFound):
+		return "", fmt.Errorf("%w：日程实例不可用", ErrNotFound)
+	default:
+		return "", err
+	}
+}
+
+func startFocus(ctx context.Context, tx *sql.Tx, now int64, mode string, planned, taskID int64, event *focusEvent) error {
 	var title string
 	if taskID != 0 {
 		err := tx.QueryRow(`SELECT r.title FROM records r JOIN task_meta m ON r.id=m.record_id
@@ -97,8 +134,23 @@ func startFocus(tx *sql.Tx, now int64, mode string, planned, taskID int64) error
 			return err
 		}
 	}
-	_, err := tx.Exec(`INSERT INTO focus_sessions(task_id,title,mode,planned,started_at,resumed_at,target_at,state)
+	if event != nil {
+		var err error
+		title, err = event.title(ctx, tx)
+		if err != nil {
+			return err
+		}
+	}
+	result, err := tx.Exec(`INSERT INTO focus_sessions(task_id,title,mode,planned,started_at,resumed_at,target_at,state)
  VALUES(nullif(?,0),?,?,?,?,?,CASE WHEN ?>0 THEN ? END,'running')`, taskID, title, mode, planned, now, now, planned, now+planned)
+	if err != nil || event == nil {
+		return err
+	}
+	sessionID, err := result.LastInsertId()
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO focus_event_links(session_id,event_id,original_key) VALUES(?,?,?)`, sessionID, event.ID, event.OccurrenceID)
 	return err
 }
 
@@ -164,7 +216,7 @@ func DispatchFocus(db *sql.DB, now time.Time) error {
 				mode = "long"
 			}
 			length := 60 * f.Settings.minutes(mode)
-			if err = startFocus(tx, s.TargetAt, mode, length, 0); err != nil {
+			if err = startFocus(context.Background(), tx, s.TargetAt, mode, length, 0, nil); err != nil {
 				return 0, err
 			}
 			if now.Unix() >= s.TargetAt+length {

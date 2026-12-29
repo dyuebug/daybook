@@ -15,7 +15,7 @@ type reader interface {
 func Version(db reader) (int, error) {
 	var present bool
 	err := db.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_schema
-		WHERE lower(name)='calendars' OR lower(name) GLOB 'calendar_*')`).Scan(&present)
+		WHERE lower(name) IN ('calendars','focus_event_links','focus_event_occurrence') OR lower(name) GLOB 'calendar_*')`).Scan(&present)
 	if err != nil || !present {
 		return 0, err
 	}
@@ -24,7 +24,7 @@ func Version(db reader) (int, error) {
 	err = db.QueryRow(`SELECT coalesce(max(version),0),
 		coalesce(min(version)=1 AND count(*)=max(version) AND count(DISTINCT version)=count(*),0)
 		FROM calendar_migrations`).Scan(&version, &valid)
-	if err != nil || !valid || version > 2 {
+	if err != nil || !valid || version > 4 {
 		return 0, errors.New("日历数据库版本未知、缺失或不连续")
 	}
 	if version == 1 {
@@ -32,6 +32,20 @@ func Version(db reader) (int, error) {
 		if err = db.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE lower(name) IN
 		 ('calendar_event_exceptions','calendar_occurrence_map'))`).Scan(&partial); err != nil || partial {
 			return 0, errors.New("日历数据库版本与例外表不符")
+		}
+	}
+	if version < 3 {
+		var partial bool
+		if err = db.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE lower(name) IN
+		 ('focus_event_links','focus_event_occurrence'))`).Scan(&partial); err != nil || partial {
+			return 0, errors.New("日历数据库版本与专注关联表不符")
+		}
+	}
+	if version < 4 {
+		var partial bool
+		if err = db.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE lower(name) IN
+		 ('calendar_event_relations','calendar_relation_target'))`).Scan(&partial); err != nil || partial {
+			return 0, errors.New("日历数据库版本与内容关联表不符")
 		}
 	}
 	return version, nil
@@ -85,6 +99,40 @@ func Validate(db reader) error {
 		 ('calendar_exception_dates','calendar_exception_times'))=2`).Scan(&valid)
 	if err != nil || !valid {
 		return errors.New("日历数据库结构缺少重复例外或映射")
+	}
+	if version < 3 {
+		return nil
+	}
+	err = db.QueryRow(`SELECT
+		EXISTS(SELECT 1 FROM calendar_migrations WHERE version=3 AND applied_at IS NOT NULL)
+		AND EXISTS(SELECT 1 FROM pragma_table_info('focus_sessions') WHERE name='id' AND pk=1)
+		AND EXISTS(SELECT 1 FROM pragma_table_info('focus_event_links') WHERE name='session_id' AND pk=1)
+		AND (SELECT count(*) FROM pragma_table_info('focus_event_links') WHERE name IN ('event_id','original_key') AND "notnull"=1)=2
+		AND EXISTS(SELECT 1 FROM pragma_foreign_key_list('focus_event_links')
+		 WHERE "from"='session_id' AND "table"='focus_sessions' AND "to"='id' AND on_delete='CASCADE')
+		AND EXISTS(SELECT 1 FROM pragma_foreign_key_list('focus_event_links')
+		 WHERE "from"='event_id' AND "table"='calendar_events' AND "to"='id' AND on_delete='NO ACTION')
+		AND EXISTS(SELECT 1 FROM pragma_index_list('focus_event_links') WHERE name='focus_event_occurrence' AND partial=0 AND "unique"=0)
+		AND (SELECT group_concat(name,',' ORDER BY seqno) FROM pragma_index_info('focus_event_occurrence'))='event_id,original_key'`).Scan(&valid)
+	if err != nil || !valid {
+		return errors.New("日历数据库结构缺少专注关联、外键或索引")
+	}
+	if version < 4 {
+		return nil
+	}
+	err = db.QueryRow(`SELECT
+		EXISTS(SELECT 1 FROM calendar_migrations WHERE version=4 AND applied_at IS NOT NULL)
+		AND (SELECT group_concat(name,',' ORDER BY pk) FROM pragma_table_info('calendar_event_relations')
+		 WHERE pk>0 AND "notnull"=1 AND type=CASE WHEN pk=1 THEN 'INTEGER' ELSE 'TEXT' END)
+		 ='event_id,original_key,target_kind,target_instance,target_id'
+		AND (SELECT count(*) FROM pragma_foreign_key_list('calendar_event_relations'))=1
+		AND EXISTS(SELECT 1 FROM pragma_foreign_key_list('calendar_event_relations')
+		 WHERE "from"='event_id' AND "table"='calendar_events' AND "to"='id' AND on_delete='NO ACTION')
+		AND EXISTS(SELECT 1 FROM pragma_index_list('calendar_event_relations') WHERE name='calendar_relation_target' AND partial=0 AND "unique"=0)
+		AND (SELECT group_concat(name,',' ORDER BY seqno) FROM pragma_index_info('calendar_relation_target'))
+		 ='target_kind,target_instance,target_id'`).Scan(&valid)
+	if err != nil || !valid {
+		return errors.New("日历数据库结构缺少内容关联、外键或索引")
 	}
 	return nil
 }

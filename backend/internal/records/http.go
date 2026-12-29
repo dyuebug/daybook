@@ -46,6 +46,9 @@ func ServeWithAccess(db *sql.DB, local bool, w http.ResponseWriter, r *http.Requ
 			f.FolderID = &folder
 		}
 		result, err = list(db, f, q.Get("direction"), q.Get("tag"))
+	case "GET /api/notes/detail":
+		serveNoteDetail(db, w, r)
+		return
 	case "GET /api/note-folders":
 		result, err = folders(db)
 	case "POST /api/note-folders/save":

@@ -30,6 +30,12 @@ type calendarNavigation struct {
 }
 
 type calendarItem struct {
+	Knowledge    *calendarKnowledge   `json:"knowledge,omitempty"`
+	Finance      *calendarFinance     `json:"finance,omitempty"`
+	Countdown    *countdownDisplay    `json:"countdown,omitempty"`
+	Health       *calendarHealth      `json:"health,omitempty"`
+	Focus        *calendarFocus       `json:"focus,omitempty"`
+	Habit        *calendarHabit       `json:"habit,omitempty"`
 	Priority     *int                 `json:"priority,omitempty"`
 	Ordinal      int                  `json:"ordinal,omitempty"`
 	Key          string               `json:"key"`
@@ -71,10 +77,11 @@ type calendarPage struct {
 }
 
 type calendarFilter struct {
-	window  calendar.Window
-	local   bool
-	ids     []string
-	density map[string]int
+	showAmounts bool
+	window      calendar.Window
+	local       bool
+	ids         []string
+	density     map[string]int
 }
 
 // 各来源只在查询阶段持有同一读事务，返回的投影函数只使用已读取的值。
@@ -82,9 +89,10 @@ type calendarProjection func(context.Context, int) ([]calendarItem, error)
 type calendarSource func(context.Context, *sql.Tx, calendarFilter) (calendarProjection, error)
 
 var calendarSources = map[string]calendarSource{
-	"event": readNativeCalendar, "count": readCalendarCountdowns,
-	"task": readCalendarTasks, "habit": readCalendarPoints("habit"), "note": readCalendarPoints("note"),
-	"health": readCalendarPoints("health"), "finance": readCalendarPoints("finance"),
+	"knowledge": readCalendarKnowledge,
+	"focus":     readCalendarFocus, "event": readNativeCalendar, "count": readCalendarCountdowns,
+	"task": readCalendarTasks, "habit": readCalendarHabits, "note": readCalendarPoints("note"),
+	"financeSummary": readCalendarFinance, "health": readCalendarHealth, "finance": readCalendarPoints("finance"),
 }
 
 var errLayerUnavailable = errors.New("日历图层尚未就绪")
@@ -125,13 +133,16 @@ func calendarRange(ctx context.Context, tx *sql.Tx, w calendar.Window, q url.Val
 	if err != nil {
 		return page, err
 	}
+	if slices.Contains(names, "finance") && slices.Contains(names, "financeSummary") {
+		return page, calendar.ErrInvalid
+	}
 	ids, err := calendarSelection(q, "calendarIds", nil, calendar.ValidID)
 	if err != nil {
 		return page, err
 	}
 	projections := make([]calendarProjection, len(names))
 	for i, name := range names {
-		project, err := sources[name](ctx, tx, calendarFilter{window: w, local: local, ids: ids, density: page.days})
+		project, err := sources[name](ctx, tx, calendarFilter{window: w, local: local, ids: ids, density: page.days, showAmounts: local && page.days == nil && q.Get("showAmounts") == "1"})
 		if errors.Is(err, errLayerUnavailable) {
 			page.Layers[name], page.Complete = "unavailable", false
 			continue
@@ -257,7 +268,7 @@ func nativeCalendarItem(e calendar.Candidate, o calendar.Occurrence, w calendar.
 	item := calendarItem{
 		Key: "event:" + e.ID + ":" + o.Key, Source: "event", SourceID: e.ID, OccurrenceID: o.Key, CalendarID: e.CalendarID,
 		Title: e.Title, AllDay: o.AllDay, Recurring: recurring, Color: e.Color, Icon: "calendar", TimeKind: "planned", Status: "free", Version: e.Version,
-		Capabilities: calendarCapabilities{View: true, Edit: true, Delete: true, Move: true, Resize: true, OpenSource: true},
+		Capabilities: calendarCapabilities{View: true, Edit: true, Delete: true, Move: true, Resize: true, Focus: true, OpenSource: true},
 		Navigation:   calendarNavigation{"event", e.ID},
 	}
 	if e.Busy {

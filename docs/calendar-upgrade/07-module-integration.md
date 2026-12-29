@@ -1,6 +1,6 @@
 # 07 · 业务联动与统计口径
 
-**P2–P4 为各阶段交付记录，任务以 P4 为准。P5 起为后续设计。** 所有模块沿用各自的写入权限和数据版本。时间层只提供可见摘要和操作入口。
+**P2–P4 为各阶段交付记录，任务以 P4 为准。P5、P6 逐项实装与原设计的差异以文末实录为准。** 所有模块沿用各自的写入权限和数据版本。时间层只提供可见摘要和操作入口。
 
 ## P3 原生日程操作边界
 
@@ -77,3 +77,45 @@ P2 的截止优先条目已在 P4 扩展为多角色投影。旧月历和订阅�
 参考 `backend/internal/assistant/draft_http.go:16–74` 的财务 parse/confirm 及 `task_ai.go:14–66` 的模型配置核对。日历 AI 建议严格限本机。服务端提供当前日期、周起点和时区，只向模型发送必要输入，默认不附行程正文、财务、健康、笔记、知识库或关系。模型只产出受限意图，服务端重算日期、规则、任务候选及冲突。找空档与上周总结优先本地统计。解析“明天下午两点开会一小时”“每周一九点例会”“下周三学习两小时”时展示绝对日期、歧义与冲突。
 
 拟排未安排任务时先由本地求空档，展示逐项预览，不移动已有安排。用户明确确认后复核会话、实例、版本、草稿有效期、范围和冲突，通过正式服务写入并逐项显示回执。配置变化、超时、取消或模型输出越权时不写，批量部分成功只对未完成项按原号核对。禁用模型时手动流程完整可用。
+
+## P5、P6 联动实录
+
+日历沿用本机与已配对设备的访问控制，未配对共享请求受原鉴权限制。业务数据保持在原领域，范围与年密度按已选图层读取。切换日期、图层、返回工作区及原应用刷新均重新查询。弹窗、写入或未决编辑期间延迟刷新，旧请求随切换取消。以下以实际落地为准。
+
+### P5.1 习惯
+
+`sources=habit` 从任务域按窗口补齐完整周，读取习惯配置、历史目标、暂停、条目与当日健康关联。`habit:id:日期` 按习惯个人时区保留业务日，`habit.day.daily` 为日贡献，`progress/periodDone` 沿用周期口径，未来日只展示计划。年视图沿用排期聚合。归档、删除、跳过或暂停后不再投影。
+
+点击按需读 `tasks/habits?view=day`，展示当天事件，`#habit/id/date` 进入原详情。仅允许当天快捷动作，测量等进原页。沿用 `quickCheck/quickBody/writeRecord`、业务实例、版本、原请求号和本机待同步队列。关联健康只提交健康命令。写后刷新，待同步及冲突不提前计入完成。
+
+### P5.2 番茄专注
+
+`sources=focus` 复用 `insightFocusSpans`，读 focus_sessions、focus_segments、可见任务与日程关联。按显示时区拆分真实秒区间，键 `focus:会话ID:片段开始Unix秒`。运行尾段截止现在或目标时刻，排除休息、暂停间隙、丢弃和已删除记录。年密度按有效段计。与计划执行块分层，默认需勾选实际专注，历史只读，点击可看时长、关联任务，进入 `#focus`、`#insights`。
+
+当日面板、任务、原生日程均可启动。点击才经 `tasks/focus` 取版本和提交，事件参数 `event={id,occurrenceId,version}` 与 taskId 互斥。启动和 v3 `focus_event_links` 同事务，业务回执防重，返回时重读。删除日程不抹历史，会话保留原始实例身份，系列拆分不自动迁移历史绑定。
+
+### P5.3 健康管理
+
+默认关闭。`sources=health` 查询 records、health_details、health_metrics，仅可见且未删除的原记录。按业务日期（睡眠按醒来日）聚合，`health:指标:日期` 返回笔数、单位、合计或最后测量。体重沿用 HealthOrderTimeSQL，运动分钟不推定起止。`health:记录ID:business` 是用药单条与状态，缺时分留空，药名及正文不进范围。右栏健康摘要不再加习惯进度，开关习惯无影响。点击 `#health/指标/日期` 进入健康服务同日明细，续用原编辑器、目标本机限制和版本规则，返回刷新。删除后按剩余记录重算，无记录不显示。
+
+### P5.4 倒数日
+
+`sources=count` 读 records、countdown_meta 和 prefs 里程碑设置。`count:原件ID:发生日` 按 countdate.Due 的纯日期、零提前量展开公历与农历，月历和全天区使用同一条目。`countdown.repeatType` 标识规则，`milestone` 仅合并同日天数和周年，尊重总开关。提前提醒和其他里程碑不会额外占位，完整规则仍在原业务。点击通过 editCount 打开原详情与编辑器，沿用原权限和保存接口，保存刷新范围。归档或删除后不再投影。
+
+### P6.1 个人记账
+
+`sources=financeSummary` 默认关闭，在账本域同一读事务按业务日读取 finance_transactions、finance_schedules、finance_schedule_runs、finance_goals 与 finance_savings。`financeSummary:kind:ID:日期` 中 daily 的 ID 取日期，实际收支按日汇总一条，退款抵扣支出、手续费和利息按原统计。schedule、subscription、repay、collect、goal 标为计划，按 Next 副本推进，未确认订阅取原快照，未偿本金与目标缺口按账本时区今日余额计算。历史已过账不反推计划，关闭续订不投影新续费。删除、结清、计划失效后重读重算。旧 `sources=finance` 仍可单用，两种投影互斥。未迁移账本只标不可用。
+
+只读，点击可转 `#ledger/transactions/日期` 当日账单或计划对应的原账本分页，由原服务编辑，返回刷新。不调用调度、迁移或过账。范围仅在本机、`showAmounts=1` 且账本隐私关闭时返回金额字符串，关闭层和离开工作区后重置。配对端与年密度无金额，所有响应省略交易和计划名称、备注、对方。
+
+### P6.2 备忘录
+
+按 records.date 业务日读取 records.kind='note' 与 note_meta，键 `note:id:business`，范围仅含标识、日期、标题和版本等元数据，年视图仅计数。配对与本机可用。点击 `GET notes/detail?id=…&instance=…` 单独读取完整原件。写备忘录和日程关联内容共用原 writer、writingSession、/api/save 和 /api/delete，保留输入法、自动保存、新建请求号、快照重放和版本冲突处理。原 #note 与文件夹维持不变。
+
+日历 v4 的 calendar_event_relations 仅存 event_id、original_key、target_kind、target_instance、target_id，五列联合主键。GET calendar/relations 按 instance、id、occurrenceId 返回当前目标标题及版本。POST calendar/relations/link 或 unlink 带日程版本、原实例键、目标实例、编号、版本和 requestId，关联及日程版本与回执同事务。单次用 single，重复用原日期，改系列与拆分按序号重映射。先保存并退出写作器再关联，可另选当天已有原件。两个事务独立，关联失败或直接关标签时已保存原件保留，可重选。解除不删原文，删除后过滤，返回时刷新。
+
+### P6.3 知识库
+
+知识库每日记录默认关闭。先读 knowledge/scope，显式持有 X-KB-Instance，再请求 range 或 density 的 sources=knowledge。统一鉴权覆盖本机、已配对入口，知识库读锁与 checkInstance 覆盖整个查询或关联写入，恢复独占时 503、实例冲突 409。按 kb_daily_notes.day 与 kb_visible_edits 过滤，键 `knowledge:节点ID:业务日`，只投影标题、节点与书的标识、实例和 revision，年只计数。查看日历不调用 daily/open，点击进入 `#knowledge/书ID/节点ID` 才打开原文。返回时重读。回收后不显示每日条目。
+
+日程详情的 GET calendar/relations 加 knowledge=1，只列知识库目标。按 books、tree 逐层选文档，关联命令带 kind=knowledge、targetInstance、targetId、targetVersion=revision。回收、换库后仅显示关联不可用，解除时带当前实例及 relationRef，不返回旧标题或原文档编号。恢复可见、日程版本变化或进程重启后需重读引用。仅解除关系不删文档。新建会议记录显式选择书，调用 knowledge/documents/create，携 instanceId、userId 和请求号，创建后关联本次日程，进入原编辑器维护正文。关联失败时原文保留，可重新选择。

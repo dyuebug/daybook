@@ -18,7 +18,7 @@ const explain = e => e.message==='PAIR'?'配对已失效，请重新连接':e.st
   e.status===404?'这条记录已不存在，请重新读取':e.status?e.message:'连接失败，请检查个人服务或网络'
 const button = (action,label)=>`<button type="button" class="soft" data-hp="${action}">${label}</button>`
 
-export function mountHealth(view,metric='water') {
+export function mountHealth(view,metric='water',day) {
   const owner=new AbortController()
   const {signal}=owner, instance=s.instance
   view.innerHTML=`<div id="health-page">
@@ -32,7 +32,8 @@ export function mountHealth(view,metric='water') {
   const status=root.querySelector('.hp-status')
   const fit=sheetViewport(dialog,signal)
   const editLayer=mobileLayer('healthEdit',closeEdit,signal)
-  let data, current={metric,span:'7',offset:0}, loading, writing=false, pending, undo
+  const selected=day && day>='1900-01-01' && day<='9998-12-31' && !isNaN(date(day)) && add(day,0)===day
+  let data, current=selected ? {metric,span:'custom',from:day,to:day,offset:0} : {metric,span:'7',offset:0}, loading, writing=false, pending, undo
   let lastHTML, retry, stale=false, edit, dirty=false, lastCup=0, changed=false, customRange=false
   const notify = (text='',actions='',error=false)=>{
     status.hidden=!text && !actions && !undo

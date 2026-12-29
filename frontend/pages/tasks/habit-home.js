@@ -1,7 +1,7 @@
 import { esc, icon } from '../../shared/ui.js'
 import { cn } from '../../shared/dates.js'
 import { firstDay } from './calendar-time.js'
-import { button, shade, symbol, status, dayStep } from './habits-view.js'
+import { button, shade, symbol, status, dayStep, isBinary } from './habits-view.js'
 import { heatmaps } from './habit-heatmap.js'
 import { habitCompanion } from './habit-companion.js'
 import { moodStrip } from '../../shared/mood.js'
@@ -69,9 +69,7 @@ function toolbar(data,archived,filter,category) {
   </div>`
 }
 
-export function isBinary(g) {
-  return g.recordType==='boolean' || (!g.recordType && g.kind==='daily' && g.target===1)
-}
+export { isBinary }
 
 function quickAction(h,c) {
   const d=h.day, g=d.goal, limit=['limit','quit'].includes(g.recordType)

@@ -1,6 +1,6 @@
 # 05 · 日历 API 与集成示例
 
-## Phase 1–4 已注册接口
+## Phase 1–6 已注册接口
 
 单程序和分离版共用 `/api/calendar/` 前缀。下表为相对路径。所有请求都带 `X-Daybook: 1`，浏览器使用同源请求，配对入口另带 `Authorization: Bearer <配对码>`。沿用 Protect、webapi.Guard 和 [App.api](../../backend/routes.go)。旧 `/calendar/{token}` 继续提供原订阅内容，不发布新日程。
 
@@ -15,7 +15,7 @@
 | POST `events/create`、`events/update` | 完整可写字段，更新加 id、version 和适用的 scope | 本机和配对。可改期、转换全天或更换日历，拆出的新后段另发 uid |
 | POST `events/delete` | id、version 和适用的 scope | 本机和配对。取消本次、截断后续或软删，递增母项版本 |
 | POST `preview` | operation 与完整 command | 本机和配对。只读验证创建或更新，返回冲突和范围摘要 |
-| GET `range` | 必填 from、until，可选 zone、sources、calendarIds | 本机和配对。默认 event，可选多个来源 |
+| GET `range` | 必填 from、until，可选 zone、sources、calendarIds、showAmounts | 本机和配对。默认 event，可选多个来源 |
 | GET `density` | 必填 year，可选 zone、sources、calendarIds | 本机和配对。仅返回年度按日计数和元数据 |
 | GET `day` | 必填 date，可选 sources | 本机和配对。按来源回读原记录，省略 sources 返回空数组 |
 
@@ -151,7 +151,7 @@ GET 可附 `instance` 核对原库，拒绝未知或重复参数。POST 使用 a
 
 `GET /api/calendar/range?from=2024-02-29&until=2024-03-01&sources=event,task,habit,count,note,health,finance&calendarIds=` 关闭原生层并查询其他六层。`calendarIds` 仅约束 event。`layers` 只列请求来源。财务库未就绪时该层为 `unavailable`，`complete=false`，其余成功层为 `ok`。不会为读取初始化账本。`zone` 是请求或偏好时区，`zoneName` 是可以解析出的显示时区名，无法解析服务器 Local 时为空字符串。`now` 携带服务器在该显示区的偏移。
 
-日期点使用 `allDay=true` 和 `startDate` 进入全天栏，无 `endDate`，可附业务钟点 `clock`。`timeKind` 为 deadline、target 或 business，不计算占用时长。下例给出 P4 的真实任务截止标记。
+日期点使用 `allDay=true` 和 `startDate` 进入全天栏，无 `endDate`，可附业务钟点 `clock`。`timeKind` 可为 deadline、target、business、summary 或 planned，不计算占用时长。下例给出 P4 的真实任务截止标记。
 
 ~~~json
 {"key":"task:1:deadline","source":"task","sourceId":"1","occurrenceId":"deadline",
@@ -169,7 +169,7 @@ GET 可附 `instance` 核对原库，拒绝未知或重复参数。POST 使用 a
  "days":{"2028-02-28":1,"2028-02-29":2,"2028-03-01":1}}
 ~~~
 
-`GET /api/calendar/day?date=2024-02-29&sources=task` 返回 `{"instance":"example-instance","rows":[...]}`。rows 沿用 records 记录结构，如数字 id、kind、title、date、time、body 及相应版本字段。只有 task、habit、note、health 可返回记录，空选择或仅选 event、count、finance 返回 `[]`。这是所选来源当日的完整记录集合，可能含正文。任务在 P4 改用任务详情接口。其他原记录按点击的来源取数，再按 kind 和 id 定位，不将正文写入偏好。配对权限仍按设备检查，图层开关仅控制查询与显示。
+`GET /api/calendar/day?date=2024-02-29&sources=task` 返回 `{"instance":"example-instance","rows":[...]}`。rows 沿用 records 记录结构，如数字 id、kind、title、date、time、body 及相应版本字段。只有 task、habit、note、health 可返回记录，空选择或仅选 event、count、finance 返回 `[]`。这是所选来源当日的完整记录集合，可能含正文。任务在 P4 改用任务详情接口。P5–6 新入口见下方各域接口。day 拒绝 knowledge，不将正文写入偏好。配对权限仍按设备检查，图层开关仅控制查询与显示。
 
 ### P4 任务接口
 
@@ -213,11 +213,27 @@ GET 可附 `instance` 核对原库，拒绝未知或重复参数。POST 使用 a
 - 409 INSTANCE_CONFLICT 需重新核对库，VERSION_CONFLICT 需保留草稿并重读版本和影响数，DEFAULT_CALENDAR 需先更换默认，REQUEST_CONFLICT 表示该号已用于另一动作或内容。示例为 `{"error":"内容已变更，请重新读取","code":"VERSION_CONFLICT"}`。
 - 提交前固定请求号与请求体。408、500、断网或响应丢失时，确认同一实例后原样重试。已提交的同号同内容返回原 id、version 和 replayed=true。对象已变或不可见会提示 refreshRequired=true，应重新读取。旧回执不能覆盖当前详情。成功后刷新失败只重试 GET。禁止套用健康离线队列或换号重复创建。
 
+## Phase 5–6 来源与内容关联
+
+范围与年密度可选 event、task、habit、focus、health、count、note、financeSummary、knowledge。旧 finance 投影与 financeSummary 互斥。仅 range 接受 showAmounts=0 或 1，默认隐藏，显示还需本机和账本未启用隐私。完整的日期、来源键、动作与删除规则见 [07](07-module-integration.md)。
+
+- `GET /api/calendar/range?from=2028-02-29&until=2028-03-01&sources=habit,focus,health,count,financeSummary,note` 按选择返回统一 items。健康摘要不叠加习惯。专注按真实分段投影，开始仍经 tasks/focus，日程启动可带 `"event":{"id":"7","occurrenceId":"single","version":3}`。
+- `GET /api/notes/detail?id=12&instance=example-instance` 返回 `{instance,note}`，note 为可编辑完整原件。自动保存走 save。原件删除后 404，实例不符 409。
+- `GET /api/calendar/relations?instance=example-instance&id=7&occurrenceId=single` 仅查备忘录，另加 `&knowledge=1` 仅查知识库。可见目标返回 `{instance,relations:[{kind,targetInstance,targetId,title,version}]}`，知识库另含 bookId，version 为当前 revision。
+- `GET /api/knowledge/scope` 返回 instanceId 和 userId。凡 knowledge 范围、密度、关联读写都需同实例的 X-KB-Instance。缺失或过期 409 SCOPE_CONFLICT，恢复占用 503。每日记录使用 `GET /api/calendar/range?from=2028-02-29&until=2028-03-01&sources=knowledge`，只读可见元数据。会议记录调用 knowledge/documents/create，携带 scope 两字段、bookId、title、body 和独立请求号。成功后才发关联命令。
+
+`POST /api/calendar/relations/link` 以已有的备忘录与单次日程为例，数字编号在关联命令里使用字符串。
+
+~~~json
+{"instance":"example-instance","id":"7","occurrenceId":"single","version":3,"requestId":"bind-12","kind":"note","targetInstance":"example-instance","targetId":"12","targetVersion":2}
+~~~
+
+成功回执示例为 `{"instance":"example-instance","id":"7","version":4,"replayed":false,"refreshRequired":false}`。解除调用 `POST /api/calendar/relations/unlink`，改用当前日程 version、目标版本和新请求号。重复实例用原始起始日期。知识库改用 kind=knowledge、知识库实例、文档字符串编号和 revision。失效知识库项仅返回 kind、当前 targetInstance、unavailable=true 和 relationRef，解除改传 relationRef 并省略 targetId、targetVersion。进程重启或日程变更后重新取得失效引用。写入响应丢失时原包重发，禁止换号自动重建原件。
+
 ## 后续设计，未注册
 
 | 候选接口 | 输入与结果 | 权限与阶段 |
 |---|---|---|
-| GET `/api/notes/detail`、GET `/api/knowledge/daily/range` | 按 note id 取单条完整可编辑记录。知识库独立按窗口返回 date、bookId、nodeId、title 及合法 scope | P6 各归原服务，先复核已有等价端点。知识库必须沿 knowledge 路径 |
 | POST `/api/calendar/search`、GET `/api/calendar/analysis` | 范围筛选、稳定游标或日/周统计与完整性。关键词放请求体，搜索无写入 | P7，敏感层不读不搜。知识库单独查询合并 |
 | POST `/api/calendar/ics/{preview,confirm,export}`、`/api/calendar/feeds/{create,revoke}` | 文件预览、选择导入、按日历导出或撤销。export 返回 text/calendar，使用现有认证头的专用下载封装 | P7 建议仅本机。GET `/calendar/events/{token}` 独立发布 |
 | POST `/api/calendar/ai/{preview,confirm}` | 输入意图和必要时间上下文，预览结构化草稿。确认核对草稿、当前版本、模型配置和冲突后派发正式命令 | P9 仅本机，无直接模型写入口 |

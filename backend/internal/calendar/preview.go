@@ -81,10 +81,12 @@ func Preview(ctx context.Context, db *sql.DB, local bool, raw []byte) (previewRe
 					return out, err
 				}
 				out.Split = e.Scope == "following" && n > 1
-				out.Preserved = len(keys)
 				proposed.suppressed = map[string]bool{}
 				for _, k := range keys {
-					proposed.suppressed[k.next] = true
+					if k.exception {
+						out.Preserved++
+						proposed.suppressed[k.next] = true
+					}
 				}
 			}
 		}

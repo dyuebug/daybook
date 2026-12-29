@@ -318,7 +318,14 @@ async function main(){
     await start(process.argv[3],['-api-port',new URL(api).port]) : api
   const browser=await chromium.launch({channel:'msedge',headless:true})
   try {
-    if (process.argv.includes('--tasks')) await require('./calendar-tasks.cjs')(browser,url,shots)
+    if (process.argv.includes('--knowledge')) await require('./calendar-knowledge.cjs')(browser,url,shots)
+    else if (process.argv.includes('--note')) await require('./calendar-note.cjs')(browser,url,shots)
+    else if (process.argv.includes('--finance')) await require('./calendar-finance.cjs')(browser,url,shots)
+    else if (process.argv.includes('--count')) await require('./calendar-count.cjs')(browser,url,shots)
+    else if (process.argv.includes('--health')) await require('./calendar-health.cjs')(browser,url,shots)
+    else if (process.argv.includes('--focus')) await require('./calendar-focus.cjs')(browser,url,shots)
+    else if (process.argv.includes('--habit')) await require('./calendar-habit.cjs')(browser,url,shots)
+    else if (process.argv.includes('--tasks')) await require('./calendar-tasks.cjs')(browser,url,shots)
     else if (process.argv.includes('--interactions')) await require('./calendar-interactions.cjs')(browser,url,shots)
     else await check(browser,url)
   } finally {await browser.close()}

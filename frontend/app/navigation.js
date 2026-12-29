@@ -12,6 +12,8 @@ import { stats } from '../pages/stats/statistics.js'
 import { mountModels } from '../pages/settings/models.js'
 import { renderSettings } from '../pages/settings/channels.js'
 import { shell } from './shell.js'
+import { validDay } from '../pages/calendar/range.js'
+import { setFilters as setLedgerFilters } from '../pages/ledger/transactions.js'
 import { ledger, setLedgerPage } from '../pages/ledger/ledger.js'
 
 let closeAssistant, knowledge, models, notes, counts, tasks, sequence = 0
@@ -41,7 +43,7 @@ export async function render() {
     if (id !== sequence) return
     shell()
     s.rows = []
-    health = mountHealth($('#view'),healthRoute.split('/')[1])
+    health = mountHealth($('#view'),...healthRoute.split('/').slice(1))
     return health.refresh()
   }
   if (page === 'focus' || page === 'habit' || page === 'insights') {
@@ -241,7 +243,7 @@ export async function navigate(page) {
     calendarRoute = page
     page = 'calendar'
   }
-  if (/^health(?:\/[A-Za-z][A-Za-z0-9_]{0,47})?$/.test(page)) {
+  if (/^health(?:\/[A-Za-z][A-Za-z0-9_]{0,47}(?:\/\d{4}-\d{2}-\d{2})?)?$/.test(page)) {
     healthRoute = page
     page = 'health'
   }
@@ -255,6 +257,7 @@ export async function navigate(page) {
   closeAssistant?.()
   closeAssistant = null
   document.body.classList.remove('open')
+  const ledgerDay = page.startsWith('ledger/transactions/') && page.split('/')[2]
   const withinBook = s.page === 'ledger' && page.startsWith('ledger')
   if (page === 'ledger' || page.startsWith('ledger/')) {
     setLedgerPage(page.split('/')[1])
@@ -263,7 +266,10 @@ export async function navigate(page) {
   }
   s.page = Object.hasOwn(meta, page) && (page !== 'assistant' || s.local) ? page : 'home'
   s.offset = 0
-  if (!withinBook) selectDay(s.today)
+  if (validDay(ledgerDay)) {
+    setLedgerFilters({from:ledgerDay,to:ledgerDay})
+    selectDay(ledgerDay)
+  } else if (!withinBook) selectDay(s.today)
   window.scrollTo(0, 0)
   return render()
 }

@@ -1,6 +1,6 @@
 # 04 · 数据模型与迁移设计
 
-**Phase 4 当前为日历 v2、任务 v10。** 新库依次应用 [v1](../../backend/internal/storage/migrations/001_calendar.sql) 和 [v2](../../backend/internal/storage/migrations/002_calendar_recurrence.sql)，v1 库只补 v2。P4 只追加任务迁移，保留旧日程表与版本。表中 P5 起为规划。升级、恢复仅在临时目录验证。
+**Phase 6 当前为日历 v4、任务 v10。** 新库按 [v1](../../backend/internal/storage/migrations/001_calendar.sql)、[v2](../../backend/internal/storage/migrations/002_calendar_recurrence.sql)、[v3](../../backend/internal/storage/migrations/003_calendar_focus.sql)、[v4](../../backend/internal/storage/migrations/004_calendar_relations.sql) 顺序执行，已有库仅补缺的后续迁移。任务、账本和知识库版本链独立。P7 起为规划。验证只使用隔离临时库。
 
 ## 1. 当前真实装配顺序
 
@@ -25,7 +25,7 @@
 | P3 calendar | `calendar_occurrence_map(old_event_id,old_key,new_event_id,new_key)` | 前两列为主键，后两列组合唯一，两个 ID 均引用日程。仅为拆分迁移的既有例外建立对应关系 |
 | P4 tasks | `task_time_blocks(record_id,start_at,end_at,tzid,updated_at)` | record_id 主键外键指向 task_meta(record_id)，每个真实任务 0 或 1 块。索引 `task_blocks_time(start_at,end_at)`，按精确区间独立查询。版本使用父任务 version，取消后仍防止旧请求复活。仅实体清除时随父清理 |
 | P5 专注 | `focus_event_links(session_id,event_id,original_key)` | session_id 主键关联 focus_sessions，按事件和实例反查。会话删除只删关系，日程软删不抹专注。专注命令持有写权，关系表随 calendar 迁移装配 |
-| P6 calendar | `calendar_event_relations(event_id,original_key,target_kind,target_instance,target_id)` | 组合唯一，系列公共关联使用固定空键，按目标反查。目标 ID 用文本，保留知识库字符串 ID。跨域软引用，按可见性解析，禁止级联删除源对象 |
+| P6 calendar | `calendar_event_relations(event_id,original_key,target_kind,target_instance,target_id)` | 五列联合主键，original_key 必填 single 或重复原日期。按 (target_kind,target_instance,target_id) 反查。kind 仅 note、knowledge。目标 ID 用文本，保留知识库字符串 ID。跨域软引用，按可见性解析，禁止级联删除源对象 |
 | P7 calendar | `calendar_event_reminders(id,event_id,original_key,offset_value,offset_unit,local_clock,channel,enabled,version)`、`calendar_deliveries(event_id,original_key,rule_id,channel,fire_at,event_version,state,attempts,next_at,lease_id,lease_until)` | 偏移量非负，单位区分分钟、小时与自然日，全天配当地钟点。定义与投递历史分离，规则 ID 稳定。唯一 (event_id,original_key,rule_id,channel,fire_at)，按 (state,next_at) 和事件查找。待发失效不清已发历史 |
 | P7 calendar | `calendar_feeds(id,token_digest,scope,version,revoked_at)`、`calendar_feed_members(feed_id,calendar_id)` | 独立可撤销凭据和非空白名单。只存校验摘要，原值创建时显示一次。导入采用稳定 UID 与 original_key 对照，重复 UID 不自动覆盖。无需复制整份 ICS |
 
@@ -36,9 +36,9 @@
 - `calendar_order` 排序，`calendar_events_calendar` 统计活动母项。`calendar_events_start/end` 分别按 calendar_id 加 start_at 或 end_at，`calendar_events_dates` 按 calendar_id、start_date、end_date，`calendar_events_series` 按 calendar_id、start_date 仅收重复母项。事件索引均排除软删行。`calendar_keep_default` 与 `calendar_default_active` 保护默认项。
 - 日期、钟面、tzid、uid、rule、正文均为 TEXT。布尔值用 INTEGER 0/1。全天钟面与 tzid 为空串，偏移与派生秒均为 NULL。定时保存两端的 UTC 偏移秒和 Unix 秒，结束严格晚于开始。archived_at、deleted_at 为可空秒值。日历归档不改日程行。
 - rule 是校验后的 JSON 文本。v1 只存母项，按查询窗口生成实例。calendar_requests 保存动作、类型化请求连同动作的 SHA-256 十六进制指纹、结果 ID、版本、最小 JSON 回执和时间。业务写入与回执共同提交。无自动清理策略，后续须评估保留成本。
-- [只读检查](../../internal/calendarschema/check.go) 按版本核对五表或七表、关键列、索引与触发器存在性及活动默认引用。备份工具保留未启用日历和 v1 的摘要顺序，v2 追加例外与映射表，任务 v7–v9 沿用旧摘要，v10 追加按 record_id 排序的执行块摘要。恢复本身不升级，第一次运行新程序才迁移。结构检查不替代外键检查或逐行内容校验。
+- [只读检查](../../internal/calendarschema/check.go) 按版本核对 v1 至 v4 的五、七、八、九张表、关键列、索引与触发器存在性及活动默认引用。备份工具保留未启用日历和 v1 的摘要顺序，v2 追加例外与映射表，v3 追加专注绑定，v4 追加内容关联，任务 v7–v9 沿用旧摘要，v10 追加按 record_id 排序的执行块摘要。恢复本身不升级，第一次运行新程序才迁移。结构检查不替代外键检查或逐行内容校验。
 
-统一约定日期为合法 YYYY-MM-DD，钟面为 HH:mm，精确时刻和新增审计时间为 Unix 秒。知识库既有毫秒字段不混用。事件唯一事实为全天日期或带 TZID 的本地起止，精确秒由服务端统一解析并校验同步，不能让客户端分别写两套值。时区规则库变更后的派生值重算与待发送项调整留待后续处理。颜色只允许受限色值，文本验证长度和 UTF-8。默认日历已测，关系、提醒的约束待后续验证。
+统一约定日期为合法 YYYY-MM-DD，钟面为 HH:mm，精确时刻和新增审计时间为 Unix 秒。知识库既有毫秒字段不混用。事件唯一事实为全天日期或带 TZID 的本地起止，精确秒由服务端统一解析并校验同步，不能让客户端分别写两套值。时区规则库变更后的派生值重算与待发送项调整留待后续处理。颜色只允许受限色值，文本验证长度和 UTF-8。默认日历、专注绑定与内容关联已测，提醒约束留待后续。
 
 ## 3. 时间、系列与查询
 
@@ -54,7 +54,7 @@
 - 日期窗口采用 `[from,until)`。全天编辑器含末日，提交加一日。定时相交按实际秒，使用显示区两个自然日午夜。系列按事件原区钟面展开。界面区分回拨偏移，时间缺口不能作为新起点。重复展开仍沿用上面的跳过规则。
 - 改期后沿用原键。7 月 15 日移到 20 日，15 日不留原项，20 日仍以 15 日为键。批查窗口内的原键与实际区间移入项，先压制原项，再按实际区间和所属日历过滤。母日历或例外目标归档后隐藏相应内容。年密度复用区间与例外语义，不传标题和正文。
 - `one` 仅覆盖或取消指定原键，递增母项版本。`series` 完整替换母项，保留按有效序号可映射的改期与取消。`following` 以所选原序号分界，替换起点例外，映射其后例外。第一项不另建母项。其余拆分截断前段 COUNT 或 UNTIL，前段版本递增，后段新 ID、UID、版本 1。计次后段不能扩大剩余次数。不能一一映射则拒绝，版本、例外、映射和回执同事务提交。
-- 删除本次写取消，删除后续截断并清理后段例外，从第一项删除后续或删除整组执行软删。暂未接入关联和投递。固定区或全天的每日、单星期规则可直接定位，其他规则实例定位与重映射使用 65536 候选预算，窗口展开仍限 8192。超限返回错误，不能把未完成的检查当作无冲突。
+- 删除本次写取消，删除后续截断并清理后段例外，从第一项删除后续或删除整组执行软删。P6 内容关联按出现序号随改期和后段拆分迁移，缩短系列会丢失受保护关联时拒绝。P5 专注保留原关联，不随计划重排。尚未接入投递。固定区或全天的每日、单星期规则可直接定位，其他规则实例定位与重映射使用 65536 候选预算，窗口展开仍限 8192。超限返回错误，不能把未完成的检查当作无冲突。
 
 ## 4. 兼容、恢复和回退
 

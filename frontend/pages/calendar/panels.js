@@ -5,10 +5,10 @@ import { almanac } from './almanac.js'
 import { details } from './calendar.js'
 import { modes, monthDays, step } from './range.js'
 import { dayParts } from './layout.js'
-import { card } from './views.js'
+import { card, healthValue } from './views.js'
 
-export const labels = {event:'日程',task:'待办',habit:'习惯',count:'倒数日',note:'备忘录',health:'健康记录',finance:'账本收支'}
-const glyph = {finance:'wallet',health:'heart-pulse'}
+export const labels = {event:'日程',task:'待办',habit:'习惯',focus:'实际专注',count:'倒数日',note:'备忘录',knowledge:'知识库每日记录',health:'健康记录',finance:'账本收支与计划'}
+const glyph = {knowledge:'book-open',focus:'timer',finance:'wallet',health:'heart-pulse'}
 const short = d => +d.slice(5,7)+'月'+ +d.slice(8)+'日'
 const month = d => d.slice(0,4)+'年'+ +d.slice(5,7)+'月'
 const title = (m) => {
@@ -67,22 +67,39 @@ export function layers(m) {
     <div class="cw-heading"><b>我的日历</b>${m.prefs.canManage?tool('manage','管理日历','settings'):''}</div>
     ${calendars || '<small>没有可用日历</small>'}
     <div class="cw-heading"><b>业务图层</b></div>${sources}
-    <small class="cw-note">健康与账本仅显示类别</small>
+    ${m.layers.includes('finance') && m.prefs.canManage ? `<label class="cw-choice">
+      <input type="checkbox" data-cw-amounts ${m.showAmounts?'checked':''}><span>本次显示金额</span></label>` : ''}
+    <small class="cw-note">金额默认隐藏，遵循账本隐私设置</small>
     <small class="cw-note">显示时区 · ${esc(m.zone === 'Local' ? '服务器本地时间' : m.zone)}</small>
     <a href="#calendar/classic" class="cw-classic">${icon('calendar-days',16)}经典月历${icon('chevron-right',14)}</a>`
+}
+
+function healthSummary(parts) {
+  const rows=parts.map(p=>p.item).filter(i=>i.health)
+  if (!rows.length) return ''
+  const meds=rows.filter(i=>i.health.metric==='med')
+  const entries=rows.filter(i=>i.health.metric!=='med').map(i=>{
+    const latest=['measurement','pair'].includes(i.health.aggregation)
+    return i.title+(latest?' 最近 ':' ')+healthValue(i)
+  })
+  if (meds.length) entries.push('已服用 '+meds.filter(i=>i.status==='done').length+'/'+meds.length)
+  return '<div class="cw-health-summary"><b>健康摘要</b><br>'+esc(entries.join(' · '))+'</div>'
 }
 
 export function detail(m) {
   const parts = dayParts(m.day,m.byDay)
   const counts = new Map()
   for (const {item} of parts) counts.set(item.source,(counts.get(item.source)||0)+1)
-  const totals = [...counts].map(([key,n])=>labels[key]+' '+n).join(' · ')
+  const totals = [...counts].map(([key,n])=>(key==='financeSummary'?'账本':labels[key])+' '+n).join(' · ')
   const list = m.mode === 'year' ?
     `<button class="soft" data-cw-mode="day" data-cw-date="${m.day}">查看当日 ${m.density[m.day] || 0} 项${icon('arrow-right',15)}</button>` :
     parts.map(p=>card(m,p,'entry')).join('') || '<p class="cw-quiet">当天没有可显示的条目</p>'
   return `<div class="cw-mobile-head"><b>当日详情</b>${tool('dismiss','收起详情','x')}</div>
     <div class="cw-heading"><b>${short(m.day)} · 当日记录</b>${btn('new:choose',icon('plus',15)+'记录','soft','新建记录')}</div>
     ${totals?'<small class="cw-totals">'+totals+'</small>':''}
+    <div class="cw-day-actions"><button type="button" class="soft" data-cw="focus">${icon('timer',15)}现在开始专注</button>
+      <button type="button" class="soft" data-cw="note">${icon('file-text',15)}写备忘录</button></div>
+    ${healthSummary(parts)}
     <div class="cw-items">${list}</div>
     ${details(m.day,almanac(m.day),m.today)}`
 }

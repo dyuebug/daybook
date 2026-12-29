@@ -74,6 +74,8 @@ func parseCommand(ctx context.Context, local bool, op string, raw []byte) (mutat
 		m = &saveEvent{ctx: ctx}
 	case "events/delete":
 		m = &deleteEvent{ctx: ctx}
+	case "relations/link", "relations/unlink":
+		m = &changeRelation{ctx: ctx}
 	case "calendars/create", "calendars/update":
 		m = &saveCalendar{}
 	case "calendars/archive":
@@ -85,7 +87,7 @@ func parseCommand(ctx context.Context, local bool, op string, raw []byte) (mutat
 	default:
 		return nil, ErrNotFound
 	}
-	if !local && !strings.HasPrefix(op, "events/") {
+	if !local && !eventOperation(op) {
 		return nil, ErrForbidden
 	}
 	d := json.NewDecoder(bytes.NewReader(raw))
@@ -175,6 +177,10 @@ func Write(ctx context.Context, db *sql.DB, local bool, op string, raw []byte) (
 	return out, nil
 }
 
+func eventOperation(op string) bool {
+	return strings.HasPrefix(op, "events/") || op == "relations/link" || op == "relations/unlink"
+}
+
 func replay(tx *sql.Tx, op, stored string) (Receipt, error) {
 	var out Receipt
 	if err := json.Unmarshal([]byte(stored), &out); err != nil {
@@ -184,7 +190,7 @@ func replay(tx *sql.Tx, op, stored string) (Receipt, error) {
 	if op == "preferences" {
 		query = "SELECT version FROM calendar_preferences WHERE id=?"
 	}
-	if strings.HasPrefix(op, "events/") {
+	if eventOperation(op) {
 		query = `SELECT e.version FROM calendar_events e JOIN calendars c ON c.id=e.calendar_id WHERE e.id=? AND c.archived_at IS NULL`
 	}
 	var version int64

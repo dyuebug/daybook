@@ -168,3 +168,49 @@ go test -count=1 -timeout=60s ./backend/internal/ical -run '^(TestWrite|TestText
 3. 建议按 1 千、1 万、10 万历史条目分档，另设高密度一周、大量长系列和极端重叠。记录窗口、启用层、SQL 次数、EXPLAIN QUERY PLAN、等待、返回字节、冷/热 p50/p95、布局时间和峰值内存。比较 1/7/42 天及年密度。SQL 不应随显示天数逐日增长，手势移动中无写请求。数字是待测规模，无实测性能承诺。
 4. 反复挂载/销毁、延迟请求、跨午夜和切换隐私层，观察活动计时器、监听器与未决请求回落。月历与新旧任务日历分别核对。实机、外部订阅客户端、外部投递与真实模型效果必须单列证据。
 5. 每阶段先跑定向测试再执行相关包与前端回归。发布前运行 `go test -count=1 ./...`、`go vet ./...`、可用环境的 race 测试、Node 测试和 Playwright。按仓库现有构建入口在隔离输出目录生成三个程序，避免覆盖本地可执行文件。保留脱敏日志、请求断言、截图和重启回读，不凭 toast 判定。
+
+## P5、P6 分项实测
+
+基线 `9736dae`。以下新增浏览器模式均用 `node tools/calendar-workspace-smoke.cjs <app.exe> --shots=<目录> --<模式>`，分离版将程序替换为 `<api.exe> <ui.exe>`。各次使用独立临时数据、随机回环端口、真实 Go 接口、Playwright Edge。手机尺寸为浏览器模拟。
+
+### P5.1 习惯
+
+`go test -count=1 ./backend/internal/tasks ./backend -run 'Habit|CalendarWorkspace'` 通过，含配对权限、时区、冲突和同号重放。习惯和日历 Node 38 项通过。`--habit` 单程序通过，1440×900 快捷打卡、回读事件、跳转及未来日，360×800 跨时区断网后核对 IndexedDB 原包、联网仅重放一次、完成状态与两次事件。
+
+### P5.2 番茄专注
+
+`go test -count=1 ./backend/internal/tasks ./backend -run 'Focus|CalendarWorkspace'`、`tasks-focus.test.mjs` 2 项及 `--focus` 单程序通过。开图层不请求 tasks/focus，日程开始并回读绑定、正计时任务片段、无拖动、详情、进入任务及复盘、移动启动与丢弃。storage 包回归通过，v1/v2 到 v3 升级、重启、外键和 CLI 备份恢复通过。另用旧版 953c288、9736dae 创建的隔离备份验证新 CLI verify/restore。
+
+### P5.3 健康管理
+
+`go test -count=1 ./backend/internal/tasks ./backend/internal/records ./backend -run 'Health|HabitLink|CalendarWorkspace'` 与 `--health` 通过。验证两个饮水原件合计 600、关联习惯仅计 600、体重 68 后 67.5、运动 35 分钟、用药状态、隐私和默认关闭。桌面及 360×800 跳转后日期、记录 ID 一致，浏览过程中无健康或习惯写入。
+
+### P5.4 倒数日
+
+`go test -count=1 ./backend/internal/countdate ./backend/internal/records ./backend/internal/reminders ./backend -run 'Count|Due|Milestone|CalendarParity|CalendarWorkspace'` 和单独 TestCalendarCountdownProjection 通过。Node 倒数日 34 项通过。`--count` 单程序及分离版通过，含 2026-02-17 农历春节与公历周年、年密度、全天区、月视图、开关、原编辑器改名和回读、360×800 详情。另验归档、删除、里程碑总开关、权限与实例。
+
+### P5 整体验收
+
+按习惯、专注、健康、倒数日逐项回归后通过阶段验收。`go test -count=1 -timeout=180s ./...`、`go vet ./...`、tasks、records、countdate、calendar 和 backend 定向 `-race` 通过。日历、任务、习惯、倒数日、历书等 Node 共 127 项通过。单程序和分离版四组浏览器模式全部通过。单程序另跑原工作区七视口、`--tasks` 和 `--interactions`。基线 9736dae 前端通过 habit-upgrade-smoke 的 v6 到 v7、坏清单、断网待同步原包与重试。截图在本次交付的 calendar/phase5，未验证实体手机。
+
+### P6.1 个人记账
+
+`go test -count=1 ./backend/internal/finance ./backend -run 'Calendar|Finance|Subscription|Savings'`、finance 全包、两包 CalendarFinance 定向 race、财务 Node 11 项和新标签 2 项通过。`--finance` 单程序及分离版验证六类节点、隐私开关与重置、按日进入账单、两端布局。已修正右栏金额截断并增加宽度断言。冻结调度对比到期自动计划、交易、分录、执行记录和 total_changes，无写入。另测未迁移、待确认快照、月末、结清、目标达成。
+
+### P6.2 备忘录
+
+records 全包、日历及备份定向 Go、storage 的 Calendar 竞态、calendar/records/backend 的 Note|Relation|Exception|Series 竞态通过。覆盖本机和配对、无权拒绝、实例、版本、同号重放、事务回滚、删除过滤、单次改期、拆分、合并、v4 升级与 CLI 恢复。单程序及分离版 `--note` 均通过，桌面两次自动保存、单条回读、重载重开、解除保留原件、当天重新选择、丢包同体重放和真实 409 保留草稿，360×800 新建和重开。
+
+### P6.3 知识库
+
+独立 Go 专项及竞态通过，覆盖本机、配对与拒绝、恢复锁、旧实例、重复鉴权字段、日期跨时区、年密度、零写入、删除恢复和 revision 冲突。Go 关联换库测试使用临时库替换 kb_scope。另在两种部署的浏览器专项通过真实 backups/create、preview、restore。恢复时原服务主动提升 revision，首次断言误以为版本不变，修正为验证新实例、版本提升、旧回执拒绝、同号文档不重绑、解除失效关联前后完整原件相等。知识库与日历 Node 70 项通过。两种部署的 `--knowledge` 均通过，含按层选书、无正文预取、关联、解除、打开原文、未保存标题退出保护、断开创建响应后原包重试、仅一条会议记录和关联、手机重开每日笔记。首次分离版测试在切至手机布局时操作了即将隐藏的桌面控件，改为等 matchMedia 更新后再操作，连同 `--note` 两端复验通过。
+
+### P6 整体验收
+
+已在 P5 验收之后按个人记账、备忘录和知识库逐项完成。最终构建使用本页 P2 的三条隔离构建命令。单程序和分离版分别运行 `--habit`、`--focus`、`--health`、`--count`、`--finance`、`--note`、`--knowledge`，全部通过。额外在单程序复测工作区原七档视口、`--tasks`、`--interactions`。在本轮截图目录 calendar/phase6/verified 保留 137 张验收截图。手机为 Edge 模拟视口，未验证实体手机或 Android WebView。
+
+- `go test -count=1 -timeout=180s ./...` 及 `go vet ./...` 均退出 0。竞态检测为各组定向覆盖，见上文。
+- Node 179 项通过，失败及跳过均为 0。选取 tools 下 knowledge、calendar、finance、habit、tasks、countdown 前缀的 *.test.mjs 及 task-time-block、almanac、holidays。
+- 单程序 `node tools/smoke.cjs <app.exe>` 退出 0。原写作器、桌面及手机 CRUD、账本、任务、专注与效率复盘、习惯、旧日历和导航通过。通知渠道和模型使用原脚本的测试替身，不代表真实投递。
+- `node tools/habit-upgrade-smoke.cjs <app.exe> <9736dae 的 frontend> --bad-manifest` 通过。从 v6 直接升级至 v9，错误资源不替换旧缓存，离线队列保留、重连重放后健康与习惯仍各显示 500 mL。
+- 数据库和服务只使用隔离目录及随机回环端口。未运行真实用户库升级、生产发布、真实网络配对或大规模压力测试。未引入新的业务离线队列。

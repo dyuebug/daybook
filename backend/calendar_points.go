@@ -3,7 +3,7 @@ package backend
 import (
 	"context"
 	"database/sql"
-	"time"
+	"encoding/json"
 
 	"daybook/backend/internal/calendar"
 	"daybook/backend/internal/countdate"
@@ -24,10 +24,6 @@ func pointQuery(tx *sql.Tx, f calendarFilter, source string) (calendarPointQuery
 	case "note":
 		q.fields = `r.id,r.kind,coalesce(nullif(r.title,''),'未命名备忘录'),'',0,coalesce(m.version,0),'business'`
 		q.from = ` FROM records r LEFT JOIN note_meta m ON m.record_id=r.id WHERE r.kind='note'`
-	case "health":
-		q.fields = `r.id,r.kind,'',r.time,r.done,coalesce(m.version,0),'business'`
-		q.from = ` FROM records r LEFT JOIN health_details m ON m.record_id=r.id
- WHERE r.kind IN ('water','weight','med','sport') AND m.deleted_at IS NULL`
 	case "finance":
 		if !finance.Ready(tx) {
 			return q, errLayerUnavailable
@@ -36,18 +32,14 @@ func pointQuery(tx *sql.Tx, f calendarFilter, source string) (calendarPointQuery
 		q.fields = `r.id,CASE WHEN r.kind IN ('income','collect') THEN 'income' ELSE 'expense' END,'',r.clock,0,r.version,'business'`
 		q.from = ` FROM finance_transactions r WHERE r.book=1 AND r.deleted=0 AND (r.stats OR r.fee>0 OR r.interest>0)`
 	case "habit":
+		// 仅供年视图计数，范围视图按习惯域的完整目标周期展开。
+		if f.density == nil {
+			return q, calendar.ErrInvalid
+		}
 		q.prefix = `WITH RECURSIVE days(d) AS (SELECT ?1 UNION ALL SELECT date(d,'+1 day') FROM days WHERE date(d,'+1 day')<?2) `
 		q.day = "d"
 		q.from = ` FROM days JOIN records r ON r.kind='habit' AND r.date<=d JOIN habit_meta m ON m.record_id=r.id
  WHERE m.archived_at IS NULL AND ` + tasks.HabitScheduledSQL("r.id", "d")
-		if f.density == nil {
-			loc, err := tasks.Location(tx)
-			if err != nil {
-				return q, err
-			}
-			q.args = append(q.args, time.Now().In(loc).Format(time.DateOnly))
-			q.fields = `r.id,r.kind,r.title,'',` + tasks.HabitMetUntilSQL("r.id", "d", "?3") + `,m.version,'target'`
-		}
 		return q, nil
 	default:
 		return q, calendar.ErrInvalid
@@ -113,34 +105,31 @@ func scanCalendarPoint(rows *sql.Rows, source string) (calendarItem, error) {
 	}
 	item.Source, item.AllDay, item.Icon, item.day = source, true, kind, item.StartDate
 	item.OccurrenceID = item.TimeKind
-	if source == "habit" {
-		item.Recurring = true
-		item.OccurrenceID = item.StartDate
-	}
 	item.Key = source + ":" + item.SourceID + ":" + item.OccurrenceID
 	item.Navigation = calendarNavigation{kind, item.SourceID}
 	item.Capabilities = calendarCapabilities{View: true, OpenSource: true}
-	if source == "finance" || source == "health" {
+	if source == "finance" {
 		item.Title = records.PublicTitle(kind, "", "")
-	}
-	if source == "habit" || kind == "med" {
-		item.Status = "pending"
-		if done {
-			item.Status = "done"
-		}
 	}
 	return item, nil
 }
 
+type countdownDisplay struct {
+	RepeatType string `json:"repeatType"`
+	Milestone  string `json:"milestone,omitempty"`
+}
+
 type calendarCountdown struct {
+	milestones                             records.MilestoneOptions
 	id, title, anchor, repeat, icon, color string
 	interval                               int64
 }
 
 func readCalendarCountdowns(ctx context.Context, tx *sql.Tx, f calendarFilter) (calendarProjection, error) {
-	display := "r.title,m.icon,m.color"
+	display := `r.title,m.icon,m.color,CASE WHEN coalesce((SELECT value FROM prefs WHERE key='` + records.MilestoneSwitch + `'),'1')='1'
+ THEN (SELECT value FROM prefs WHERE key='` + records.MilestonePrefix + `'||r.id) END`
 	if f.density != nil {
-		display = "'','',''"
+		display = "'','','',NULL"
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT r.id,r.date,m.repeat_type,m.repeat_interval,`+display+`
  FROM records r JOIN countdown_meta m ON m.record_id=r.id WHERE r.kind='count' AND m.archived=0
@@ -155,8 +144,12 @@ func readCalendarCountdowns(ctx context.Context, tx *sql.Tx, f calendarFilter) (
 			return nil, calendar.ErrLimit
 		}
 		var c calendarCountdown
-		if err = rows.Scan(&c.id, &c.anchor, &c.repeat, &c.interval, &c.title, &c.icon, &c.color); err != nil {
+		var raw []byte
+		if err = rows.Scan(&c.id, &c.anchor, &c.repeat, &c.interval, &c.title, &c.icon, &c.color, &raw); err != nil {
 			return nil, err
+		}
+		if len(raw) > 0 && (json.Unmarshal(raw, &c.milestones) != nil || c.milestones.Validate() != nil) {
+			c.milestones = records.MilestoneOptions{}
 		}
 		counts = append(counts, c)
 	}
@@ -187,8 +180,13 @@ func readCalendarCountdowns(ctx context.Context, tx *sql.Tx, f calendarFilter) (
 				if len(items) >= limit {
 					return nil, calendar.ErrLimit
 				}
+				display := countdownDisplay{RepeatType: c.repeat}
+				if opts := c.milestones; opts.Enabled {
+					display.Milestone = countdate.Milestone(c.anchor, d.From, opts.Mode, opts.Days, opts.Annual)
+				}
 				items = append(items, calendarItem{
-					Key: "count:" + c.id + ":" + d.From, Source: "count", SourceID: c.id, OccurrenceID: d.From, Title: c.title,
+					Countdown: &display,
+					Key:       "count:" + c.id + ":" + d.From, Source: "count", SourceID: c.id, OccurrenceID: d.From, Title: c.title,
 					StartDate: d.From, day: d.From, AllDay: true, Recurring: c.repeat != "none", Color: c.color, Icon: c.icon, TimeKind: "target",
 					Capabilities: calendarCapabilities{View: true, OpenSource: true}, Navigation: calendarNavigation{"count", c.id},
 				})

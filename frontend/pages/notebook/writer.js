@@ -212,7 +212,7 @@ export function writingSession(form, original, finish, onSaved = () => {}) {
       refresh()
       return
     }
-    finish('备忘录已删除')
+    finish('备忘录已删除', { deleted: true })
   }
 
   async function close() {

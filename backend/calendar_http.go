@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"daybook/backend/internal/calendar"
+	"daybook/backend/internal/knowledge"
 	"daybook/backend/internal/records"
 	"daybook/backend/internal/webapi"
 )
@@ -33,14 +34,40 @@ func (a *App) calendarHTTP(w http.ResponseWriter, r *http.Request) {
 			calendarReply(w, result, err)
 			return
 		}
-		result, err := calendar.Write(r.Context(), a.db, a.local, path, raw)
-		calendarReply(w, result, err)
+		write := func() {
+			result, err := calendar.Write(r.Context(), a.db, a.local, path, raw)
+			calendarReply(w, result, err)
+		}
+		if path == "relations/link" || path == "relations/unlink" {
+			target, err := calendarKnowledgeTarget(raw)
+			if err != nil {
+				calendarReply(w, nil, err)
+				return
+			}
+			if target != "" {
+				knowledge.WithInstance(a.db, w, r, target, write)
+				return
+			}
+		}
+		write()
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
-	result, err := a.calendarRead(ctx, path, r.URL.RawQuery)
-	calendarReply(w, result, err)
+	q, err := calendarParams(path, r.URL.RawQuery)
+	if err != nil {
+		calendarReply(w, nil, err)
+		return
+	}
+	read := func() {
+		result, err := a.calendarRead(ctx, path, q)
+		calendarReply(w, result, err)
+	}
+	if q.Get("knowledge") == "1" || slices.Contains(strings.Split(q.Get("sources"), ","), "knowledge") {
+		knowledge.WithInstance(a.db, w, r.WithContext(ctx), "", read)
+		return
+	}
+	read()
 }
 
 func calendarReply(w http.ResponseWriter, result any, err error) {
@@ -78,12 +105,13 @@ func calendarReply(w http.ResponseWriter, result any, err error) {
 	webapi.Reply(w, map[string]string{"error": err.Error(), "code": code})
 }
 
-func (a *App) calendarRead(ctx context.Context, path, raw string) (any, error) {
+func calendarParams(path, raw string) (url.Values, error) {
 	allowed, ok := map[string][]string{
 		"calendars":     {"includeArchived"},
 		"preferences":   {},
 		"events/detail": {"id", "occurrenceId"},
-		"range":         {"from", "until", "zone", "sources", "calendarIds"},
+		"relations":     {"id", "occurrenceId", "knowledge"},
+		"range":         {"from", "until", "zone", "sources", "calendarIds", "showAmounts"},
 		"density":       {"year", "zone", "sources", "calendarIds"},
 		"day":           {"date", "sources"},
 	}[path]
@@ -94,11 +122,25 @@ func (a *App) calendarRead(ctx context.Context, path, raw string) (any, error) {
 	if err != nil {
 		return nil, calendar.ErrInvalid
 	}
+	if q.Has("showAmounts") && q.Get("showAmounts") != "0" && q.Get("showAmounts") != "1" {
+		return nil, calendar.ErrInvalid
+	}
+	if q.Has("knowledge") && q.Get("knowledge") != "1" {
+		return nil, calendar.ErrInvalid
+	}
+	// day 是旧记录正文接口，知识库正文只能经知识库自身 API 访问。
+	if path == "day" && slices.Contains(strings.Split(q.Get("sources"), ","), "knowledge") {
+		return nil, calendar.ErrInvalid
+	}
 	for key, v := range q {
 		if len(v) != 1 || key != "instance" && !slices.Contains(allowed, key) || v[0] == "" && key != "sources" && key != "calendarIds" {
 			return nil, calendar.ErrInvalid
 		}
 	}
+	return q, nil
+}
+
+func (a *App) calendarRead(ctx context.Context, path string, q url.Values) (any, error) {
 	tx, err := a.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, err
@@ -110,6 +152,9 @@ func (a *App) calendarRead(ctx context.Context, path, raw string) (any, error) {
 	}
 	if path == "events/detail" {
 		return calendarDetail(ctx, tx, q, instance)
+	}
+	if path == "relations" {
+		return calendarRelations(ctx, tx, q, instance)
 	}
 	if path == "day" {
 		date := q.Get("date")

@@ -18,10 +18,21 @@ globalThis.addEventListener?.('storage', (e) => {
   }
 })
 
+// 日历只在明确访问知识库投影或关联时沿用当前知识库实例。
+function needsKnowledge(path,body) {
+  if (path.startsWith('knowledge/')) return true
+  if (!path.startsWith('calendar/')) return false
+  const [route,params]=path.split('?')
+  if (route.startsWith('calendar/relations/')) return body?.kind==='knowledge'
+  const query=new URLSearchParams(params)
+  if (route==='calendar/relations') return query.get('knowledge')==='1'
+  return query.get('sources')?.split(',').includes('knowledge')
+}
+
 function request(path, body, { pair, signal } = {}) {
   const multipart = body instanceof FormData
   const headers = { 'X-Daybook': '1' }
-  if (knowledgeInstance && path.startsWith('knowledge/')) headers['X-KB-Instance'] = knowledgeInstance
+  if (knowledgeInstance && needsKnowledge(path,body)) headers['X-KB-Instance'] = knowledgeInstance
   if (!multipart) headers['Content-Type'] = 'application/json'
   if (pair) headers.Authorization = 'Bearer ' + pair
   return fetch('/api/' + path, {
@@ -48,7 +59,7 @@ export async function api(path, body, pair = token, signal, onDelta) {
   }
   const streaming = onDelta && res.ok && res.headers.get('Content-Type')?.startsWith('text/event-stream')
   const data = streaming ? null : await res.json()
-  if (path.startsWith('knowledge/')) {
+  if (needsKnowledge(path,body)) {
     if (session !== sessionVersion) throw new Error('登录状态已改变，请重新加载。')
     const instance = res.headers?.get?.('X-KB-Instance')
     if (data?.code === 'SCOPE_CONFLICT' || (instance && knowledgeInstance && instance !== knowledgeInstance)) {

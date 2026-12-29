@@ -113,6 +113,12 @@ func (e *saveEvent) apply(tx *sql.Tx, op string, now int64) (string, error) {
 		return "", err
 	}
 	if op == "events/create" || old.Rule.Frequency == "none" {
+		if op == "events/update" && e.Rule.Frequency != "none" {
+			// 单次转系列只保留首项的关联。
+			if err := moveOccurrence(tx, e.ID, e.ID, remap{key: "single", next: e.StartDate}); err != nil {
+				return "", err
+			}
+		}
 		return e.save(tx, op == "events/create", now)
 	}
 	if e.Scope == "one" {
@@ -153,6 +159,9 @@ func (e *deleteEvent) apply(tx *sql.Tx, _ string, now int64) (string, error) {
 		return "", err
 	}
 	if old.Rule.Frequency != "none" && e.Scope == "one" {
+		if _, err = tx.Exec("DELETE FROM calendar_event_relations WHERE event_id=? AND original_key=?", e.ID, e.OccurrenceID); err != nil {
+			return "", err
+		}
 		return e.ID, old.changeOne(tx, e.OccurrenceID, nil, now)
 	}
 	if e.Scope == "following" && n > 1 {
@@ -160,6 +169,9 @@ func (e *deleteEvent) apply(tx *sql.Tx, _ string, now int64) (string, error) {
 			return "", err
 		}
 		if _, err = tx.Exec("DELETE FROM calendar_event_exceptions WHERE event_id=? AND original_key>=?", e.ID, e.OccurrenceID); err != nil {
+			return "", err
+		}
+		if _, err = tx.Exec("DELETE FROM calendar_event_relations WHERE event_id=? AND original_key>=?", e.ID, e.OccurrenceID); err != nil {
 			return "", err
 		}
 		_, err = tx.Exec("DELETE FROM calendar_occurrence_map WHERE new_event_id=? AND new_key>=?", e.ID, e.OccurrenceID)

@@ -13,6 +13,37 @@ const calendarFixture = `
  INSERT INTO calendar_requests(instance,request_id,operation,fingerprint,result_id,result_version,receipt,created_at)
  SELECT value,'fixture-command','events/create','stamp',1,1,'{"id":"1","version":1}',123 FROM prefs WHERE key='tasks.instance';`
 
+const calendarFocusFixture = `
+ INSERT INTO focus_sessions(id,title,mode,planned,elapsed,started_at,ended_at,state)
+ VALUES(63,'fixture-private-session','countup',0,60,100,160,'finished');
+ INSERT INTO focus_segments(session_id,started_at,ended_at) VALUES(63,100,160);`
+
+// 直接运行历史脚本构造临时旧库，避免从新库反向删表漏掉版本差异。
+func oldCalendarDB(t *testing.T, path string, version int) *sql.DB {
+	t.Helper()
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	taskSQL(t, db, schema+`INSERT INTO prefs VALUES('pair','fixture-private');`)
+	if err = initRecordMetadata(db); err != nil {
+		t.Fatal(err)
+	}
+	taskSQL(t, db, calendarBase+`INSERT INTO calendar_migrations VALUES(1,123);`+calendarFixture+calendarFocusFixture)
+	if version >= 2 {
+		taskSQL(t, db, calendarRecurrence+`INSERT INTO calendar_migrations VALUES(2,124);
+		 UPDATE calendar_events SET rule='{"frequency":"daily","interval":1}' WHERE id=1;
+		 INSERT INTO calendar_event_exceptions(event_id,original_key,action,override_fields,version)
+		 VALUES(1,'2024-03-03','cancel','{}',1);`)
+	}
+	if version >= 3 {
+		taskSQL(t, db, calendarFocus+`INSERT INTO calendar_migrations VALUES(3,125);
+		 INSERT INTO focus_event_links VALUES(63,1,'2024-02-29');`)
+	}
+	return db
+}
+
 func TestCalendarInitialization(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "daybook.db")
 	for i := range 3 {
@@ -22,6 +53,7 @@ func TestCalendarInitialization(t *testing.T) {
 		}
 		t.Cleanup(func() { db.Close() })
 		taskCount(t, db, "SELECT count(*) FROM calendar_migrations WHERE version=1 AND applied_at>0", 1)
+		taskCount(t, db, "SELECT count(*) FROM calendar_migrations WHERE applied_at>0", 4)
 		taskCount(t, db, "SELECT count(*) FROM task_migrations", 10)
 		if i == 0 {
 			taskCount(t, db, "SELECT count(*) FROM calendars WHERE id=1 AND name='个人' AND archived_at IS NULL", 1)
@@ -62,28 +94,125 @@ func TestCalendarInitialization(t *testing.T) {
 
 func TestCalendarV1Upgrade(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "daybook.db")
-	db, err := sql.Open("sqlite", path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	taskSQL(t, db, schema+`INSERT INTO prefs VALUES('tasks.instance','fixture');`+calendarBase+
-		`INSERT INTO calendar_migrations VALUES(1,123);`+calendarFixture+
-		`CREATE INDEX calendar_exception_keys ON calendar_events(uid);`)
-	if err = initCalendar(db); err == nil {
+	db := oldCalendarDB(t, path, 1)
+	taskSQL(t, db, `CREATE INDEX calendar_exception_keys ON calendar_events(uid);`)
+	if err := initCalendar(db); err == nil {
 		t.Fatal("索引冲突应阻止迁移")
 	}
 	taskCount(t, db, "SELECT count(*) FROM calendar_migrations", 1)
 	taskCount(t, db, "SELECT count(*) FROM sqlite_schema WHERE name='calendar_event_exceptions'", 0)
 	taskSQL(t, db, "DROP INDEX calendar_exception_keys")
 	for range 2 {
-		if err = initCalendar(db); err != nil {
+		if err := initCalendar(db); err != nil {
 			t.Fatal(err)
 		}
-		taskCount(t, db, "SELECT count(*) FROM calendar_migrations", 2)
+		taskCount(t, db, "SELECT count(*) FROM calendar_migrations", 4)
 		taskCount(t, db, "SELECT count(*) FROM calendar_events WHERE uid='fixture-uid' AND version=1", 1)
 		taskCount(t, db, "SELECT count(*) FROM calendar_requests WHERE request_id='fixture-command'", 1)
 		taskCount(t, db, "SELECT count(*) FROM calendar_event_exceptions", 0)
+	}
+}
+
+func TestCalendarV2FocusUpgrade(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "daybook.db")
+	db := oldCalendarDB(t, path, 2)
+	// v3 DDL 成功后若最终验证失败，新表与迁移登记也要回滚。
+	taskSQL(t, db, "DROP INDEX calendar_exception_keys")
+	if err := initCalendar(db); err == nil {
+		t.Fatal("缺少例外索引不应继续升级")
+	}
+	taskCount(t, db, "SELECT count(*) FROM calendar_migrations", 2)
+	taskCount(t, db, "SELECT count(*) FROM sqlite_schema WHERE name GLOB 'focus_event_*'", 0)
+	taskSQL(t, db, "CREATE INDEX calendar_exception_keys ON calendar_event_exceptions(original_key,event_id)")
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 2 {
+		current, err := Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { current.Close() })
+		taskCount(t, current, "SELECT count(*) FROM calendar_migrations", 4)
+		taskCount(t, current, "SELECT count(*) FROM focus_sessions WHERE id=63 AND elapsed=60", 1)
+		taskCount(t, current, "SELECT count(*) FROM focus_segments WHERE session_id=63 AND ended_at=160", 1)
+		taskCount(t, current, "SELECT count(*) FROM calendar_event_exceptions WHERE original_key='2024-03-03'", 1)
+		taskCount(t, current, "SELECT count(*) FROM focus_event_links", i)
+		if i == 0 {
+			taskSQL(t, current, "INSERT INTO focus_event_links VALUES(63,1,'2024-02-29')")
+			for _, invalid := range []string{
+				"INSERT INTO focus_event_links VALUES(63,1,'2024-03-01')",
+				"INSERT INTO focus_event_links VALUES(777,1,'single')",
+				"UPDATE focus_event_links SET event_id=777",
+				"UPDATE focus_event_links SET original_key=NULL",
+			} {
+				if _, err = current.Exec(invalid); err == nil {
+					t.Fatalf("未拒绝 %s", invalid)
+				}
+			}
+			taskSQL(t, current, "UPDATE calendar_events SET deleted_at=999 WHERE id=1")
+		} else {
+			taskSQL(t, current, "DELETE FROM focus_sessions WHERE id=63")
+			taskCount(t, current, "SELECT count(*) FROM focus_event_links", 0)
+			taskCount(t, current, "SELECT count(*) FROM calendar_events WHERE id=1 AND deleted_at=999", 1)
+		}
+		taskCount(t, current, "SELECT count(*) FROM pragma_foreign_key_check", 0)
+		if err = current.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestCalendarV3RelationsUpgrade(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "daybook.db")
+	db := oldCalendarDB(t, path, 3)
+	taskSQL(t, db, "DROP INDEX focus_event_occurrence")
+	if err := initCalendar(db); err == nil {
+		t.Fatal("缺少专注关联索引不应继续升级")
+	}
+	taskCount(t, db, "SELECT count(*) FROM calendar_migrations", 3)
+	taskCount(t, db, "SELECT count(*) FROM sqlite_schema WHERE name IN ('calendar_event_relations','calendar_relation_target')", 0)
+	taskSQL(t, db, "CREATE INDEX focus_event_occurrence ON focus_event_links(event_id,original_key)")
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 2 {
+		current, err := Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { current.Close() })
+		taskCount(t, current, "SELECT count(*) FROM calendar_migrations", 4)
+		taskCount(t, current, "SELECT count(*) FROM calendar_events WHERE uid='fixture-uid' AND version=1", 1)
+		taskCount(t, current, "SELECT count(*) FROM calendar_requests WHERE request_id='fixture-command'", 1)
+		taskCount(t, current, "SELECT count(*) FROM calendar_event_exceptions WHERE original_key='2024-03-03'", 1)
+		taskCount(t, current, "SELECT count(*) FROM focus_event_links WHERE session_id=63 AND original_key='2024-02-29'", 1)
+		if i == 0 {
+			taskCount(t, current, "SELECT count(*) FROM calendar_event_relations", 0)
+			// 内容为跨域软引用，同一目标允许被多个实例引用。
+			taskSQL(t, current, `INSERT INTO calendar_event_relations VALUES
+			 (1,'2024-02-29','note','a','7'),(1,'2024-02-29','note','a','8'),
+			 (1,'2024-03-01','note','a','7'),(1,'2024-02-29','knowledge','a','7'),
+			 (1,'2024-02-29','knowledge','b','7');`)
+			for _, values := range []string{
+				"1,'2024-02-29','note','a','7'",
+				"777,'single','note','a','9'",
+				"1,'single','task','a','9'",
+				"1,' ','note','a','9'",
+				"1,'single','note','','9'",
+				"1,'single','knowledge','a',''",
+			} {
+				if _, err = current.Exec("INSERT INTO calendar_event_relations VALUES(" + values + ")"); err == nil {
+					t.Fatalf("未拒绝 %s", values)
+				}
+			}
+		}
+		taskCount(t, current, "SELECT count(*) FROM calendar_event_relations", 5)
+		taskCount(t, current, "SELECT count(*) FROM calendar_event_relations WHERE target_kind='note' AND target_instance='a' AND target_id='7'", 2)
+		taskCount(t, current, "SELECT count(*) FROM pragma_foreign_key_check", 0)
+		if err = current.Close(); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
@@ -133,7 +262,16 @@ func TestCalendarEventCountPlan(t *testing.T) {
 
 func TestCalendarRejectsDamagedSchema(t *testing.T) {
 	for _, damage := range []string{
-		"INSERT INTO calendar_migrations VALUES(3,1)",
+		"INSERT INTO calendar_migrations VALUES(5,1)",
+		"DELETE FROM calendar_migrations WHERE version=4",
+		"DROP TABLE calendar_event_relations",
+		"ALTER TABLE calendar_event_relations RENAME COLUMN original_key TO lost_key",
+		"DROP INDEX calendar_relation_target",
+		"DROP INDEX calendar_relation_target; CREATE INDEX calendar_relation_target ON calendar_event_relations(target_id,target_kind,target_instance)",
+		"DELETE FROM calendar_migrations WHERE version=3",
+		"DROP TABLE focus_event_links",
+		"DROP INDEX focus_event_occurrence",
+		"DROP INDEX focus_event_occurrence; CREATE INDEX focus_event_occurrence ON focus_event_links(original_key,event_id)",
 		"DELETE FROM calendar_migrations WHERE version=2",
 		"DROP INDEX calendar_exception_times",
 		"DROP TABLE calendar_occurrence_map",

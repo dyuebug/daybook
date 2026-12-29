@@ -105,6 +105,7 @@ func (e Event) truncate(tx *sql.Tx, key string, n int, now int64) error {
 type remap struct {
 	key, next string
 	ordinal   int
+	exception bool
 }
 
 // 固定时区或全天的等间隔系列可直接换算原键与序号，跨越数十年也无需逐日扫描。
@@ -175,11 +176,16 @@ func (t Timing) walkKeys(ctx context.Context, keys []remap, byOrdinal bool, visi
 	return nil
 }
 
-// 只映射存在的例外，读取原键时不加载正文。两轮遍历分别计算旧序号和新键。
+// 例外和关联按相同的有效序号重排。拆分起点本身的例外被覆盖，内容关联仍要跟随后段。
 func remapKeys(ctx context.Context, tx *sql.Tx, old Event, from string, skip int, next Timing) ([]remap, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT x.original_key,m.old_key IS NOT NULL FROM calendar_event_exceptions x
+	rows, err := tx.QueryContext(ctx, `WITH keys AS (
+ SELECT original_key FROM calendar_event_exceptions WHERE event_id=?1 AND original_key>?2
+ UNION SELECT original_key FROM calendar_event_relations l WHERE event_id=?1 AND original_key>=?2 AND `+activeRelation+`
+ ORDER BY original_key LIMIT 10001)
+ SELECT k.original_key,x.event_id IS NOT NULL,m.old_key IS NOT NULL FROM keys k
+ LEFT JOIN calendar_event_exceptions x ON x.event_id=?1 AND x.original_key=k.original_key AND k.original_key>?2
  LEFT JOIN calendar_occurrence_map m ON m.old_event_id=x.event_id AND m.old_key=x.original_key
- WHERE x.event_id=? AND x.original_key>? ORDER BY x.original_key LIMIT 10001`, old.ID, from)
+ ORDER BY k.original_key`, old.ID, from)
 	if err != nil {
 		return nil, err
 	}
@@ -188,7 +194,7 @@ func remapKeys(ctx context.Context, tx *sql.Tx, old Event, from string, skip int
 	for rows.Next() {
 		var item remap
 		var alreadySplit bool
-		if err = rows.Scan(&item.key, &alreadySplit); err != nil {
+		if err = rows.Scan(&item.key, &item.exception, &alreadySplit); err != nil {
 			return nil, err
 		}
 		if skip > 0 && alreadySplit {
@@ -202,10 +208,7 @@ func remapKeys(ctx context.Context, tx *sql.Tx, old Event, from string, skip int
 	if len(keys) > 10000 {
 		return nil, ErrLimit
 	}
-	ambiguous := invalid("新规则无法保留全部单次例外和取消记录，请调整重复规则")
-	if next.Rule.Frequency == "none" {
-		return nil, ambiguous
-	}
+	ambiguous := invalid("新规则无法保留全部单次例外、取消记录或内容关联，请调整重复规则")
 	i := 0
 	err = old.Timing.walkKeys(ctx, keys, false, func(v Timing, n int) bool {
 		if v.StartDate > keys[i].key {
@@ -222,6 +225,13 @@ func remapKeys(ctx context.Context, tx *sql.Tx, old Event, from string, skip int
 	}
 	if i != len(keys) {
 		return nil, ambiguous
+	}
+	if next.Rule.Frequency == "none" {
+		if len(keys) != 1 || keys[0].exception || keys[0].ordinal != 1 {
+			return nil, ambiguous
+		}
+		keys[0].next = "single"
+		return keys, nil
 	}
 	i = 0
 	err = next.walkKeys(ctx, keys, true, func(v Timing, n int) bool {
@@ -275,17 +285,17 @@ func (e *saveEvent) replaceSeries(tx *sql.Tx, old Event, n int, now int64) (stri
 	if err != nil {
 		return "", err
 	}
-	if err = moveExceptions(tx, old.ID, id, keys); err != nil {
+	if err = moveOccurrences(tx, old.ID, id, keys); err != nil {
 		return "", err
 	}
 	return id, nil
 }
 
 // 新旧键均严格递增。同系列先向前正序移动、再向后逆序移动，避免中间键冲突。
-func moveExceptions(tx *sql.Tx, src, dst string, keys []remap) error {
+func moveOccurrences(tx *sql.Tx, src, dst string, keys []remap) error {
 	for _, k := range keys {
 		if src != dst || k.next < k.key {
-			if err := moveException(tx, src, dst, k); err != nil {
+			if err := moveOccurrence(tx, src, dst, k); err != nil {
 				return err
 			}
 		}
@@ -294,7 +304,7 @@ func moveExceptions(tx *sql.Tx, src, dst string, keys []remap) error {
 		for i := len(keys) - 1; i >= 0; i-- {
 			k := keys[i]
 			if k.next > k.key {
-				if err := moveException(tx, src, dst, k); err != nil {
+				if err := moveOccurrence(tx, src, dst, k); err != nil {
 					return err
 				}
 			}
@@ -303,7 +313,11 @@ func moveExceptions(tx *sql.Tx, src, dst string, keys []remap) error {
 	return nil
 }
 
-func moveException(tx *sql.Tx, src, dst string, k remap) error {
+func moveOccurrence(tx *sql.Tx, src, dst string, k remap) error {
+	if _, err := tx.Exec(`UPDATE calendar_event_relations AS l SET event_id=?,original_key=?
+ WHERE event_id=? AND original_key=? AND `+activeRelation, dst, k.next, src, k.key); err != nil || !k.exception {
+		return err
+	}
 	if err := updated(tx.Exec(`UPDATE calendar_event_exceptions SET event_id=?,original_key=?,version=version+1
  WHERE event_id=? AND original_key=?`, dst, k.next, src, k.key)); err != nil {
 		return err

@@ -5,6 +5,12 @@ import { esc, icon } from '../../shared/ui.js'
 import { error, modal, toast } from '../../app/dialog.js'
 import { row } from '../../shared/record-row.js'
 import { taskPanel } from './task-panel.js'
+import { ensureScope, openDocument } from './knowledge.js'
+import { calendarContent } from './content.js'
+import { sourceDialog } from './source-dialog.js'
+import { financeDetail } from './finance.js'
+import { focusDetail, startFocus } from './focus.js'
+import { habitDetail } from './habit-detail.js'
 import { taskDetail } from './task-detail.js'
 import { createTimeBlock, blockFromWall, blockDay } from '../tasks/time-block.js'
 import { calendarEditor } from './editor.js'
@@ -60,7 +66,10 @@ export function mountCalendar(view, path) {
   create.innerHTML = icon('plus',18)+'新建日程'
   create.disabled = true
   create.addEventListener('click',()=>{ if (!busy() && !pending) editor.open(m) },{signal})
-  const editor = calendarEditor(root,{saved:({day,calendarId})=>{
+  const sources=sourceDialog(root,{signal,valid})
+  const focus=event=>startFocus(sources,m,event)
+  const content=calendarContent(sources,m,{valid,refresh,get})
+  const editor = calendarEditor(root,{focus,relations:content.relations,saved:({day,calendarId})=>{
     if (!valid()) return
     if (calendarId) m.hidden = m.hidden.filter(id=>id !== calendarId)
     return move(m.mode,day,{metadata:true})
@@ -84,7 +93,8 @@ export function mountCalendar(view, path) {
   const blocks=createTimeBlock(root,{signal,saved:changed})
   const queue=taskPanel(root,m,{signal,valid,plan,show:id=>tasks.show(id),timeline:()=>move('day',m.day)})
   const tasks=taskDetail(root,m,{signal,valid,plan,changed})
-  const editing=()=>editor.busy() || blocks.busy() || tasks.busy()
+  const habits=habitDetail(root,m,{signal,valid,changed:refresh})
+  const editing=()=>sources.busy() || habits.busy() || editor.busy() || blocks.busy() || tasks.busy()
   for (const dialog of root.querySelectorAll('dialog')) dialog.addEventListener('close',()=>{
     if (deferred && valid() && !editing()) refresh()
   },{signal})
@@ -164,6 +174,8 @@ export function mountCalendar(view, path) {
     record?.abort()
     clear()
     dismiss()
+    sources.close()
+    habits.close()
     tasks.close()
     queue.reset()
     left.replaceChildren()
@@ -258,10 +270,23 @@ export function mountCalendar(view, path) {
         }
       }
       const annual = m.mode === 'year'
-      const filter = {zone:m.prefs.timezone,sources:m.layers.join(','),
+      const filter = {zone:m.prefs.timezone,sources:m.layers.map(k=>k==='finance'?'financeSummary':k).join(','),
+        ...(!annual && m.showAmounts && m.layers.includes('finance') ? {showAmounts:1} : {}),
         calendarIds:m.calendars.filter(c=>!m.hidden.includes(c.id)).map(c=>c.id).join(',')}
-      const page = await get(annual?'density':'range',
+      const read=()=>get(annual?'density':'range',
         {...filter,...(annual?{year:m.day.slice(0,4)}:windowFor(m.days))},abort)
+      let page
+      try {
+        if (m.layers.includes('knowledge')) await ensureScope(abort)
+        if (!current()) return
+        page=await read()
+      } catch (e) {
+        if (!current() || !m.layers.includes('knowledge') || e.message==='PAIR') throw e
+        filter.sources=filter.sources.split(',').filter(k=>k!=='knowledge').join(',')
+        page=await read()
+        page.complete=false
+        page.layers.knowledge='unavailable'
+      }
       if (!current()) return
       if (editing()) { deferred = true; return }
       m.now = page.now
@@ -273,7 +298,7 @@ export function mountCalendar(view, path) {
       create.disabled = !m.canCreate
       find('.cw-zone').textContent = m.zone === 'Local' ? '服务器本地时间' : m.zone
       if (!page.complete) {
-        const unavailable = Object.keys(page.layers).filter(k=>page.layers[k]==='unavailable').map(k=>labels[k])
+        const unavailable = Object.keys(page.layers).filter(k=>page.layers[k]==='unavailable').map(k=>labels[k==='financeSummary'?'finance':k])
         banner.innerHTML = esc(unavailable.join('、') || '部分图层')+'暂不可用 <button data-cw="retry">重试</button>'
         banner.hidden = false
       }
@@ -314,9 +339,17 @@ export function mountCalendar(view, path) {
 
   async function openItem(item,day) {
     if (!item || !valid()) return
+    if (item.knowledge) return openDocument(item.knowledge,item.sourceId)
+    if (item.source === 'note') return content.note(item.sourceId)
+    if (item.source === 'health') {
+      location.hash='health/'+encodeURIComponent(item.health.metric)+'/'+day
+      return
+    }
+    if (item.source === 'focus') return focusDetail(sources,item,tasks)
+    if (item.source === 'habit') return habits.show(item,day)
     if (item.source === 'task') return tasks.show(+item.sourceId,item.timeKind==='preview'?item:null)
     if (item.source === 'event') return editor.open(m,{item,day})
-    if (item.source === 'finance') { location.hash = 'ledger'; return }
+    if (item.finance) return financeDetail(sources,item)
     if (day !== m.day) await move(m.mode,day,{show:true})
     if (!valid() || day !== m.day || !m.itemsByKey.has(item.key)) return
     if (right.hidden) toggle('right')
@@ -333,11 +366,6 @@ export function mountCalendar(view, path) {
       const r = rows.find(r=>r.id===id && r.kind===item.navigation.kind)
       if (owner.signal.aborted || !valid() || modal.open || editor.busy()) return
       if (!r) return toast('记录已变化，请刷新后重试')
-      if (r.habitManaged) {
-        if (day > s.today) return toast('不能提前打卡，请选择今天或过去的日期')
-        location.hash = 'habit/'+id+'/'+day
-        return
-      }
       s.rows = [r]
       right.querySelector('.cw-record')?.remove()
       right.querySelector('.cw-items').insertAdjacentHTML('beforebegin','<div class="cw-record">'+row(r)+'</div>')
@@ -350,6 +378,11 @@ export function mountCalendar(view, path) {
   root.addEventListener('change',e=>{
     const el = e.target, {cwCalendar,cwLayer} = el.dataset
     if (el.hasAttribute('data-cw-view')) return move(el.value,m.day,{today:follow})
+    if (el.hasAttribute('data-cw-amounts')) {
+      m.showAmounts = el.checked && m.prefs.canManage
+      return load(false,true)
+    }
+    if (cwLayer==='finance') m.showAmounts=false
     if (cwCalendar) m.hidden = el.checked ? m.hidden.filter(id=>id!==cwCalendar) : [...m.hidden,cwCalendar]
     else if (cwLayer) m.layers = el.checked ? [...m.layers,cwLayer] : m.layers.filter(k=>k!==cwLayer)
     else return
@@ -364,6 +397,8 @@ export function mountCalendar(view, path) {
     if (cwOpen && !pending) return openItem(m.itemsByKey.get(cwOpen),cwDate)
     if (cwCreate && !pending) return editor.open(m,{day:cwCreate,time:cwTime})
     if (cwMode) return move(cwMode,cwDate)
+    if (cw==='note' && !busy()) return content.compose(m.day)
+    if (cw==='focus' && !busy()) return focus()
     if (cw==='queue') return queue.toggle(true)
     if (cw==='manage') return editor.open(m,{manage:true})
     if (cw==='left' || cw==='right') return toggle(cw)
@@ -409,7 +444,7 @@ export function mountCalendar(view, path) {
       return move(route.mode,route.day,{replace:true,today:next==='calendar' && follow,metadata:true,
         target:route.taskId,detailId:route.taskId})
     },
-    leave:()=>blocks.leave() && tasks.leave() && editor.leave(),
+    leave:()=>sources.leave() && habits.leave() && blocks.leave() && tasks.leave() && editor.leave(),
     destroy() {
       gestures.cancel()
       life.abort()

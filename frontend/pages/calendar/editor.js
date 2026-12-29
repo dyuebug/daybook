@@ -96,7 +96,7 @@ function eventBody(fields, event) {
   return input
 }
 
-export function calendarEditor(root, { saved }) {
+export function calendarEditor(root, { saved, focus, relations }) {
   const dialog = document.createElement('dialog')
   dialog.id = 'cw-editor'
   dialog.setAttribute('aria-labelledby', 'cwe-title')
@@ -377,8 +377,16 @@ export function calendarEditor(root, { saved }) {
       ${selected.location ? '<div>地点 · ' + esc(selected.location) + '</div>' : ''}
       ${selected.description ? '<p>' + esc(selected.description) + '</p>' : ''}
       <small>创建于 ${auditTime(event.createdAt)}<br>修改于 ${auditTime(event.updatedAt)} · 版本 ${event.version}</small></div>
+      <div class="cw-day-actions">${item.capabilities?.focus ? button('focus','开始专注','soft','timer') : ''}
+        ${button('relations','关联内容','line','link-2')}</div>
       <div class="actions">${canDelete ? button('remove', '删除', 'danger', 'trash-2') : ''}
       ${button('copy', '复制', 'line', 'copy')}${canEdit ? button('edit', '编辑', 'primary', 'pencil-line') : ''}</div>`, {
+      relations: () => {
+        const day=session.day
+        close()
+        relations({id:item.sourceId,occurrenceId:item.occurrenceId,version:event.version},day,selected.title)
+      },
+      focus: () => {close();focus({id:item.sourceId,occurrenceId:item.occurrenceId,version:event.version})},
       edit: () => canEdit && chooseScope(event, item, false),
       copy: () => editEvent({ ...selected, id: undefined, rule: { frequency: 'none' } }, true),
       remove: () => canDelete && chooseScope(event, item, true),

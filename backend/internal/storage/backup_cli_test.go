@@ -36,7 +36,9 @@ func backupWALFixture(t *testing.T, dir string) {
         UPDATE calendar_events SET rule='{"frequency":"daily","interval":1}' WHERE id=1;
         INSERT INTO calendar_event_exceptions(event_id,original_key,action,override_fields,version)
         VALUES(1,'2024-03-03','cancel','{}',1);
-        INSERT INTO calendar_occurrence_map VALUES(1,'2024-03-02',1,'2024-03-03');`)
+        INSERT INTO calendar_occurrence_map VALUES(1,'2024-03-02',1,'2024-03-03');`+calendarFocusFixture+`
+        INSERT INTO focus_event_links VALUES(63,1,'2024-02-29');
+        INSERT INTO calendar_event_relations VALUES(1,'2024-02-29','knowledge','fixture-private-instance','doc-1');`)
 	// 特意不关闭连接，进程退出后保留 WAL。
 }
 
@@ -118,7 +120,9 @@ func TestDaybookBackupCLI(t *testing.T) {
 		}
 		taskCount(t, db, "SELECT count(*) FROM task_migrations", 10)
 		taskCount(t, db, "SELECT count(*) FROM task_time_blocks WHERE record_id=44 AND start_at=1767142800 AND end_at=1767146400 AND tzid='Asia/Shanghai' AND updated_at=15", 1)
-		taskCount(t, db, "SELECT count(*) FROM calendar_migrations", 2)
+		taskCount(t, db, "SELECT count(*) FROM calendar_migrations", 4)
+		taskCount(t, db, "SELECT count(*) FROM calendar_event_relations WHERE event_id=1 AND original_key='2024-02-29' AND target_kind='knowledge' AND target_instance='fixture-private-instance' AND target_id='doc-1'", 1)
+		taskCount(t, db, "SELECT count(*) FROM focus_event_links WHERE session_id=63 AND event_id=1 AND original_key='2024-02-29'", 1)
 		taskCount(t, db, "SELECT count(*) FROM calendar_event_exceptions WHERE action='cancel' AND event_id=1", 1)
 		taskCount(t, db, "SELECT count(*) FROM calendar_occurrence_map WHERE old_key='2024-03-02'", 1)
 		taskCount(t, db, "SELECT count(*) FROM calendar_events WHERE uid='fixture-uid' AND title='fixture-private-event' AND end_date='2024-03-02'", 1)
@@ -175,8 +179,32 @@ func TestDaybookBackupCLI(t *testing.T) {
 	if err := changed.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if digest(filepath.Join(root, "执行块变更后")) == after {
+	blockDigest := digest(filepath.Join(root, "执行块变更后"))
+	if blockDigest == after {
 		t.Fatal("执行块结束时间未纳入业务摘要")
+	}
+	changed, err = sql.Open("sqlite", filepath.Join(dst, "daybook.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	taskSQL(t, changed, "UPDATE focus_event_links SET original_key='2024-03-01' WHERE session_id=63")
+	if err = changed.Close(); err != nil {
+		t.Fatal(err)
+	}
+	linkDigest := digest(filepath.Join(root, "专注关联变更后"))
+	if linkDigest == blockDigest {
+		t.Fatal("专注关联原始键未纳入业务摘要")
+	}
+	changed, err = sql.Open("sqlite", filepath.Join(dst, "daybook.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	taskSQL(t, changed, "UPDATE calendar_event_relations SET target_id='doc-2' WHERE event_id=1")
+	if err = changed.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if digest(filepath.Join(root, "内容关联变更后")) == linkDigest {
+		t.Fatal("内容关联目标未纳入业务摘要")
 	}
 	tampered := bytes.Replace(original, []byte("assets/附件.bin"), []byte("../escaped.bin"), 1)
 	write(manifest, tampered)
@@ -201,7 +229,13 @@ func TestDaybookBackupCLI(t *testing.T) {
 		{"DELETE FROM task_migrations WHERE version=10", "任务执行块结构"},
 		{"DROP INDEX task_blocks_time", "任务执行块结构"},
 		{"DROP TABLE task_time_blocks", "任务执行块结构"},
-		{"INSERT INTO calendar_migrations VALUES(3,1)", "日历数据库版本"},
+		{"INSERT INTO calendar_migrations VALUES(5,1)", "日历数据库版本"},
+		{"DELETE FROM calendar_migrations WHERE version=4", "日历数据库版本"},
+		{"DROP TABLE calendar_event_relations", "日历数据库结构"},
+		{"DROP INDEX calendar_relation_target", "日历数据库结构"},
+		{"DELETE FROM calendar_migrations WHERE version=3", "日历数据库版本"},
+		{"DROP INDEX focus_event_occurrence", "日历数据库结构"},
+		{"DROP TABLE focus_event_links", "日历数据库结构"},
 		{"DROP INDEX calendar_exception_dates", "日历数据库结构"},
 		{"DROP TABLE calendar_migrations", "日历数据库版本"},
 		{"DROP INDEX calendar_events_start", "日历数据库结构"},
@@ -217,6 +251,45 @@ func TestDaybookBackupCLI(t *testing.T) {
 			t.Fatal(err)
 		}
 		run(tc.reason, "create", "-data", broken, "-backup", rejected)
+	}
+	for _, version := range []int{1, 2, 3} {
+		original, dest := t.TempDir(), t.TempDir()
+		archive, restored := filepath.Join(dest, "archive"), filepath.Join(dest, "restored")
+		old := oldCalendarDB(t, filepath.Join(original, "daybook.db"), version)
+		if err := old.Close(); err != nil {
+			t.Fatal(err)
+		}
+		run("", "create", "-data", original, "-backup", archive)
+		run("", "verify", "-backup", archive)
+		run("", "restore", "-backup", archive, "-data", restored)
+		path := filepath.Join(restored, "daybook.db")
+		raw, err := sql.Open("sqlite", path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		taskCount(t, raw, "SELECT count(*) FROM calendar_migrations", version)
+		focusLinks := 0
+		if version >= 3 {
+			focusLinks = 1
+		}
+		taskCount(t, raw, "SELECT count(*) FROM sqlite_schema WHERE name='focus_event_links'", focusLinks)
+		taskCount(t, raw, "SELECT count(*) FROM sqlite_schema WHERE name='calendar_event_relations'", 0)
+		if err = raw.Close(); err != nil {
+			t.Fatal(err)
+		}
+		upgraded, err := Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		taskCount(t, upgraded, "SELECT count(*) FROM calendar_migrations", 4)
+		taskCount(t, upgraded, "SELECT count(*) FROM focus_sessions WHERE id=63", 1)
+		taskCount(t, upgraded, "SELECT count(*) FROM calendar_events WHERE uid='fixture-uid'", 1)
+		taskCount(t, upgraded, "SELECT count(*) FROM focus_event_links", focusLinks)
+		taskCount(t, upgraded, "SELECT count(*) FROM calendar_event_relations", 0)
+		taskCount(t, upgraded, "SELECT count(*) FROM pragma_foreign_key_check", 0)
+		if err = upgraded.Close(); err != nil {
+			t.Fatal(err)
+		}
 	}
 	for _, version := range []int{7, 8, 9} {
 		old := t.TempDir()
@@ -269,7 +342,7 @@ func TestDaybookBackupCLI(t *testing.T) {
 			t.Cleanup(func() { db.Close() })
 			taskCount(t, db, "SELECT count(*) FROM task_migrations", 10)
 			taskCount(t, db, "SELECT count(*) FROM task_time_blocks", 0)
-			taskCount(t, db, "SELECT count(*) FROM calendar_migrations", 2)
+			taskCount(t, db, "SELECT count(*) FROM calendar_migrations", 4)
 			taskCount(t, db, "SELECT count(*) FROM calendars", 1)
 			if version == 9 {
 				taskCount(t, db, "SELECT count(*) FROM prefs WHERE key='tasks.timezone'", 0)

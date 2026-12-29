@@ -10,6 +10,22 @@ export const icons = {
 export const days = ['一','二','三','四','五','六','日']
 // 目标切换期间以服务端为所选日校验过的步长为准。旧服务仅提供习惯级步长。
 export const dayStep = h => h.day.step || h.step || 1
+export function isBinary(g) {
+  return g.recordType==='boolean' || (!g.recordType && g.kind==='daily' && g.target===1)
+}
+
+// 在线和离线快捷操作使用相同的原件类型、步长及版本。需要实测值的指标保留表单入口。
+export function quickCheck(h,link,date) {
+  if (!link) {
+    const binary=isBinary(h.day.goal)
+    return {path:'tasks/habits',binary,body:{action:'check',id:h.id,version:h.version,date,amount:binary?1:dayStep(h)}}
+  }
+  const {metric,mode}=link
+  if (mode==='exists' || ['sleep','distance','kcal'].includes(metric)) return null
+  const action=metric==='water'?{action:'drink'}:{action:'create',metric}
+  return {path:'health',body:{...action,date,habitId:h.id,habitVersion:h.version,amount:dayStep(h)}}
+}
+
 export const weekdays = values => values?.length === 7 ? '每天' : '周'+(values || []).map(n=>days[n-1]).join('、')
 export const goalLabel = g => (g.kind==='weekly'?'每周':g.kind==='weekdays'?weekdays(g.weekdays):'每天')+
   ' '+g.target+(g.unit || '次')
@@ -42,14 +58,18 @@ function eventTime(e) {
   return instant.toISOString().slice(11,16)+' UTC'
 }
 
+export function eventSummary(e,unit) {
+  const labels={check:'增加',set:'校正',confirm:'明确为零',skip:'跳过',legacy_daily:'历史合计'}
+  const text=(labels[e.action]||'打卡')+(['confirm','skip'].includes(e.action)?'':' '+e.amount+(unit||'次'))
+  return '<span>'+esc(text)+'<small>'+esc(eventTime(e))+(e.note?' · '+esc(e.note):'')+'</small></span>'
+}
+
 function eventList(data,h) {
   if (h.archived || !data.events?.length) return ''
-  const labels={check:'增加',set:'校正',confirm:'明确为零',skip:'跳过',legacy_daily:'历史合计'}
   return '<div class="hh-events"><small>当日明细 · '+data.events.length+' 笔</small>'+data.events.map(e=>{
     const editable = !['confirm','skip'].includes(e.action)
-    const text = (labels[e.action]||'打卡')+(editable?' '+e.amount+(h.day.goal.unit||'次'):'')
     const attr = 'data-event="'+e.id+'"'
-    return '<div class="th-line"><span>'+esc(text)+'<small>'+esc(eventTime(e))+(e.note?' · '+esc(e.note):'')+'</small></span>'+
+    return '<div class="th-line">'+eventSummary(e,h.day.goal.unit)+
       (editable ? button('editEvent','修改这笔记录','pencil-line',attr):'')+
       button('revokeEvent','撤销这笔记录','undo-2',attr)+'</div>'
   }).join('')+'</div>'

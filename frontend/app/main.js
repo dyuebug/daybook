@@ -6,7 +6,7 @@ import { api, startSession, records } from '../shared/api.js'
 import { templates } from '../pages/home/overview.js'
 import { chooser, editor, saveRecord } from '../pages/records/editor.js'
 import { search } from '../pages/records/list.js'
-import { writer, writingSession } from '../pages/notebook/writer.js'
+import { openNote, writing } from './note-dialog.js'
 import { saveSettings, settingsAction, tests } from '../pages/settings/channels.js'
 import { closeBinding, error, modal, show, toast } from './dialog.js'
 import { activeCalendar, activeCounts, activeNotebook, go, navigate, render } from './navigation.js'
@@ -19,7 +19,7 @@ import { requestId } from '../pages/tasks/drafts.js'
 import { startNotices } from '../pages/tasks/notices.js'
 import { bookAction, canLeave, changeMonth, dirty, edited, financialForm, ledgerAction, ledgerSubmit, openMoney } from '../pages/ledger/ledger.js'
 
-let editing, writing
+let editing
 
 // 复用主导航。选择目的地时替换临时项，避免返回时多退一次。
 let closeHabitMenu
@@ -126,14 +126,7 @@ function openEditor(k, r = {}) {
   editing = { kind: k, ...r }
   if (k === 'note') {
     if (activeNotebook()) return activeNotebook().compose()
-    show(writer(r))
-    const form = modal.querySelector('#writer')
-    writing = writingSession(form, r, async (message) => {
-      if (!form.isConnected) return
-      writing = null
-      form.remove()
-      modal.close()
-      if (message) toast(message)
+    openNote(r, async (_, message) => {
       try {
         await render()
       } catch (e) {

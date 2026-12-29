@@ -21,12 +21,6 @@ type calendarPointQuery struct {
 func pointQuery(tx *sql.Tx, f calendarFilter, source string) (calendarPointQuery, error) {
 	q := calendarPointQuery{day: "r.date", args: []any{f.window.From, f.window.Until}}
 	switch source {
-	case "task":
-		// records 的日期为 Schedule.Legacy 的截止优先投影，不据此构造执行块。
-		q.fields = `r.id,r.kind,r.title,r.time,r.done,coalesce(m.version,0),
- CASE WHEN m.due_date='' AND m.start_date!='' THEN 'target' ELSE 'deadline' END`
-		q.from = ` FROM records r LEFT JOIN task_meta m ON m.record_id=r.id
- WHERE r.kind='task' AND m.deleted_at IS NULL AND m.archived_at IS NULL`
 	case "note":
 		q.fields = `r.id,r.kind,coalesce(nullif(r.title,''),'未命名备忘录'),'',0,coalesce(m.version,0),'business'`
 		q.from = ` FROM records r LEFT JOIN note_meta m ON m.record_id=r.id WHERE r.kind='note'`
@@ -129,7 +123,7 @@ func scanCalendarPoint(rows *sql.Rows, source string) (calendarItem, error) {
 	if source == "finance" || source == "health" {
 		item.Title = records.PublicTitle(kind, "", "")
 	}
-	if source == "task" || source == "habit" || kind == "med" {
+	if source == "habit" || kind == "med" {
 		item.Status = "pending"
 		if done {
 			item.Status = "done"

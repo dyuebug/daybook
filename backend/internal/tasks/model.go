@@ -34,6 +34,9 @@ type Task struct {
 	Priority  int    `json:"priority"`
 	Status    string `json:"status"`
 	Schedule
+
+	TimeBlock *TimeBlock `json:"timeBlock,omitempty"`
+
 	SortOrder       int64   `json:"sortOrder"`
 	EstimateMinutes int     `json:"estimateMinutes"`
 	SeriesID        int64   `json:"seriesId"`

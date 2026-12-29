@@ -2,6 +2,7 @@ import { esc, icon } from '../../shared/ui.js'
 import { add } from '../../shared/dates.js'
 import { highlight, sortNames } from './query.js'
 import { grip } from './gestures.js'
+import { blockText } from './time-block.js'
 
 const priorities = ['无优先级', '低优先级', '中优先级', '高优先级']
 const options = entries => entries.map(([value, text]) => `<option value="${value}">${esc(text)}</option>`).join('')
@@ -139,6 +140,7 @@ export function row(t, ctx) {
     history && `<span class="tk-stamp">${trash ? '删除':'归档'} · ${esc(stamp(t.deletedAt || t.archivedAt,ctx.zone))}</span>`,
     t.parentId && `<span>${icon('list-tree',13)}子任务</span>`,
     t.status === 'doing' && '<b class="tk-doing">进行中</b>',
+    t.timeBlock && `<span>执行 ${esc(blockText(t.timeBlock,ctx.zone))}</span>`,
     t.childCount > 0 && `<span>${icon('list-tree',13)}${t.childDone}/${t.childCount}</span>`,
     ...(t.tagIds || []).map(id => ctx.tags.has(id) && `<span class="tk-tag" data-row-tag="${id}" style="--tag-color:${ctx.tagColors.get(id)}">#${match(ctx.tags.get(id))}</span>`),
     `<span>${icon('list',13)}${match(ctx.names.get(t.listId) || '收集箱')}</span>`,
@@ -224,6 +226,8 @@ export function detail(t, lists) {
       ${line('sun','全天','<label class="tk-hit"><input type="checkbox" name="allDay" aria-label="全天任务"></label>')}
       ${dateLine('start','开始')}
       ${dateLine('due','截止')}
+      ${line('calendar-clock','计划执行',`<button type="button" class="tk-schedule-open" data-task-block aria-haspopup="dialog"><span></span>${icon('chevron-down',14)}</button>`)}
+      <button type="button" data-task-global>${icon('calendar-days',15)}在全局日历中查看</button>
       ${line('repeat-2','重复',`<button type="button" class="tk-schedule-open" id="task-repeat" aria-label="重复规则" aria-haspopup="dialog"><span>不重复</span>${icon('chevron-down',14)}</button>`)}
       ${line('bell','站内提醒',`<button type="button" class="tk-schedule-open" id="task-alerts" aria-label="管理站内提醒" aria-haspopup="dialog"><span>添加提醒</span>${icon('chevron-down',14)}</button>`)}
       ${line('bell','渠道提醒','<label class="tk-hit"><input type="checkbox" name="remind" aria-label="到时提醒"></label>')}

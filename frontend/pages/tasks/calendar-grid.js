@@ -1,13 +1,14 @@
 import { cn, date, diff } from '../../shared/dates.js'
 import { esc, icon } from '../../shared/ui.js'
 import { clock, firstDay, lastDay, minute } from './calendar-time.js'
+import { segment } from '../calendar/layout.js'
 
 const weekdays = '日一二三四五六'
 const priorities = ['无优先级','低优先级','中优先级','高优先级']
 const percent = n => (100*n/1440)+'%'
 const valid = day => day >= firstDay && day <= lastDay
 
-export const calendarKey = t => t.preview ? 'p'+t.sourceId+'-'+t.ordinal : String(t.id)
+export const calendarKey = t => t.preview ? 'p'+t.sourceId+'-'+t.ordinal : (t.execution?'b':'')+t.id
 
 // 同时填写了两个日期时，缺失的起止时刻分别按当天开始、当天结束处理。
 // 与后端 Schedule.Normalize 一致，同日零长度的历史数据仍作为单时刻展示。
@@ -33,6 +34,10 @@ export function spans(t,day) {
 }
 
 function segmentLabel({task:t,day,allDay,start,end}) {
+  if (t.execution) {
+    const offsets = t.blockStart.slice(19)!==t.blockEnd.slice(19)
+    return clock(start)+(offsets ? ' '+t.blockStart.slice(19) : '')+'–'+clock(end)+(offsets ? ' '+t.blockEnd.slice(19) : '')
+  }
   const before = t.startDate && t.startDate < day
   const after = t.dueDate && t.dueDate > day && !(diff(t.dueDate,day) === 1 && t.dueTime === '00:00')
   let label = '全天'
@@ -42,7 +47,7 @@ function segmentLabel({task:t,day,allDay,start,end}) {
   return (before ? '续 · ' : '')+label+(after ? ' · 跨天' : '')
 }
 
-function groupedDays(items,days,lists) {
+function groupedDays(items,days,lists,blocks) {
   const catalog = new Map(lists.map(l => [l.id,l]))
   const groups = days.map(day => ({day,events:[]}))
   for (const task of items) {
@@ -54,6 +59,15 @@ function groupedDays(items,days,lists) {
       const day = days[i]
       const part = spans(task,day)
       if (part) groups[i].events.push({task,day,list,...part})
+    }
+  }
+  // 执行区间由服务器换算到任务时区。独立切段，不能改写任务原始开始或截止。
+  for (const task of blocks) {
+    const span = {start:task.blockStart,end:task.blockEnd}
+    const list = catalog.get(task.listId)
+    for (const group of groups) {
+      const part = segment(span,group.day)
+      if (part) group.events.push({task,list,day:group.day,start:part.start,end:part.end,after:part.after})
     }
   }
   for (const {events} of groups) events.sort((a,b) =>
@@ -104,22 +118,24 @@ function eventHTML(e,kind) {
   const done = t.status === 'done'
   const label = segmentLabel(e)
   const listColor = /^#[0-9a-f]{6}$/i.test(list?.color) ? list.color : 'var(--green)'
-  const description = [t.preview && '重复预览', done && '已完成', name, label,
+  const description = [t.execution && '计划执行',t.preview && '重复预览', done && '已完成', name, label,
     e.conflict && '时间冲突',list?.name,priorities[t.priority]].filter(Boolean).join('，')
   const style = timed ? `;top:${percent(e.top)};height:${percent(e.bottom-e.top)};left:${100*e.lane/e.group.width}%;width:${100/e.group.width}%` : ''
   const short = timed && e.bottom-e.top < 40
   const classes = ['tc-event','tc-'+kind,t.preview && 'tc-preview',done && 'tc-done',
     short && 'tc-short',e.conflict && 'tc-overlap'].filter(Boolean).join(' ')
-  const resize = timed && !t.preview && (!t.dueDate || t.dueDate === day ||
+  const editable = !t.preview && !(t.execution && done)
+  const resize = timed && editable && (t.execution ? !e.after : !t.dueDate || t.dueDate === day ||
     (t.dueTime === '00:00' && diff(t.dueDate,day) === 1))
+  const action = t.execution ? '调整执行时间' : '调整开始和截止'
   const text = `<span class="tc-when">${esc(label)}</span>
-      <span class="tc-name">${t.preview ? '<b>预览</b>' : t.repeating ? icon('repeat-2',12) : ''}${esc(name)}</span>`
-  return `<div class="${classes}" data-cal-key="${calendarKey(t)}" data-p="${t.priority || 0}" style="--tc-list:${listColor}${style}">
-    <button type="button" data-cal-open ${t.preview ? '' : 'data-cal-drag'} aria-label="${esc(description)}" title="${esc(description)}">
+      <span class="tc-name">${t.execution ? '<b>执行</b>' : t.preview ? '<b>预览</b>' : t.repeating ? icon('repeat-2',12) : ''}${esc(name)}</span>`
+  return `<div class="${classes}" data-cal-key="${calendarKey(t)}"${t.execution?' data-cal-block':''} data-p="${t.priority || 0}" style="--tc-list:${listColor}${style}">
+    <button type="button" data-cal-open ${editable ? 'data-cal-drag' : ''} aria-label="${esc(description)}" title="${esc(description)}">
       ${timed ? '<span class="tc-caption">'+text+'</span>' : text}
       ${agenda && list ? '<span class="tc-list">'+esc(list.name)+'</span>' : ''}
     </button>
-    ${t.preview ? '' : `<button type="button" data-cal-plan aria-label="排期 ${esc(name)}" title="调整排期">${icon('calendar-clock',15)}</button>`}
+    ${editable ? `<button type="button" data-cal-plan aria-label="${action} ${esc(name)}" title="${action}">${icon('calendar-clock',15)}</button>` : ''}
     ${resize ? '<span data-cal-resize aria-hidden="true"></span>' : ''}
   </div>`
 }
@@ -173,14 +189,17 @@ function timeline(groups,ctx) {
     if (!valid(day)) continue
     const blocks = events.filter(e=>!e.allDay)
     rows = Math.max(rows,events.length-blocks.length)
-    const {total,conflicts} = summary(blocks)
+    const legacy = summary(blocks.filter(e=>!e.task.execution))
+    const planned = summary(blocks.filter(e=>e.task.execution))
+    const conflicts = legacy.conflicts+planned.conflicts
     const widest = arrange(blocks)
     widths.push(Math.max(single ? 140 : 108,widest*102))
     const current = day === ctx.today
     const now = current && ctx.now ? `<div class="tc-now" style="top:${percent(minute(ctx.now))}" aria-label="现在 ${ctx.now}"></div>` : ''
     if (single) {
-      const duration = total >= 60 ? Math.floor(total/60)+' 小时'+(total%60 ? ' '+total%60+' 分' : '') : total+' 分钟'
-      summaryHTML = `<span class="tc-total" title="未完成时间块合并重叠后的预计用时，单时刻按估时或 60 分钟计算">已排 ${duration}</span>`+
+      const duration = total => total >= 60 ? Math.floor(total/60)+' 小时'+(total%60 ? ' '+total%60+' 分' : '') : total+' 分钟'
+      const summaryText = planned.total ? '计划执行 '+duration(planned.total) : '已排 '+duration(legacy.total)
+      summaryHTML = `<span class="tc-total" title="${planned.total?'未完成执行计划按钟面合并重叠区间':'未完成任务起止的估算，单时刻按估时或 60 分钟计算'}">${summaryText}</span>`+
         (conflicts ? `<strong class="tc-conflict">${conflicts} 项时间冲突</strong>` : '')
     }
     dates.push(`<div class="tc-day">${dateButton(day,ctx)}${summaryHTML}</div>`)
@@ -201,7 +220,7 @@ function timeline(groups,ctx) {
 }
 
 export function renderCalendar(ctx) {
-  const groups = groupedDays(ctx.items,ctx.days,ctx.lists || [])
+  const groups = groupedDays(ctx.items,ctx.days,ctx.lists || [],ctx.blocks || [])
   if (ctx.mode === 'month') return monthGrid(groups,ctx)
   if (ctx.mode === 'agenda') return agendaRows(groups,ctx)
   return timeline(groups,ctx)

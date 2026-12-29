@@ -1,6 +1,6 @@
 # 05 · 日历 API 与集成示例
 
-## Phase 1–3 已注册接口
+## Phase 1–4 已注册接口
 
 单程序和分离版共用 `/api/calendar/` 前缀。下表为相对路径。所有请求都带 `X-Daybook: 1`，浏览器使用同源请求，配对入口另带 `Authorization: Bearer <配对码>`。沿用 Protect、webapi.Guard 和 [App.api](../../backend/routes.go)。旧 `/calendar/{token}` 继续提供原订阅内容，不发布新日程。
 
@@ -151,14 +151,14 @@ GET 可附 `instance` 核对原库，拒绝未知或重复参数。POST 使用 a
 
 `GET /api/calendar/range?from=2024-02-29&until=2024-03-01&sources=event,task,habit,count,note,health,finance&calendarIds=` 关闭原生层并查询其他六层。`calendarIds` 仅约束 event。`layers` 只列请求来源。财务库未就绪时该层为 `unavailable`，`complete=false`，其余成功层为 `ok`。不会为读取初始化账本。`zone` 是请求或偏好时区，`zoneName` 是可以解析出的显示时区名，无法解析服务器 Local 时为空字符串。`now` 携带服务器在该显示区的偏移。
 
-日期点使用 `allDay=true` 和 `startDate` 进入全天栏，无 `endDate`，可附业务钟点 `clock`。`timeKind` 为 deadline、target 或 business，不计算占用时长。任务条目示例如下。
+日期点使用 `allDay=true` 和 `startDate` 进入全天栏，无 `endDate`，可附业务钟点 `clock`。`timeKind` 为 deadline、target 或 business，不计算占用时长。下例给出 P4 的真实任务截止标记。
 
 ~~~json
 {"key":"task:1:deadline","source":"task","sourceId":"1","occurrenceId":"deadline",
  "startDate":"2024-02-29","clock":"15:30","title":"待办","timeKind":"deadline",
- "allDay":true,"recurring":false,"color":"","icon":"task","status":"pending","version":1,
- "capabilities":{"view":true,"edit":false,"delete":false,"move":false,"resize":false,
- "complete":false,"checkIn":false,"focus":false,"openSource":true},"navigation":{"kind":"task","id":"1"}}
+ "allDay":true,"recurring":false,"color":"","icon":"task","priority":3,"status":"pending","version":1,
+ "capabilities":{"view":true,"edit":true,"delete":false,"move":false,"resize":false,
+ "complete":true,"checkIn":false,"focus":true,"openSource":true},"navigation":{"kind":"task","id":"1"}}
 ~~~
 
 `GET /api/calendar/density?year=2028&zone=Asia%2FShanghai&sources=event,task` 支持 1900–9998，使用同一来源和日历过滤。`days` 只列有条目的日期，缺省日期按零显示，跨天实例在相交的每天各算一次。节假日来自已有前端历书。以下为结构示例。
@@ -169,9 +169,45 @@ GET 可附 `instance` 核对原库，拒绝未知或重复参数。POST 使用 a
  "days":{"2028-02-28":1,"2028-02-29":2,"2028-03-01":1}}
 ~~~
 
-`GET /api/calendar/day?date=2024-02-29&sources=task` 返回 `{"instance":"example-instance","rows":[...]}`。rows 沿用 records 记录结构，如数字 id、kind、title、date、time、body 及相应版本字段。只有 task、habit、note、health 可返回记录，空选择或仅选 event、count、finance 返回 `[]`。这是所选来源当日的完整记录集合，可能含正文。工作区按点击的来源取数，再按 kind 和 id 定位，不将正文写入偏好。配对权限仍按设备检查，图层开关仅控制查询与显示。
+`GET /api/calendar/day?date=2024-02-29&sources=task` 返回 `{"instance":"example-instance","rows":[...]}`。rows 沿用 records 记录结构，如数字 id、kind、title、date、time、body 及相应版本字段。只有 task、habit、note、health 可返回记录，空选择或仅选 event、count、finance 返回 `[]`。这是所选来源当日的完整记录集合，可能含正文。任务在 P4 改用任务详情接口。其他原记录按点击的来源取数，再按 kind 和 id 定位，不将正文写入偏好。配对权限仍按设备检查，图层开关仅控制查询与显示。
 
-## 失败与恢复
+### P4 任务接口
+
+沿用同源请求保护与任务权限。本机或已配对设备可操作，未配对共享请求返回 401。示例 ID、实例和版本应替换为当前库回读值。请求体为 JSON，浏览器沿用 `api` 工具与 `X-Daybook` 请求头。
+
+| 读取 | 响应与约束 |
+|---|---|
+| `GET /api/tasks/unscheduled?instance=example-instance&q=校对&listId=1&priority=3&limit=30` | `{instance,timezone,lists,items,nextCursor}`。只查未完成、未归档、未删除且无执行块的真实任务。有截止仍可入选。按 ID 降序，下一页传非空 `cursor`，默认 50，范围 1–100。搜索与清单、优先级沿用任务筛选。摘要不传正文内容 |
+| `GET /api/tasks/17?instance=example-instance` | 原任务详情，含版本、状态、优先级、正文、开始和截止、可选 `timeBlock`。`GET /api/tasks/17/children?instance=example-instance` 返回 `{instance,items}`，每项含 id、title、status、priority、version。`GET /api/tasks/17/repeat` 返回原系列信息 |
+| `GET /api/tasks/calendar?from=2028-03-01&until=2028-03-02&instance=example-instance` | 保留原 `items`、`previews` 和快照字段，另有 `blocks`。每项含任务摘要、`timeBlock` 和任务时区 RFC3339 的 `blockStart/blockEnd`。半开窗口最长 42 个自然日 |
+| `GET /api/calendar/range?from=2028-03-01&until=2028-03-02&zone=Asia%2FShanghai&sources=task` | `task:17:target` 为开始、`task:17:deadline` 为截止，日期点不占时。`task:17:block` 的 `timeKind=planned`、`allDay=false`、`start/end` 带显示区偏移，`timezone` 为计划时区。`task:17:preview:2` 的 `ordinal=2` 和 sourceId 指向当前真实项，虚拟项只读。`priority` 取 0–3，状态为 pending、doing、done |
+
+`POST /api/tasks/17/time-block` 设置或替换 2028 年 3 月 1 日上海时间 11:00–11:45 的执行安排。开始、结束为整分钟 Unix 秒，须指定有效的具名时区或 UTC，拒绝 Local。时区内自 1900 年起，最晚结束于 9999 年首日零点。
+
+~~~json
+{"instance":"example-instance","requestId":"plan-17-1","version":4,"action":"set",
+ "timeBlock":{"startAt":1835492400,"endAt":1835495100,"timezone":"Asia/Shanghai"}}
+~~~
+
+200 返回任务详情，以下仅摘取有关字段。截止日期和时间仍独立。
+
+~~~json
+{"id":17,"version":5,"title":"校对发布说明","status":"todo","priority":3,
+ "dueDate":"2028-03-03","dueTime":"17:00",
+ "timeBlock":{"startAt":1835492400,"endAt":1835495100,"timezone":"Asia/Shanghai"}}
+~~~
+
+同路径取消执行安排。成功返回版本 6 的任务，省略 `timeBlock`。
+
+~~~json
+{"instance":"example-instance","requestId":"plan-17-2","version":5,"action":"clear"}
+~~~
+
+- `instance`、`version`、`requestId` 必填。输入不合法返回 400，任务删除后提交返回 404，已完成任务、版本或实例不匹配、请求号被其他内容使用返回 409。任务服务沿用 `task_requests`，同号同体且结果版本仍在时回读任务。后续已改动会拒绝旧回执重放。超时、丢响应或 5xx 保留原包重试，明确冲突后核对新版再操作。
+- 完成沿用 `POST /api/tasks/17`，提交 `{"instance":"example-instance","requestId":"done-17","version":6,"status":"done"}`。恢复可提交 todo。原回执有 `undoToken` 时调用 `POST /api/tasks/batch` 的 undo 动作。排程自身不签发令牌。
+- 点击专注才读 `GET /api/tasks/focus?instance=example-instance`。无活动会话时 `POST /api/tasks/focus`，提交 `{"instance":"example-instance","requestId":"focus-17","version":2,"action":"start","mode":"pomodoro","taskId":17}`。这里使用专注状态的版本，成功核对 `active.taskId` 后跳转。
+
+## 原生日程失败与恢复
 
 - 400 INVALID 为输入错误，RANGE_LIMIT 表示查询超限。外层解析、Guard 等错误可能只有 error。401 按配对流程重新绑定，403 LOCAL_ONLY 表示管理操作限本机，404 NOT_FOUND 表示目标缺失或不可见。
 - 409 INSTANCE_CONFLICT 需重新核对库，VERSION_CONFLICT 需保留草稿并重读版本和影响数，DEFAULT_CALENDAR 需先更换默认，REQUEST_CONFLICT 表示该号已用于另一动作或内容。示例为 `{"error":"内容已变更，请重新读取","code":"VERSION_CONFLICT"}`。
@@ -181,7 +217,6 @@ GET 可附 `instance` 核对原库，拒绝未知或重复参数。POST 使用 a
 
 | 候选接口 | 输入与结果 | 权限与阶段 |
 |---|---|---|
-| GET `/api/tasks/unscheduled`、POST `/api/tasks/{id}/time-block` | 清单、优先级、搜索、游标，或 set/clear、实际区间、version、instance、requestId | P4 两个工作区共用 tasks.route 和命令，不写 due |
 | GET `/api/notes/detail`、GET `/api/knowledge/daily/range` | 按 note id 取单条完整可编辑记录。知识库独立按窗口返回 date、bookId、nodeId、title 及合法 scope | P6 各归原服务，先复核已有等价端点。知识库必须沿 knowledge 路径 |
 | POST `/api/calendar/search`、GET `/api/calendar/analysis` | 范围筛选、稳定游标或日/周统计与完整性。关键词放请求体，搜索无写入 | P7，敏感层不读不搜。知识库单独查询合并 |
 | POST `/api/calendar/ics/{preview,confirm,export}`、`/api/calendar/feeds/{create,revoke}` | 文件预览、选择导入、按日历导出或撤销。export 返回 text/calendar，使用现有认证头的专用下载封装 | P7 建议仅本机。GET `/calendar/events/{token}` 独立发布 |

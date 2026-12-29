@@ -43,11 +43,11 @@ function panel({task,tagId},model) {
     (tagId ? '<small>同时添加标签 #'+esc(model.tags.get(+tagId))+'</small>' : '')
   const scope = task?.repeating ? '<label class="tcp-row">修改范围<select name="repeatScope">'+
     '<option value="one">仅本次</option><option value="future">本次及后续</option></select></label>' : ''
-  const clear = task?.startDate || task?.dueDate ? '<button type="button" data-cal-clear>清除排期</button>' : ''
-  return '<header><h2 id="tcp-title">'+(task ? '调整排期' : '新建任务')+'</h2>'+
+  const clear = task?.startDate || task?.dueDate ? '<button type="button" data-cal-clear>清除起止</button>' : ''
+  return '<header><h2 id="tcp-title">'+(task ? '调整开始和截止' : '新建任务')+'</h2>'+
     '<button class="tk-icon" type="button" data-close aria-label="关闭排期">'+icon('x')+'</button></header>'+
     '<form><fieldset>'+title+'<label class="tcp-row">全天<input type="checkbox" name="allDay"></label>'+
-    endpoint('start','开始')+endpoint('due','结束')+list+scope+
+    endpoint('start','开始')+endpoint('due','截止')+list+scope+
     '<small data-hint></small></fieldset><output role="alert"></output>'+
     '<footer>'+clear+'<button class="primary" type="submit">'+(task ? '保存排期' : '创建任务')+'</button></footer></form>'
 }

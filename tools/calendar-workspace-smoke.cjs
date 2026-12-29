@@ -80,11 +80,16 @@ async function check(browser,url) {
     assert.ok(!requests.some(r=>/health|finance/.test(r.searchParams.get('sources'))))
     assert.equal(await el('.cv-cell').count(),42)
     assert.match(await el('.cw-items').innerText(),/核对报名信息/)
+    const taskRead=p.waitForResponse(r=>/\/api\/tasks\/\d+\?instance=/.test(r.url()))
     await el('.cw-items [data-cw-open^="task:"]').click()
-    await el('.cw-record .rowbody').waitFor()
-    assert.match(await el('.cw-record').innerText(),/编辑时读取/)
-    assert.equal(requests.at(-1).searchParams.get('sources'),'task')
-    await el('.cw-record .tick').click()
+    const task=await (await taskRead).json()
+    await el('#cw-task .ct-body').waitFor()
+    assert.match(await el('#cw-task').innerText(),/编辑时读取/)
+    assert.equal(task.title,'核对报名信息')
+    const writeTask=p.waitForRequest(r=>r.url().endsWith('/api/tasks/'+task.id) && r.method()==='POST')
+    await el('#cw-task [data-ct=toggle]').click()
+    const change=(await writeTask).postDataJSON()
+    assert.ok(change.instance===instance && change.version===task.version && change.requestId)
     await el('.cw-items .cv-done').waitFor()
     assert.equal((await api('calendar/day?date='+day+'&sources=task')).rows[0].done,true)
     await el('[data-cw-layer="health"]').check()
@@ -313,7 +318,8 @@ async function main(){
     await start(process.argv[3],['-api-port',new URL(api).port]) : api
   const browser=await chromium.launch({channel:'msedge',headless:true})
   try {
-    if (process.argv.includes('--interactions')) await require('./calendar-interactions.cjs')(browser,url,shots)
+    if (process.argv.includes('--tasks')) await require('./calendar-tasks.cjs')(browser,url,shots)
+    else if (process.argv.includes('--interactions')) await require('./calendar-interactions.cjs')(browser,url,shots)
     else await check(browser,url)
   } finally {await browser.close()}
 }

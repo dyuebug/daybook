@@ -39,6 +39,7 @@ type mutation struct {
 	Name      *string       `json:"name"`
 	ParentID  *int64        `json:"parentId,omitempty"`
 	Repeat    *repeatChange `json:"repeatChange,omitempty"`
+	Block     *blockChange  `json:"blockChange,omitempty"`
 }
 
 func (e edits) patch(s Schedule) Patch {
@@ -60,6 +61,9 @@ func (e edits) patch(s Schedule) Patch {
 var requestKey = regexp.MustCompile(`^[a-zA-Z0-9_.:-]{1,128}$`)
 
 func (m mutation) validate(op string, id int64) error {
+	if (op == "time-block") != (m.Block != nil) || op == "time-block" && (m.RequestID == "" || m.Instance == "" || id <= 0) {
+		return ErrInvalid
+	}
 	if (op == "repeat") != (m.Repeat != nil) || op == "repeat" && (m.RequestID == "" || m.Instance == "") {
 		return ErrInvalid
 	}
@@ -224,6 +228,10 @@ func applyMutation(tx *sql.Tx, op string, id int64, m mutation) (result, error) 
 	}
 	if op == "repeat" {
 		changed, err := m.Repeat.apply(tx, current)
+		return result{task: changed}, err
+	}
+	if op == "time-block" {
+		changed, err := m.Block.apply(tx, current)
 		return result{task: changed}, err
 	}
 	if op == "copy" {

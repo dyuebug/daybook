@@ -142,6 +142,12 @@ async function run() {
     await ctx.setOffline(false)
     assert.equal(await update(page),'activated')
     assert.deepEqual((await cachesForPage()).sort(),['daybook-habit-shell-'+latest,'unrelated-test'])
+    const styles=await page.evaluate(async version=>{
+      const cache=await caches.open('daybook-habit-shell-'+version)
+      return (await cache.keys()).map(r=>new URL(r.url).pathname)
+    },latest)
+    assert.ok(styles.includes('/pages/calendar/task-panel.css'))
+    assert.ok(styles.includes('/pages/tasks/time-block.css'))
     await offline('upgraded')
     console.log('PASS v'+previous+' → v'+latest+' 升级后离线刷新，队列原包及其他缓存保留')
     await page.unroute('**/api/health')

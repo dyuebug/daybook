@@ -1,5 +1,5 @@
 import { add } from '../../shared/dates.js'
-import { canDrag, proposal, snapTarget } from './gesture-time.js'
+import { canDrag, proposal, snapTarget, taskProposal } from './gesture-time.js'
 import { segment } from './layout.js'
 
 function target({ cells, scroll, axis, header, timed }, x, y) {
@@ -92,7 +92,8 @@ export function calendarGestures(root, model, { signal, open, blocked }) {
       press.result = null
       if (!to) return
       try {
-        const change = proposal(press,to,model.zone)
+        const change = press.task ? taskProposal(press.task,to,model.zone,model.prefs.defaultMinutes) :
+          proposal(press,to,model.zone)
         if (!change) return
         guide.textContent = paint(press,change.preview)
         press.result = change.options
@@ -115,21 +116,23 @@ export function calendarGestures(root, model, { signal, open, blocked }) {
     suppress = false
     // 触摸保留原生滚动和点击编辑，不在滑动时抢占指针。
     if (e.pointerType !== 'mouse' || e.button !== 0 || blocked()) return
-    const el = e.target.closest('.cv-block,.cv-strip,.cv-create')
-    const scroll = el?.closest('[data-cw-scroll]')
+    const el = e.target.closest('.cv-block,.cv-strip,.cv-create,[data-cw-queue-id]')
+    const task = model.queueItems.get(+el?.dataset.cwQueueId)
+    const scroll = task ? root.querySelector('[data-cw-clock]') : el?.closest('[data-cw-scroll]')
     if (!scroll) return
     const item = model.itemsByKey.get(el.dataset.cwOpen)
     const edge = e.target.dataset.cvResize
-    if (el.dataset.cwCreate ? !model.canCreate : !canDrag(item,model.zone,edge)) return
-    const timed = !!el.closest('.cv-column')
+    if (!task && (el.dataset.cwCreate ? !model.canCreate : !canDrag(item,model.zone,edge))) return
+    const timed = !!task || !!el.closest('.cv-column')
     const month = !!el.closest('.cv-month')
     const area = timed ? '.cv-hours' : month ? '.cv-month' : '.cv-belt'
-    const cells = [...el.closest(area).querySelectorAll('[data-cv-day]')].filter(c=>c.dataset.cvDay)
+    const cells = [...(month ? scroll : scroll.querySelector(area)).querySelectorAll('[data-cv-day]')].filter(c=>c.dataset.cvDay)
     const header = scroll.querySelector(timed ? '.cv-head' : '.cv-weekdays')
     const axis = scroll.querySelector('.cv-ticks')
     const p = { id:e.pointerId, x:e.clientX, y:e.clientY, el, item, edge, scroll, cells, timed, header, axis }
-    p.from = target(p,p.x,p.y)
-    if (p.from) press = p
+    p.task = task
+    if (!task) p.from = target(p,p.x,p.y)
+    if (task || p.from) press = p
   },{signal})
   window.addEventListener('pointermove',e=>{
     if (press?.id !== e.pointerId) return
@@ -150,6 +153,7 @@ export function calendarGestures(root, model, { signal, open, blocked }) {
     if (press?.id !== e.pointerId) return
     if (!press.moving || !press.el.isConnected || blocked()) return cancel()
     if (press.item && press.item !== model.itemsByKey.get(press.item.key)) return cancel()
+    if (press.task && press.task !== model.queueItems.get(press.task.id)) return cancel()
     update(e.clientX,e.clientY)
     const { result } = press
     cancel()

@@ -1,14 +1,16 @@
 # 03 · 架构与文件变更地图
 
-**Phase 1–3 已实现原生后端、工作区和时间管理交互。**　使用 go.mod 声明的 Go 1.24.0 和 modernc.org/sqlite v1.38.2。沿用原生模块、CSS、embed、同源 HTTP 和 Playwright。无需新依赖、常驻 Node 进程或 CDN。
+**Phase 1–4 已实现原生后端、工作区、日程交互和任务联动。**　使用 go.mod 声明的 Go 1.24.0 和 modernc.org/sqlite v1.38.2。沿用原生模块、CSS、embed、同源 HTTP 和 Playwright。无需新依赖、常驻 Node 进程或 CDN。
 
-## P1–P3 运行路径
+## P1–P4 运行路径
 
 单程序和分离版共用 `App.api → calendarHTTP`。GET 在同一只读事务中绑定实例并读快照。范围查询先按白名单选择来源，`calendarSources` 注册 `event,task,habit,count,note,health,finance`，省略来源时仍只取 event。各 reader 接收同一个 tx、入口权限、自然日窗口与日历过滤，返回只依赖已读数据的投影函数。释放连接后再展开、按来源检查键前缀、去重，按展示日、全天优先、精确起点和键排序。详情在同一快照内按原键定位实例和例外。失败返回错误，不把缺失数据解释为无冲突。
 
 POST preview 只读验证目标和例外映射，取候选后在事务外展开冲突。其他 POST 经过 Guard 后由 `calendar.Write` 负责动作授权、实例、指纹、版本、校验和事务。没有写入其他业务表。`internal/calendarschema` 供 storage 和备份 CLI 共用检查，不执行升级。经典页仍调用原 API。工作区按需读 `range` 或 `density`，用户点开原记录时才按单日、单来源读 `day`。日期点与密度详见[接口](05-api-design.md)。
 
 `navigation.js` 在原有 shell 挂载 `mountCalendar`。`workspace.js` 负责路由、实例、请求、折叠和卸载，`panels.js` 组合工具栏、左侧选择和右侧历书。`range.js` 复用任务日期函数并维护一个可见窗口，`layout.js` 按日期切段、按周排带、给重叠时段分列。`views.js` 共享条目渲染与时间轴，视图不负责网络。`editor.js` 单独管理原生弹窗、版本与重试。`main.js` 保留旧记录分发、焦点和定时刷新。换层清空当前条目，换请求取消旧 GET，退出解绑监听并移除弹窗。
+
+`backend/calendar_tasks.go` 在同一读事务中取开始、截止、执行块与任务域重复预览。任务预览在事务内展开，年视图通过 `CalendarPreviewDays` 和 `TimeBlockSpans` 取计数与端点。释放连接后按显示时区切段和合并。任务详情通过任务 ID 单读，旧 `calendar/day` 保留兼容日期语义。待安排查询与主窗口分别取消过期请求。`tasks/time-block.js` 供两个工作区共用，任务完成、撤销和启动关联专注继续走任务接口。新增样式由 `index.html` 与 `tasks.css` 引入，`habit-sw.js` 外壳版本更新至 v6。业务请求和离线队列规则不变。
 
 ## 目标读写边界（含后续阶段）
 
@@ -34,14 +36,14 @@ POST preview 只读验证目标和例外映射，取候选后在事务外展开�
 
 ## 按阶段变更文件
 
-以下路径均为仓库相对路径，花括号表示同目录各文件。P1–P3 列实际文件，P4 起为候选。测试和专项脚本见[验证记录](08-test-plan.md)。
+以下路径均为仓库相对路径，花括号表示同目录各文件。P1–P4 列实际文件，P5 起为候选。测试和专项脚本见[验证记录](08-test-plan.md)。
 
 | 阶段 | 现有文件修改点 | 新增或拟新增文件 |
 |---|---|---|
 | P1 | `backend/routes.go` 在通用 records 之前分发，`backend/internal/storage/sqlite.go` 显式装配，`cmd/daybook-backup/inspect.go` 纳入新域 | `backend/calendar_http.go`、`backend/calendar_range.go`、`backend/internal/calendar/{service,calendars,events,time,recurrence,query}.go`、`internal/calendarschema/check.go`、`backend/internal/storage/calendar.go`、`migrations/001_calendar.sql`（位于 storage 下） |
 | P2 | `frontend/app/{navigation,main}.js`、`frontend/index.html`、`frontend/pages/{calendar/calendar,countdown/page}.js`、`backend/calendar_{http,range}.go`、`backend/internal/calendar/{time,query}.go`、`backend/internal/records/query.go` | `frontend/pages/calendar/{workspace,panels,range,layout,views,editor}.js` 和 `{workspace,views,editor}.css`、`backend/calendar_points.go`、`backend/calendar_workspace_test.go` |
 | P3 | `backend/calendar_{http,range}.go`、`backend/internal/calendar/{events,query,recurrence,service}.go`、`backend/internal/storage/calendar.go`、`internal/calendarschema/check.go`、`cmd/daybook-backup/inspect.go`、`frontend/pages/calendar/{workspace,views,layout,editor}.js` 与配套样式 | `frontend/pages/calendar/{editor-rule,gesture-time,gestures}.js`、`backend/internal/calendar/{exceptions,preview}.go`、`backend/internal/storage/migrations/002_calendar_recurrence.sql` |
-| P4 | `backend/internal/tasks/{http,calendar,mutation,undo,batch}.go`、`storage/sqlite.go`、备份 CLI 及硬编码迁移断言、`frontend/pages/tasks/{calendar,calendar-plan,store,page}.js` | `backend/internal/tasks/time_blocks.go`、`012_record_task_blocks.sql`、`frontend/pages/calendar/task-panel.js`、共享任务执行块命令模块 |
+| P4 | `backend/internal/tasks/{http,calendar,mutation,model,query,write}.go`、`storage/sqlite.go`、备份 CLI、全局和待办日历、待办详情 | `backend/calendar_tasks.go`、`backend/internal/tasks/{time_blocks,children}.go`、`012_record_task_blocks.sql`、`frontend/pages/calendar/{task-panel,task-detail}.js`、`frontend/pages/tasks/time-block.js` 与配套样式 |
 | P5 | `backend/internal/tasks/{focus_http,habit,insight_focus}.go`、`frontend/pages/tasks/{habits,focus,efficiency}.js`、`frontend/app/main.js`、`frontend/shared/habit-data.js`。复用 countdate，不改农历表 | `backend/internal/tasks/calendar_activity.go`、`backend/internal/records/calendar_activity.go`、`003_calendar_focus.sql`、`frontend/pages/calendar/activity.js` |
 | P6 | `backend/internal/records/http.go`、`backend/internal/knowledge/http.go` 与 daily.go、`frontend/pages/ledger/ledger.js`、`frontend/app/main.js` 复用 note 编辑入口 | `backend/internal/finance/calendar.go`、`backend/internal/records/calendar_notes.go`、`004_calendar_relations.sql`、`frontend/pages/calendar/relations.js` |
 | P7 | `backend/internal/reminders/scheduler.go`、`backend/routes.go`、`frontend/pages/settings/channels.js`，保留旧 feed 行为 | `backend/internal/reminders/calendar.go`、`backend/internal/ical/{events,import}.go`、`backend/internal/calendar/{reminders,analysis}.go`、`005_calendar_delivery.sql`、`frontend/pages/calendar/{search,review,exchange}.js` |

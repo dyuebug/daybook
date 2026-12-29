@@ -23,6 +23,8 @@ type Filter struct {
 	StartFrom, StartUntil    string
 	Dated, Children, Overdue *bool
 	ExcludeDone              bool
+	unscheduled              bool
+	beforeID                 int64
 	now                      time.Time // 一次请求内使用同一时钟和个人时区。
 	Sort                     string    // manual、created、updated、due、priority、title
 	Desc                     bool
@@ -31,7 +33,9 @@ type Filter struct {
 
 // 固定由 task_meta 驱动查询，避免默认分页从其他业务共用的 records 全表开始排序。
 // 无统计信息的新库可能按状态重复遍历全部已完成项。进度始终按父项索引定位。
-const projection = `SELECT r.id,r.title,r.body,r.remind,r.updated,
+const projection = `SELECT r.id,r.title,r.body,` + taskColumns
+const summaryProjection = `SELECT r.id,r.title,'',` + taskColumns
+const taskColumns = `r.remind,r.updated,
  m.list_id,coalesce(m.section_id,0),coalesce(m.parent_id,0),m.priority,m.status,
  m.start_date,m.start_time,m.due_date,m.due_time,m.all_day,m.sort_order,m.estimate_minutes,
  coalesce(m.series_id,0),m.created_at,m.completed_at,m.archived_at,m.deleted_at,m.version,
@@ -39,19 +43,25 @@ const projection = `SELECT r.id,r.title,r.body,r.remind,r.updated,
  (SELECT count(*) FROM task_meta c INDEXED BY task_by_parent WHERE c.parent_id=m.record_id AND c.deleted_at IS NULL AND c.archived_at IS NULL),
  (SELECT count(*) FROM task_meta c INDEXED BY task_by_parent WHERE c.parent_id=m.record_id AND c.deleted_at IS NULL AND c.archived_at IS NULL AND c.status='done'),
  m.status<>'done' AND EXISTS(SELECT 1 FROM task_series s WHERE s.id=m.series_id AND s.head_id=m.record_id AND s.stopped=0),
- (SELECT count(*) FROM task_alerts a WHERE a.record_id=m.record_id AND a.enabled=1 AND a.state<>'cancelled' AND a.dismissed=0)
- FROM task_meta m CROSS JOIN records r ON r.id=m.record_id AND r.kind='task' WHERE `
+ (SELECT count(*) FROM task_alerts a WHERE a.record_id=m.record_id AND a.enabled=1 AND a.state<>'cancelled' AND a.dismissed=0),
+ coalesce(b.start_at,0),coalesce(b.end_at,0),coalesce(b.tzid,'')
+ FROM task_meta m CROSS JOIN records r ON r.id=m.record_id AND r.kind='task'
+ LEFT JOIN task_time_blocks b ON b.record_id=m.record_id WHERE `
 
 type scanner interface{ Scan(...any) error }
 
 func scanTask(row scanner) (Task, error) {
 	var t Task
+	var block TimeBlock
 	var tags string
 	err := row.Scan(&t.ID, &t.Title, &t.Body, &t.Remind, &t.UpdatedAt,
 		&t.ListID, &t.SectionID, &t.ParentID, &t.Priority, &t.Status,
 		&t.StartDate, &t.StartTime, &t.DueDate, &t.DueTime, &t.AllDay, &t.SortOrder, &t.EstimateMinutes,
 		&t.SeriesID, &t.CreatedAt, &t.CompletedAt, &t.ArchivedAt, &t.DeletedAt, &t.Version, &tags, &t.ChildCount, &t.ChildDone,
-		&t.Repeating, &t.AlertCount)
+		&t.Repeating, &t.AlertCount, &block.StartAt, &block.EndAt, &block.Timezone)
+	if block.Timezone != "" {
+		t.TimeBlock = &block
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return Task{}, ErrNotFound
 	}
@@ -149,6 +159,12 @@ func (f Filter) query() (string, []any, error) {
 			OR m.record_id IN (SELECT record_id FROM task_tag_links WHERE tag_id IN
 				(SELECT id FROM task_tags WHERE daybook_task_contains(name,?))))`
 		args = append(args, term, term, term, term)
+	}
+	if f.unscheduled {
+		if f.beforeID > 0 {
+			add("m.record_id<?", f.beforeID)
+		}
+		return summaryProjection + q + " AND b.record_id IS NULL ORDER BY m.record_id DESC LIMIT ? OFFSET ?", append(args, f.Limit, 0), nil
 	}
 	field := map[string]string{"": "m.sort_order", "manual": "m.sort_order", "created": "m.created_at", "updated": "r.updated", "priority": "m.priority", "title": "r.title COLLATE daybook_task_title", "due": "m.due_time"}[f.Sort]
 	if field == "" {

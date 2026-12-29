@@ -35,10 +35,11 @@ export function calendarGestures(root,{signal,mode,lookup,plan,step,toast}) {
     const day = el.dataset.calTime || el.dataset.calDay
     const at = el.dataset.calTime ? atMinute(el,y,resize) : null
     const allDay = !!el.closest('.tc-allday')
-    guide.textContent = day+(allDay ? ' · 全天' : at == null ? '' : '  '+clock(at))
+    guide.textContent = day+(allDay && !press.task.execution ? ' · 全天' : at == null ? '' : '  '+clock(at))
     guide.hidden = false
     guide.style.left = Math.max(4,Math.min(x+10,innerWidth-guide.offsetWidth-6))+'px'
     guide.style.top = Math.max(4,y-guide.offsetHeight-10)+'px'
+    if (press.task.execution) return {blockTarget:{day,at,resize,sourceDay:press.sourceDay}}
     const proposal = dropSchedule(press.task,day,at,resize,press.sourceDay)
     if (proposal && allDay) proposal.allDay = true
     return proposal

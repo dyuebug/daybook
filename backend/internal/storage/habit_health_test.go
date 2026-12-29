@@ -85,7 +85,7 @@ func TestTaskV8HabitHealthMigration(t *testing.T) {
 		if Pref(db, "tasks.instance") != instance || instance == "" {
 			t.Fatal("升级不应重置数据库实例")
 		}
-		taskCount(t, db, "SELECT count(*) FROM task_migrations", 9)
+		taskCount(t, db, "SELECT count(*) FROM task_migrations", 10)
 		taskCount(t, db, "SELECT count(*) FROM (SELECT * FROM expected_records EXCEPT SELECT * FROM records)", 0)
 		taskCount(t, db, "SELECT count(*) FROM (SELECT * FROM records EXCEPT SELECT * FROM expected_records)", 0)
 		taskCount(t, db, "SELECT count(*) FROM habit_meta WHERE record_id=91 AND version=5 AND step=1000 AND pinned=0 AND category='' AND reminders='[{\"time\":\"07:00\"}]'", 1)
@@ -139,7 +139,9 @@ func TestMoodMetricKeepsCustomCodesOnUpgrade(t *testing.T) {
 	}
 	defer db.Close()
 	// 构造启动前的 v9 副本。两个心情候选编码已有自定义含义，且其中一项恰好同单位。
-	taskSQL(t, db, `DELETE FROM prefs WHERE key='health.moodMetric';
+	taskSQL(t, db, `DROP TABLE task_time_blocks;
+		DELETE FROM task_migrations WHERE version=10;
+		DELETE FROM prefs WHERE key='health.moodMetric';
 		UPDATE health_metrics SET name='旧评分',hidden=1,version=3 WHERE code='mood';
 		INSERT INTO health_metrics(code,name,unit,aggregation) VALUES('mood_1','累计','次','sum');
 		INSERT INTO records VALUES(501,'health','旧评分','2024-12-31','12:00','','',8,0,0,0,0,1);
@@ -159,7 +161,7 @@ func TestMoodMetricKeepsCustomCodesOnUpgrade(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer db.Close()
-		taskCount(t, db, "SELECT count(*) FROM task_migrations", 9)
+		taskCount(t, db, "SELECT count(*) FROM task_migrations", 10)
 		taskCount(t, db, "SELECT count(*) FROM health_metrics", 17)
 		taskCount(t, db, "SELECT count(*) FROM health_metrics WHERE code='mood' AND name='旧评分' AND hidden=1 AND version=3", 1)
 		taskCount(t, db, "SELECT count(*) FROM health_details d JOIN records r ON r.id=d.record_id WHERE d.metric='mood' AND r.amount=8", 1)

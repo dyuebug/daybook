@@ -9,6 +9,9 @@ export const validDay = day => typeof day === 'string' && /^\d{4}-\d\d-\d\d$/.te
 
 export function routeFor(path, saved, today) {
   const [,mode,day,...extra] = path.split('/')
+  if (extra.length === 2 && extra[0] === 'task' && /^[1-9]\d*$/.test(extra[1]) &&
+      Number.isSafeInteger(+extra[1]) && mode === 'day' && validDay(day))
+    return {mode,day,taskId:+extra[1]}
   if (!extra.length && Object.hasOwn(modes,mode) && validDay(day)) return {mode,day}
   return {mode:Object.hasOwn(modes,saved?.mode) ? saved.mode : 'month',day:validDay(saved?.day) ? saved.day : today}
 }

@@ -62,6 +62,7 @@ export function layers(m) {
   const sources = Object.keys(labels).filter(k=>k !== 'event').map(k=>
     choice('layer',k,labels[k],m.layers.includes(k),icon(glyph[k] || meta[k][1],16))).join('')
   return `<div class="cw-mobile-head"><b>日历与图层</b>${tool('dismiss','收起图层','x')}</div>
+    <button type="button" class="cw-plan-link soft" data-cw="queue">${icon('circle-check-big',16)}待安排任务${icon('chevron-right',14)}</button>
     ${mini(m)}
     <div class="cw-heading"><b>我的日历</b>${m.prefs.canManage?tool('manage','管理日历','settings'):''}</div>
     ${calendars || '<small>没有可用日历</small>'}

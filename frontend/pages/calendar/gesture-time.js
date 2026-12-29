@@ -1,5 +1,5 @@
 import { add, diff } from '../../shared/dates.js'
-import { firstDay, lastDay } from '../tasks/calendar-time.js'
+import { firstDay, lastDay, slot } from '../tasks/calendar-time.js'
 import { clockZone, minuteOf } from './layout.js'
 
 const boundary = add(lastDay, 1)
@@ -16,9 +16,30 @@ export function snapTarget({item,from,edge},to) {
 }
 
 export function canDrag(item, zone, edge) {
-  if (item?.source !== 'event' || !item.capabilities?.edit) return false
+  if (!item?.capabilities?.edit) return false
+  if (item.source !== 'event' && !(item.source === 'task' && item.occurrenceId === 'block' &&
+    item.timeKind === 'planned' && item.status !== 'done' && !item.allDay)) return false
   if (!(edge ? item.capabilities.resize : item.capabilities.move)) return false
   return !!(item.allDay || (clockZone(zone) && clockZone(item.timezone)))
+}
+
+// 待安排任务不使用截止日期作为默认起点。估时只用于初始提案，不回写估时。
+export function taskProposal(task,to,zone,defaultMinutes) {
+  const at = Math.min(1425,Math.max(0,snap(to.minute)))
+  const minutes = Math.min(task.estimateMinutes || defaultMinutes || 60,1440)
+  const v = slot(to.day,at,minutes)
+  const start = to.day+'T'+v.time
+  const options = {task,day:to.day,time:v.time}
+  if (!clockZone(zone)) {
+    checkRange(start,v.endDate+'T'+v.endTime)
+    return {preview:{start,end:v.endDate+'T'+v.endTime},options}
+  }
+  const a = resolve(wall(to.day,at),zone)
+  const b = a + minutes*60000
+  options.timeBlock = {startAt:a/1000,endAt:b/1000,timezone:zone}
+  const end = iso(b + clockZone(zone).offset(b))
+  checkRange(start,end)
+  return {preview:{start,end},options}
 }
 
 // 钟面到绝对时刻须回验。回拨时优先保留所拖端点的偏移，新增默认第一次。

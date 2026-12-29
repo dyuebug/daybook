@@ -100,8 +100,12 @@ export function layers(root, signal, onClose) {
     if (filter && !history.state?.taskFilter) {
       filter = false
       const ai = root.querySelector('#task-ai[open]')
+      const block = root.querySelector('#task-time-block[open]')
       if (ai) ai.dispatchEvent(new Event('ai-back'))
-      else root.querySelector('#task-filter-dialog[open],#task-schedule-dialog[open],#task-notices[open],#task-calendar-plan[open],#tc-drawer[open],#tc-preview[open],.tb-dialog[open],#tb-menu[open],#th-dialog[open]')?.close()
+      else if (block) {
+        block.dispatchEvent(new Event('cancel',{cancelable:true}))
+        if (block.open) filterOpen(true)
+      } else root.querySelector('#task-filter-dialog[open],#task-schedule-dialog[open],#task-notices[open],#task-calendar-plan[open],#tc-drawer[open],#tc-preview[open],.tb-dialog[open],#tb-menu[open],#th-dialog[open]')?.close()
     }
     if (menu && !history.state?.taskMenu) {
       menu = false

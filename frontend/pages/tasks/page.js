@@ -575,6 +575,7 @@ export function mountTasks(view) {
     draw()
   }
   async function click(btn) {
+    if (btn.matches('[data-task-block],[data-task-global]')) return calendar.fromDetail(btn.matches('[data-task-global]'))
     if (btn.dataset.ai && m.instance) {
       if (quick.busy() || children.pending() || children.busy() || store.busy() || calendar.busy() || board.busy()) return toast('请先完成正在编辑的内容')
       const target = btn.dataset.ai==='split'?m.selected:0

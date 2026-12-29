@@ -98,12 +98,13 @@ async function run() {
     })
     assert.deepEqual(rows(),before)
     assert.deepEqual(query('SELECT * FROM habit_entries'),entries)
-    assert.deepEqual(query('SELECT max(version) AS v FROM task_migrations'),[{v:9}])
+    assert.deepEqual(query('SELECT max(version) AS v FROM task_migrations'),[{v:10}])
+    assert.deepEqual(query('SELECT count(*) AS n FROM task_time_blocks'),[{n:0}])
     assert.deepEqual(query('SELECT count(*) AS n FROM health_details'),[{n:5}])
     assert.deepEqual(query('SELECT count(*) AS n FROM habit_events'),[{n:1}])
     assert.deepEqual(query('PRAGMA integrity_check'),[{integrity_check:'ok'}])
     assert.deepEqual(query('PRAGMA foreign_key_check'),[])
-    console.log('PASS v9 启动',pass,'原件、日汇总、事件、关联明细和完整性核对一致')
+    console.log('PASS v10 启动',pass,'原件、日汇总、事件、关联明细和完整性核对一致')
   }
   console.log('PASS 旧习惯热图与四种健康历史均可见')
 }

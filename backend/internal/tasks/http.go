@@ -82,6 +82,9 @@ func route(path string) (string, int64, error) {
 	if path == "/api/tasks/calendar" {
 		return "calendar", 0, nil
 	}
+	if path == "/api/tasks/unscheduled" {
+		return "unscheduled", 0, nil
+	}
 	if path == "/api/tasks/layout" {
 		return "layout", 0, nil
 	}
@@ -112,7 +115,7 @@ func route(path string) (string, int64, error) {
 		return "item", id, nil
 	}
 	switch op {
-	case "copy", "delete", "restore", "repeat", "alerts":
+	case "copy", "delete", "restore", "repeat", "alerts", "time-block", "children":
 		return op, id, nil
 	default:
 		return "", 0, ErrNotFound
@@ -142,14 +145,23 @@ func handle(db *sql.DB, w http.ResponseWriter, r *http.Request) (any, error) {
 		}
 		return taskLinks(db)
 	}
-	if op == "calendar" {
+	if op == "calendar" || op == "unscheduled" {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			return nil, ErrNotFound
+		}
+		if op == "unscheduled" {
+			return unscheduled(r.Context(), db, r.URL.RawQuery)
 		}
 		return calendarContext(r.Context(), db, r.URL.RawQuery, time.Now())
 	}
 	if op == "collection" && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
 		return collection(db, r, time.Now())
+	}
+	if op == "children" {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			return nil, ErrNotFound
+		}
+		return children(r.Context(), db, id, r.URL.RawQuery)
 	}
 	loc, err := Location(db)
 	if err != nil {
@@ -210,7 +222,18 @@ func handle(db *sql.DB, w http.ResponseWriter, r *http.Request) (any, error) {
 		return batch(db, input, loc)
 	}
 	var input mutation
-	if err := webapi.Decode(w, r, &input); err != nil {
+	if op == "time-block" {
+		var req struct {
+			Instance  string `json:"instance"`
+			RequestID string `json:"requestId"`
+			Version   int64  `json:"version"`
+			blockChange
+		}
+		if r.URL.RawQuery != "" || webapi.Decode(w, r, &req) != nil {
+			return nil, ErrInvalid
+		}
+		input = mutation{Instance: req.Instance, RequestID: req.RequestID, Version: req.Version, Block: &req.blockChange}
+	} else if err := webapi.Decode(w, r, &input); err != nil {
 		return nil, fmt.Errorf("%w：%s", ErrInvalid, err)
 	}
 	result, err := mutate(db, op, id, input)

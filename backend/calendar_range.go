@@ -30,6 +30,8 @@ type calendarNavigation struct {
 }
 
 type calendarItem struct {
+	Priority     *int                 `json:"priority,omitempty"`
+	Ordinal      int                  `json:"ordinal,omitempty"`
 	Key          string               `json:"key"`
 	Source       string               `json:"source"`
 	SourceID     string               `json:"sourceId"`
@@ -81,7 +83,7 @@ type calendarSource func(context.Context, *sql.Tx, calendarFilter) (calendarProj
 
 var calendarSources = map[string]calendarSource{
 	"event": readNativeCalendar, "count": readCalendarCountdowns,
-	"task": readCalendarPoints("task"), "habit": readCalendarPoints("habit"), "note": readCalendarPoints("note"),
+	"task": readCalendarTasks, "habit": readCalendarPoints("habit"), "note": readCalendarPoints("note"),
 	"health": readCalendarPoints("health"), "finance": readCalendarPoints("finance"),
 }
 

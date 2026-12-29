@@ -105,7 +105,7 @@ func Create(db *sql.DB, t Task) (Task, error) {
 }
 
 func create(tx *sql.Tx, t Task) (Task, error) {
-	if t.ID != 0 || t.SeriesID != 0 || t.Version != 0 || t.CreatedAt != nil || t.CompletedAt != nil || t.DeletedAt != nil || t.ArchivedAt != nil || t.UpdatedAt != 0 {
+	if t.TimeBlock != nil || t.ID != 0 || t.SeriesID != 0 || t.Version != 0 || t.CreatedAt != nil || t.CompletedAt != nil || t.DeletedAt != nil || t.ArchivedAt != nil || t.UpdatedAt != 0 {
 		return Task{}, ErrInvalid
 	}
 	if t.ParentID > 0 {

@@ -4,6 +4,9 @@ import { s, selectDay } from '../../shared/state.js'
 import { esc, icon } from '../../shared/ui.js'
 import { error, modal, toast } from '../../app/dialog.js'
 import { row } from '../../shared/record-row.js'
+import { taskPanel } from './task-panel.js'
+import { taskDetail } from './task-detail.js'
+import { createTimeBlock, blockFromWall, blockDay } from '../tasks/time-block.js'
 import { calendarEditor } from './editor.js'
 import { calendarGestures } from './gestures.js'
 import { renderView } from './views.js'
@@ -21,7 +24,7 @@ export function mountCalendar(view, path) {
   const saved = restore(key)
   const options = {left:saved.left !== false,right:saved.right !== false}
   const m = { ...routeFor(path,saved,s.today),instance,labels,today:s.today,zone:'Local',
-    calendars:[],prefs:{},hidden:Array.isArray(saved.hidden)?saved.hidden.filter(x=>typeof x==='string'):[],
+    queueItems:new Map(),calendars:[],prefs:{},hidden:Array.isArray(saved.hidden)?saved.hidden.filter(x=>typeof x==='string'):[],
     layers:['event',...Object.keys(labels).filter(k=>k!=='event' && (Array.isArray(saved.layers)?saved.layers:defaults).includes(k))] }
   const life = new AbortController(), {signal} = life
   const narrow = matchMedia('(max-width: 1150px)'), compact = matchMedia('(max-width: 1399px)')
@@ -41,13 +44,16 @@ export function mountCalendar(view, path) {
     <div class="cw-bar" role="toolbar" aria-label="日历工具栏"></div>
     <div class="cw-banner" role="status" hidden></div>
     <div class="cw-body">
-      <div id="cw-layers" class="cw-left" aria-label="日历与图层"></div>
+      <div id="cw-layers" class="cw-left" aria-label="日历与图层"><div class="cw-filters"></div><div class="cw-queue" hidden></div></div>
       <div class="cw-stage" aria-label="日历"></div>
       <div id="cw-details" class="cw-detail" aria-label="当日详情"></div>
     </div><button type="button" class="cw-mask" aria-label="关闭面板" data-cw="dismiss" hidden></button>
   </div>`
   const root = view.firstElementChild, find = sel => root.querySelector(sel)
   const left = find('.cw-left'), right = find('.cw-detail'), stage = find('.cw-stage')
+  const filters=find('.cw-filters')
+  let locate=m.taskId
+  if (locate && !m.layers.includes('task')) m.layers.push('task')
   const bar = find('.cw-bar'), banner = find('.cw-banner')
   const create = document.querySelector('#top [data-act="new:choose"]')
   create.removeAttribute('data-act')
@@ -59,13 +65,44 @@ export function mountCalendar(view, path) {
     if (calendarId) m.hidden = m.hidden.filter(id=>id !== calendarId)
     return move(m.mode,day,{metadata:true})
   }})
-  find('#cw-editor').addEventListener('close',()=>{
-    if (deferred && valid() && !editor.busy()) refresh()
+  function plan(task,options={}) {
+    if (!valid() || pending || gestures.busy()) return
+    try {
+      blocks.open(task,{instance,day:m.day,zone:m.zone,...options})
+    } catch (e) { toast(e.message) }
+  }
+  function changed(t) {
+    if (!valid()) return
+    queue.refresh()
+    if (!t) return refresh()
+    toast(t.timeBlock?'已安排执行时间':'已取消执行安排，任务已保留')
+    if (!m.layers.includes('task')) m.layers.push('task')
+    const day=t.timeBlock ? blockDay(t.timeBlock,m.zone) : m.day
+    const mode=t.timeBlock && ['year','month','agenda'].includes(m.mode)?'day':m.mode
+    return move(mode,validDay(day)?day:m.day,{target:t.timeBlock ? t.id : null})
+  }
+  const blocks=createTimeBlock(root,{signal,saved:changed})
+  const queue=taskPanel(root,m,{signal,valid,plan,show:id=>tasks.show(id),timeline:()=>move('day',m.day)})
+  const tasks=taskDetail(root,m,{signal,valid,plan,changed})
+  const editing=()=>editor.busy() || blocks.busy() || tasks.busy()
+  for (const dialog of root.querySelectorAll('dialog')) dialog.addEventListener('close',()=>{
+    if (deferred && valid() && !editing()) refresh()
   },{signal})
-  const blocked = () => editor.busy() || !!record || !valid() || modal.open
+  const blocked = () => editing() || !!record || !valid() || modal.open
+  function dropped(options) {
+    if (blocked() || pending) return
+    const {item,task,day,time,timeBlock,change}=options
+    if (task) return plan(task,{day,time,timeBlock,auto:!!timeBlock})
+    if (item?.source!=='task') return editor.open(m,options)
+    try {
+      const original={startAt:Date.parse(item.start)/1000,endAt:Date.parse(item.end)/1000,timezone:item.timezone}
+      plan({id:+item.sourceId,title:item.title,version:item.version,timeBlock:original},
+        {timeBlock:blockFromWall(change),auto:true})
+    } catch (e) { toast(e.message) }
+  }
   const gestures = calendarGestures(root,m,{
     signal, blocked:()=>blocked() || pending || !!overlay,
-    open:options=>{ if (!blocked() && !pending) editor.open(m,options) },
+    open:dropped,
   })
   const busy = () => blocked() || gestures.busy()
 
@@ -85,7 +122,7 @@ export function mountCalendar(view, path) {
     else overlay = overlay === side ? null : side
     panels()
     persist()
-    if (overlay) find('.cw-float button')?.focus()
+    if (overlay) find('.cw-float > :not([hidden]) button, .cw-float > button')?.focus()
     else find('[data-cw="'+side+'"]')?.focus()
   }
   function dismiss() {
@@ -105,6 +142,7 @@ export function mountCalendar(view, path) {
     if (location.hash !== hash()) history[replace?'replaceState':'pushState'](null,'',hash())
     const focused = bar.contains(document.activeElement) ? document.activeElement.dataset : null
     bar.innerHTML = toolbar(m)
+    queue.hint()
     if (focused?.cw) bar.querySelector('[data-cw="'+focused.cw+'"]')?.focus({preventScroll:true})
     if (focused?.cwView !== undefined) bar.querySelector('select').focus({preventScroll:true})
     panels()
@@ -126,6 +164,8 @@ export function mountCalendar(view, path) {
     record?.abort()
     clear()
     dismiss()
+    tasks.close()
+    queue.reset()
     left.replaceChildren()
     bar.replaceChildren()
     create.disabled = true
@@ -144,7 +184,7 @@ export function mountCalendar(view, path) {
     const focus = document.activeElement
     const active = focus?.closest('#cw') && ['cwCalendar','cwLayer','cwDay','cwPick'].find(k=>focus.dataset[k])
     const sameDay = rendered === hash()
-    left.innerHTML = layers(m)
+    filters.innerHTML = layers(m)
     right.innerHTML = detail(m)
     stage.innerHTML = renderView(m)
     if (!sameDay) right.scrollTop = 0
@@ -156,16 +196,31 @@ export function mountCalendar(view, path) {
       const selected = next.querySelector('[data-cw-day="'+m.day+'"]')
       if (selected) next.scrollLeft = selected.offsetLeft - (next.clientWidth-selected.offsetWidth)/2
     }
+    if (locate) {
+      const id=locate
+      locate=null
+      const target=next.querySelector('[data-cw-open="task:'+id+':block"]') ||
+        next.querySelector('[data-cw-open^="task:'+id+':"]')
+      if (target) {
+        target.scrollIntoView({block:'center',inline:'nearest'})
+        target.focus({preventScroll:true})
+      }
+      // 同日条目过密时可能被收纳。任务页跳入仍要能打开详情。
+      if (m.taskId===id) {
+        m.taskId=null
+        tasks.show(id)
+      }
+    }
     if (active) [...root.querySelectorAll('button,input')].find(el=>el.dataset[active]===focus.dataset[active])?.focus({preventScroll:true})
     rendered = hash()
     panels()
     if (overlay && !modal.open && !find('.cw-float').contains(document.activeElement)) {
-      find('.cw-float button')?.focus({preventScroll:true})
+      find('.cw-float > :not([hidden]) button, .cw-float > button')?.focus({preventScroll:true})
     }
   }
   async function load(metadata,reset) {
     if (!valid()) return
-    if (editor.busy()) { deferred = true; return }
+    if (editing()) { deferred = true; return }
     gestures.cancel()
     deferred = false
     request?.abort()
@@ -191,13 +246,24 @@ export function mountCalendar(view, path) {
         m.canCreate = m.calendars.some(c=>c.id===prefs.defaultCalendarId)
         m.zone = prefs.timezone
       }
+      // Local 没有可供浏览器换算的固定偏移。仅在定位执行块时用服务端的显示日校准。
+      if (locate && m.prefs.timezone==='Local') {
+        const nearby=[-2,-1,0,1,2].map(n=>add(m.day,n)).filter(validDay)
+        const result=await get('range',{zone:'Local',sources:'task',...windowFor(nearby)},abort)
+        if (!current()) return
+        const day=result.items.find(item=>item.key==='task:'+locate+':block')?.start.slice(0,10)
+        if (validDay(day) && day!==m.day) {
+          desired=+day.slice(8)
+          setRoute(m.mode,day,true)
+        }
+      }
       const annual = m.mode === 'year'
       const filter = {zone:m.prefs.timezone,sources:m.layers.join(','),
         calendarIds:m.calendars.filter(c=>!m.hidden.includes(c.id)).map(c=>c.id).join(',')}
       const page = await get(annual?'density':'range',
         {...filter,...(annual?{year:m.day.slice(0,4)}:windowFor(m.days))},abort)
       if (!current()) return
-      if (editor.busy()) { deferred = true; return }
+      if (editing()) { deferred = true; return }
       m.now = page.now
       m.today = page.now.slice(0,10)
       m.zone = page.zoneName || page.zone
@@ -217,7 +283,7 @@ export function mountCalendar(view, path) {
       if (e.message === 'PAIR' && !signal.aborted && !editor.busy()) return error(e)
       if (!current()) return
       clear()
-      left.innerHTML = layers(m)
+      filters.innerHTML = layers(m)
       stage.innerHTML = `<div class="cw-quiet" role="alert">${esc(e.message)}<button class="line" data-cw="retry">重新读取</button></div>`
     } finally {
       if (current()) {
@@ -226,8 +292,10 @@ export function mountCalendar(view, path) {
       }
     }
   }
-  function move(mode,day,{today=false,stepping=false,replace=false,metadata=false,show=false}={}) {
+  function move(mode,day,{today=false,stepping=false,replace=false,metadata=false,show=false,target=null,detailId=null}={}) {
     if (!valid() || !validDay(day)) return
+    locate=target
+    m.taskId=detailId
     if (!stepping) desired = +day.slice(8)
     follow = today
     overlay = null
@@ -246,6 +314,7 @@ export function mountCalendar(view, path) {
 
   async function openItem(item,day) {
     if (!item || !valid()) return
+    if (item.source === 'task') return tasks.show(+item.sourceId,item.timeKind==='preview'?item:null)
     if (item.source === 'event') return editor.open(m,{item,day})
     if (item.source === 'finance') { location.hash = 'ledger'; return }
     if (day !== m.day) await move(m.mode,day,{show:true})
@@ -295,6 +364,7 @@ export function mountCalendar(view, path) {
     if (cwOpen && !pending) return openItem(m.itemsByKey.get(cwOpen),cwDate)
     if (cwCreate && !pending) return editor.open(m,{day:cwCreate,time:cwTime})
     if (cwMode) return move(cwMode,cwDate)
+    if (cw==='queue') return queue.toggle(true)
     if (cw==='manage') return editor.open(m,{manage:true})
     if (cw==='left' || cw==='right') return toggle(cw)
     if (cw==='dismiss') return dismiss()
@@ -303,7 +373,7 @@ export function mountCalendar(view, path) {
     if (cw==='prev' || cw==='next') return move(m.mode,step(m.mode,m.day,cw==='prev'?-1:1,desired),{stepping:true})
     if (cw==='back' || cw==='forward') {
       m.mini = monthStart(step('month',m.mini,cw==='back'?-1:1))
-      left.innerHTML = layers(m)
+      filters.innerHTML = layers(m)
       find('[data-cw="'+cw+'"]').focus({preventScroll:true})
     }
   },{signal})
@@ -311,7 +381,7 @@ export function mountCalendar(view, path) {
     if (e.isComposing || e.defaultPrevented || busy()) return
     if (overlay && e.key === 'Escape') return dismiss()
     if (overlay && e.key === 'Tab') {
-      const links = [...find('.cw-float').querySelectorAll('button:not(:disabled),input,a')].filter(el=>el.offsetWidth)
+      const links = [...find('.cw-float').querySelectorAll('button:not(:disabled),input,select,a')].filter(el=>el.offsetWidth)
       const edge = e.shiftKey ? links[0] : links.at(-1)
       if (e.target===edge || !e.target.closest('.cw-float')) {
         e.preventDefault()
@@ -335,9 +405,11 @@ export function mountCalendar(view, path) {
     hash,valid,busy:()=>busy() || pending,refresh,lock,
     navigate(next) {
       const route = routeFor(next,m,m.today)
-      return move(route.mode,route.day,{replace:true,today:next==='calendar' && follow,metadata:true})
+      if (route.taskId && !m.layers.includes('task')) m.layers.push('task')
+      return move(route.mode,route.day,{replace:true,today:next==='calendar' && follow,metadata:true,
+        target:route.taskId,detailId:route.taskId})
     },
-    leave:editor.leave,
+    leave:()=>blocks.leave() && tasks.leave() && editor.leave(),
     destroy() {
       gestures.cancel()
       life.abort()

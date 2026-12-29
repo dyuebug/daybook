@@ -8,12 +8,17 @@ import { monthDays } from './range.js'
 const weekdays = [...'一二三四五六日'].map(name => `<span>${name}</span>`).join('')
 const hours = Array.from({ length: 24 }, (_, h) => String(h).padStart(2, '0'))
 const percent = minute => (minute / 1440) * 100 + '%'
-const color = item => /^#[a-f0-9]{6}$/i.test(item.color) ? item.color : 'var(--green)'
+const color = item => item.source === 'task' ? 'var(--cw-task-color)' :
+  /^#[a-f0-9]{6}$/i.test(item.color) ? item.color : 'var(--green)'
 const hint = text => `title="${esc(text)}" aria-label="${esc(text)}"`
 const state = (m, day) => `aria-pressed="${m.day === day}"${m.today === day ? ' aria-current="date"' : ''}`
 
 function when({ item, before, after, fold }) {
-  if (item.source !== 'event') {
+  if (item.source === 'task' && item.allDay) {
+    const role = {deadline:'截止',target:'开始',preview:'预览'}[item.timeKind]
+    return [item.clock,role].filter(Boolean).join(' ')
+  }
+  if (item.source !== 'event' && item.source !== 'task') {
     const kind = { deadline: '截止', target: '目标', business: '记录' }[item.timeKind]
     return [item.clock, kind].filter(Boolean).join(' ')
   }
@@ -27,11 +32,13 @@ function when({ item, before, after, fold }) {
 
 export function card(m, part, kind, style = '', continues = part.after, row = 0) {
   const { item, day, before } = part
-  const source = m.labels[item.source] || item.source
+  const task = item.source === 'task'
+  const source = task ? (item.timeKind === 'planned' ? '计划执行' : '待办') : m.labels[item.source] || item.source
   const done = item.status === 'done'
+  const priority = task && item.priority ? ['','低','中','高'][item.priority] : ''
   const name = item.title || source
   const time = when(part)
-  const description = [source, name, before && '延续', time, continues && '跨天',
+  const description = [source, priority && priority+'优先级', name, before && '延续', time, continues && '跨天',
     item.recurring && '重复', done && '已完成'].filter(Boolean).join('，')
   const compact = kind === 'strip'
   const move = kind !== 'entry' && canDrag(item, m.zone)
@@ -39,8 +46,9 @@ export function card(m, part, kind, style = '', continues = part.after, row = 0)
   const handle = edge => resize ? `<span aria-hidden="true" data-cv-resize="${edge}"></span>` : ''
   const help = move ? '，可拖动改期或点击编辑' : kind !== 'entry' && item.source === 'event' &&
     item.capabilities?.move ? '，请设置具名日历时区以启用拖动，或点击编辑' : ''
-  const brief = item.allDay ? (item.source === 'task' ? time : item.clock) : !before && item.start.slice(11, 16)
+  const brief = item.allDay ? (task ? time : item.clock) : !before && item.start.slice(11, 16)
   const label = compact ? brief : time
+  const shortRole = compact && task && item.allDay ? time.split(' ').at(-1) : ''
   const short = kind === 'block' && part.bottom - part.top < 40
   return `<button type="button" class="cv-card cv-${kind}${done ? ' cv-done' : ''}${short ? ' cv-short' : ''}"
     data-cw-open="${esc(item.key)}" data-cw-date="${day}" ${hint(description + help)} style="--cv-color:${color(item)};${style}"
@@ -48,8 +56,9 @@ export function card(m, part, kind, style = '', continues = part.after, row = 0)
     ${compact ? `data-cv-row="${row + 1}"` : ''}>
     ${before ? '<span>‹</span>' : ''}
     ${label ? `<span class="cv-when">${esc(label)}</span>` : ''}
+    ${shortRole ? `<span class="ct-role">${esc(shortRole)}</span>` : ''}
     ${kind === 'block' ? `<span class="cv-start">${esc(time.slice(0, 5))}</span>` : ''}
-    <span class="cv-name">${item.recurring ? icon('repeat-2', 12) : ''}${esc(name)}</span>
+    <span class="cv-name">${task && done ? icon('check',12) : ''}${item.recurring ? icon('repeat-2', 12) : ''}${priority ? `<span class="ct-priority">${priority} · </span>` : ''}${esc(name)}</span>
     ${continues ? '<span>›</span>' : ''}
     ${kind === 'entry' ? `<small>${esc(source)}</small>` : ''}
     ${before ? '' : handle('start')}${continues ? '' : handle('end')}

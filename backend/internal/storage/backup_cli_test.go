@@ -23,7 +23,9 @@ func backupWALFixture(t *testing.T, dir string) {
 	taskSQL(t, db, `PRAGMA wal_autocheckpoint=0; PRAGMA wal_checkpoint(TRUNCATE);
         INSERT INTO records VALUES
         (42,'habit','测试习惯','2025-12-31','','','',0,0,0,0,0,12),
-        (43,'water','饮水','2025-12-31','16:53','','',250,0,0,0,0,13);
+        (43,'water','饮水','2025-12-31','16:53','','',250,0,0,0,0,13),
+        (44,'task','fixture-private-task','2026-01-01','09:00','','',0,0,0,0,0,14);
+        INSERT INTO task_time_blocks VALUES(44,1767142800,1767146400,'Asia/Shanghai',15);
         INSERT INTO habit_entries(record_id,date,amount) VALUES(42,'2025-12-31',1000);
         INSERT INTO habit_events(record_id,date,action,amount) VALUES(42,'2025-12-31','check',1000);
         INSERT INTO health_details(record_id,metric) VALUES(43,'water');
@@ -114,7 +116,8 @@ func TestDaybookBackupCLI(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		taskCount(t, db, "SELECT count(*) FROM task_migrations", 9)
+		taskCount(t, db, "SELECT count(*) FROM task_migrations", 10)
+		taskCount(t, db, "SELECT count(*) FROM task_time_blocks WHERE record_id=44 AND start_at=1767142800 AND end_at=1767146400 AND tzid='Asia/Shanghai' AND updated_at=15", 1)
 		taskCount(t, db, "SELECT count(*) FROM calendar_migrations", 2)
 		taskCount(t, db, "SELECT count(*) FROM calendar_event_exceptions WHERE action='cancel' AND event_id=1", 1)
 		taskCount(t, db, "SELECT count(*) FROM calendar_occurrence_map WHERE old_key='2024-03-02'", 1)
@@ -160,8 +163,20 @@ func TestDaybookBackupCLI(t *testing.T) {
 	if err := changed.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if digest(filepath.Join(root, "日程变更后")) == prior {
+	after := digest(filepath.Join(root, "日程变更后"))
+	if after == prior {
 		t.Fatal("日程标题未纳入业务摘要")
+	}
+	changed, err = sql.Open("sqlite", filepath.Join(dst, "daybook.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	taskSQL(t, changed, "UPDATE task_time_blocks SET end_at=end_at+60 WHERE record_id=44")
+	if err := changed.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if digest(filepath.Join(root, "执行块变更后")) == after {
+		t.Fatal("执行块结束时间未纳入业务摘要")
 	}
 	tampered := bytes.Replace(original, []byte("assets/附件.bin"), []byte("../escaped.bin"), 1)
 	write(manifest, tampered)
@@ -182,7 +197,10 @@ func TestDaybookBackupCLI(t *testing.T) {
 	run("完整性校验失败", "create", "-data", invalid, "-backup", rejected)
 	for _, tc := range []struct{ sql, reason string }{
 		{"DELETE FROM task_migrations WHERE version=5", "迁移序列"},
-		{"INSERT INTO task_migrations VALUES(10,1)", "迁移序列"},
+		{"INSERT INTO task_migrations VALUES(11,1)", "迁移序列"},
+		{"DELETE FROM task_migrations WHERE version=10", "任务执行块结构"},
+		{"DROP INDEX task_blocks_time", "任务执行块结构"},
+		{"DROP TABLE task_time_blocks", "任务执行块结构"},
 		{"INSERT INTO calendar_migrations VALUES(3,1)", "日历数据库版本"},
 		{"DROP INDEX calendar_exception_dates", "日历数据库结构"},
 		{"DROP TABLE calendar_migrations", "日历数据库版本"},
@@ -249,7 +267,8 @@ func TestDaybookBackupCLI(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { db.Close() })
-			taskCount(t, db, "SELECT count(*) FROM task_migrations", 9)
+			taskCount(t, db, "SELECT count(*) FROM task_migrations", 10)
+			taskCount(t, db, "SELECT count(*) FROM task_time_blocks", 0)
 			taskCount(t, db, "SELECT count(*) FROM calendar_migrations", 2)
 			taskCount(t, db, "SELECT count(*) FROM calendars", 1)
 			if version == 9 {

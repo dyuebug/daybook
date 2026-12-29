@@ -82,6 +82,9 @@ var taskHabitHealth string
 //go:embed migrations/011_record_habit_achievements.sql
 var taskHabitAchievements string
 
+//go:embed migrations/012_record_task_blocks.sql
+var taskTimeBlocks string
+
 // 任务独立编号，不占用全库 user_version。脚本与版本记录随外层事务一起提交。
 func migrateTasks(tx *sql.Tx) error {
 	if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS task_migrations(
@@ -92,7 +95,7 @@ func migrateTasks(tx *sql.Tx) error {
 	if err := tx.QueryRow("SELECT coalesce(max(version),0),count(*) FROM task_migrations").Scan(&version, &count); err != nil {
 		return err
 	}
-	scripts := []string{recordTasks, taskRequests, taskBatches, taskRepeat, taskAlerts, taskFocus, taskHabits, taskHabitHealth, taskHabitAchievements}
+	scripts := []string{recordTasks, taskRequests, taskBatches, taskRepeat, taskAlerts, taskFocus, taskHabits, taskHabitHealth, taskHabitAchievements, taskTimeBlocks}
 	if version != count || version > len(scripts) {
 		return fmt.Errorf("不支持或不连续的任务数据库版本 %d", version)
 	}
@@ -163,6 +166,12 @@ func migrateTasks(tx *sql.Tx) error {
 		AND EXISTS(SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name='task_series_cleanup' AND tbl_name='task_occurrences')
 		AND EXISTS(SELECT 1 FROM prefs WHERE key='tasks.instance' AND length(value)=32)
 		AND EXISTS(SELECT 1 FROM sqlite_schema WHERE type='index' AND name='task_by_parent' AND tbl_name='task_meta')
+		AND EXISTS(SELECT 1 FROM pragma_table_info('task_time_blocks') WHERE name='record_id' AND pk=1)
+		AND (SELECT count(*) FROM pragma_table_info('task_time_blocks')
+		 WHERE name IN ('start_at','end_at','tzid','updated_at') AND [notnull]=1)=4
+		AND EXISTS(SELECT 1 FROM pragma_foreign_key_list('task_time_blocks')
+		 WHERE [table]='task_meta' AND [from]='record_id' AND [to]='record_id' AND on_delete='CASCADE')
+		AND EXISTS(SELECT 1 FROM pragma_index_list('task_time_blocks') WHERE name='task_blocks_time')
 		AND EXISTS(SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name='task_created' AND tbl_name='records')
 		AND EXISTS(SELECT 1 FROM sqlite_schema WHERE type='trigger' AND name='task_keep_inbox' AND tbl_name='task_lists')
 		AND EXISTS(SELECT 1 FROM task_lists WHERE id=1 AND system_key='inbox')`).Scan(&complete); err != nil {

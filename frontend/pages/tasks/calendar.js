@@ -6,6 +6,9 @@ import { calendarKey, renderCalendar, spans } from './calendar-grid.js'
 import { createCalendarPlan } from './calendar-plan.js'
 import { atMinute, calendarGestures } from './calendar-gestures.js'
 import { advance, clampDay, clock, firstDay, lastDay, minute, period } from './calendar-time.js'
+import { blockDay, blockDrop, createTimeBlock } from './time-block.js'
+import { clockZone } from '../calendar/layout.js'
+import { api } from '../../shared/api.js'
 
 const modes = {month:'月',week:'周',day:'日',agenda:'日程'}
 const action = (name,glyph,title) => '<button type="button" data-tc="'+name+'" title="'+title+'" aria-label="'+title+'">'+icon(glyph,18)+'</button>'
@@ -19,6 +22,7 @@ const controls = '<div class="tc-controls"><div class="tc-nav">'+action('prev','
   '<div class="tc-feedback" role="status" hidden></div>'+
   '<div class="tc-layout"><div id="tk-calendar-body"></div><aside class="tc-backlog" hidden>'+
   '<header><strong>待排期</strong>'+action('close','x','关闭待排期')+'</header>'+
+  '<select aria-label="待排期操作" name="queueMode"><option value="dates">调整开始和截止</option><option value="block">安排执行</option></select>'+
   '<input type="search" aria-label="搜索待排期任务" placeholder="搜索待排期任务">'+
   '<select aria-label="待排期清单" name="queueList"></select><div class="tc-queue"></div></aside></div>'
 
@@ -52,6 +56,7 @@ export function createCalendar(root,{store,signal,layer,toast,openDetail,changeS
   const list = find('[name=calList]'), tag = find('[name=calTag]'), done = find('[name=calDone]')
   const queue = find('.tc-backlog'), queueList = find('[name=queueList]'), search = queue.querySelector('input')
   const queueBtn = find('[data-tc=queue]'), layout = find('.tc-layout')
+  const queueMode = find('[name=queueMode]')
   queue.id = 'tc-queue'
   const drawer = document.createElement('dialog')
   drawer.id = 'tc-drawer'
@@ -71,9 +76,62 @@ export function createCalendar(root,{store,signal,layer,toast,openDetail,changeS
   let folded = preference('calendarQueue') !== 'true'
   const lookup = el => {
     const key = el.closest('[data-cal-key]')?.dataset.calKey
-    return key?.startsWith('p') ? page?.previews.find(t => calendarKey(t) === key) : m.items.get(+key)
+    if (key?.startsWith('p')) return page?.previews.find(t => calendarKey(t) === key)
+    if (key?.startsWith('b')) return page?.blocks.find(t=>calendarKey(t)===key)
+    const task = m.items.get(+key)
+    return task && el.closest('[data-cal-queue-block]') ? {...task,execution:true} : task
   }
   done.checked = preference('calendarDone') === 'true'
+
+  const execution = createTimeBlock(root,{signal,layer,saved(task) {
+    if (m.items.get(task.id)?.version > task.version) {
+      store.refresh()
+      return toast('任务已有更新，请核对最新执行安排')
+    }
+    if (active() && task.timeBlock && clockZone(m.zone)) {
+      const target = blockDay(task.timeBlock,m.zone)
+      if (target < days[0] || target > days.at(-1)) day = target
+    }
+    store.applySchedule(task)
+    toast(task.timeBlock ? '已保存执行时间' : '已取消执行安排，保留任务')
+  }})
+  function planExecution(t,target) {
+    const current = m.items.get(t.id)
+    if (!current || current.version!==t.version || current.status==='done') {
+      store.refresh()
+      return toast('任务已变化，请刷新后核对')
+    }
+    if (store.locked(t.id) || m.drafts.state(t.id).status!=='saved') return toast('请先保存任务详情')
+    const options = {instance:m.instance,day:day || m.today,zone:m.zone}
+    if (target) {
+      // Local 不能由手机或电脑猜测。仅在用户确认的具名时区内保存。
+      const known = clockZone(m.zone)
+      const zone = known ? m.zone : t.timeBlock?.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone
+      options.device = !known
+      options.day = target.day
+      try { options.timeBlock = blockDrop(t,target,zone) }
+      catch (err) { return toast(err.message) }
+    }
+    execution.open(current,options)
+  }
+  let navigation = 0
+  async function fromDetail(global) {
+    const action = ++navigation
+    const id = m.selected
+    if (!id || store.locked(id)) return
+    const t = await m.drafts.flush(id)
+    const valid = () => t && action===navigation && !signal.aborted && m.selected===id && m.items.get(id)?.version===t.version &&
+      m.drafts.state(id).status==='saved' && !store.locked(id)
+    if (!valid()) return
+    if (!global) return planExecution(t)
+    let date = t.dueDate || t.startDate || m.today
+    if (t.timeBlock) {
+      const prefs = await api('calendar/preferences?instance='+encodeURIComponent(m.instance),undefined,undefined,signal)
+      if (!valid() || prefs.instance !== m.instance) return
+      date = blockDay(t.timeBlock,prefs.timezone)
+    }
+    location.hash = 'calendar/day/'+clampDay(date)+'/task/'+id
+  }
 
   // 冲突按全部未完成任务判断，清单和标签筛选不会隐藏冲突。重叠由用户确认。
   async function checkConflict(schedule,task) {
@@ -116,6 +174,7 @@ export function createCalendar(root,{store,signal,layer,toast,openDetail,changeS
   function plan(task,change={}) {
     if (!task || task.preview) return
     if (drawer.open) drawer.close()
+    if (task.execution) return planExecution(task,change.blockTarget)
     planner.open({task,...(!task.startDate && !task.dueDate ? {date:day} : {}),...change})
   }
 
@@ -160,7 +219,7 @@ export function createCalendar(root,{store,signal,layer,toast,openDetail,changeS
     ctl.key = key
     requestRange(from,until,ctl.signal).then(data => {
       if (signal.aborted || latest !== ctl || !active()) return
-      page = {...data,from,until}
+      page = {...data,from,until,blocks:(data.blocks||[]).map(t=>({...t,execution:true}))}
       loadedKey = key
       anchorTime = Date.now()
       showStatus()
@@ -203,7 +262,8 @@ export function createCalendar(root,{store,signal,layer,toast,openDetail,changeS
     const match = predicate({listId:list.value,tagId:tag.value,includeDone:done.checked ? '1' : '0'},m)
     const accepts = t => t && match(t) && context.match(t)
     const items = page.items.map(t=>m.items.get(t.id)).filter(accepts).concat(page.previews.filter(accepts))
-    const html = renderCalendar({mode,days,date:day,today:page.today,now,items,lists:m.lists})
+    const blocks = page.blocks.filter(t=>accepts(m.items.get(t.id)?.version===t.version ? m.items.get(t.id) : t))
+    const html = renderCalendar({mode,days,date:day,today:page.today,now,items,blocks,lists:m.lists})
     const previous = lastRender
     lastRender = {html,mark,page,filters}
     if (previous?.html === html && previous.mark === mark) return
@@ -234,13 +294,14 @@ export function createCalendar(root,{store,signal,layer,toast,openDetail,changeS
     queued = null
   }
   function paintQueue() {
-    const pending = visible.filter(t => t.status !== 'done' && !t.startTime && !t.dueTime)
+    const block = queueMode.value==='block'
+    const pending = visible.filter(t => t.status !== 'done' && (block ? !t.timeBlock : !t.startTime && !t.dueTime))
     queueBtn.querySelector('small').textContent = pending.length
     if (queue.hidden) return clearQueue()
     const match = predicate({listId:queueList.value,q:search.value},m)
     const items = pending.filter(match).sort((a,b)=>Number(a.allDay)-Number(b.allDay) || b.priority-a.priority)
-    let html = items.slice(0,queueLimit).map(t => '<button type="button" data-cal-key="'+t.id+'" data-cal-drag data-cal-plan>'+
-      '<span>'+esc(t.title)+'</span><small>'+esc((t.startDate || t.dueDate || '无日期')+' · '+(m.names.get(t.listId) || ''))+'</small></button>').join('') ||
+    let html = items.slice(0,queueLimit).map(t => '<button type="button" data-cal-key="'+t.id+'" data-cal-drag data-cal-plan '+(block?'data-cal-queue-block':'')+'>'+
+      '<span>'+esc(t.title)+'</span><small>'+esc((t.dueDate ? '截止 '+t.dueDate+' '+t.dueTime : t.startDate ? '开始 '+t.startDate : '无日期')+' · '+(m.names.get(t.listId) || ''))+'</small></button>').join('') ||
       '<p>'+(pending.length ? '没有匹配的任务' : '所有任务都已安排时间')+'</p>'
     if (items.length > queueLimit) html += '<button type="button" data-tc="more-queue">加载更多 · 剩余 '+(items.length-queueLimit)+' 项</button>'
     if (queued !== html) queue.querySelector('.tc-queue').innerHTML = queued = html
@@ -316,6 +377,7 @@ export function createCalendar(root,{store,signal,layer,toast,openDetail,changeS
   }
   function onClick(e) {
     if (!active()) return
+    const action = ++navigation
     const btn = e.target.closest('button')
     switch (btn?.dataset.tc) {
       case 'prev': return step(-1)
@@ -343,6 +405,15 @@ export function createCalendar(root,{store,signal,layer,toast,openDetail,changeS
     if (task) {
       if (task.preview) return openPreview(task)
       if (btn?.hasAttribute('data-cal-plan') || e.target.closest('[data-cal-resize]')) return plan(task)
+      if (task.execution && m.items.get(task.id)?.version!==task.version) {
+        // 块摘要不带正文，不能覆盖完整任务缓存。
+        const selected = m.selected
+        return store.syncItem(task.id).then(current=>{
+          if (signal.aborted || !active() || action!==navigation || m.selected!==selected || !btn?.isConnected) return
+          if (current && !current.deletedAt && !current.archivedAt) openDetail(task.id)
+          else store.refresh()
+        })
+      }
       return openDetail(task.id)
     }
     if (e.target.closest('[data-cal-key]')) return toast('任务已变化，请刷新后再试')
@@ -358,12 +429,14 @@ export function createCalendar(root,{store,signal,layer,toast,openDetail,changeS
     preference('calendarDone',done.checked)
     render()
   },{signal})
-  search.addEventListener('input',() => {
+  search.addEventListener('input',e => {
     clearTimeout(queueTimer)
+    if (e.isComposing) return
     queueLimit = 100
     queueTimer = setTimeout(paintQueue,150)
   },{signal})
   queueList.addEventListener('change',() => { queueLimit=100; paintQueue() },{signal})
+  queueMode.addEventListener('change',() => { clearQueue(); paintQueue() },{signal})
   layer.navMode.addEventListener('change',() => {
     if (active()) showQueue()
     if (preview.open) layer.filterOpen(layer.navMode.matches)
@@ -415,5 +488,5 @@ export function createCalendar(root,{store,signal,layer,toast,openDetail,changeS
     showQueue()
     refresh()
   }
-  return {paint,create,busy:planner.busy,pending:planner.pending}
+  return {paint,create,fromDetail,busy:()=>planner.busy() || execution.busy(),pending:()=>planner.pending() || execution.pending()}
 }

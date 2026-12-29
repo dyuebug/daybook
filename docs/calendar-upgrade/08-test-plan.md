@@ -1,5 +1,36 @@
 # 08 · 验证基线与分阶段验收
 
+## Phase 4 实际执行
+
+基线 `0dd6ec2`。使用测试临时库、独立临时构建、随机回环端口和 Playwright Edge。所有联动操作走真实 Go/SQLite 服务。失败注入只在测试中截断已到达服务端的响应。未打开正式用户数据库。
+
+| 检查 | 结果 |
+|---|---|
+| 后端与数据 | 下列 Go 命令全部退出 0。任务包 7 个新增用例覆盖并发、同号同体及异体、失败回滚、清除后旧版本、估时与提醒、软删归档与恢复、重复完成和撤销、筛选分页及子项。`backend/calendar_tasks_test.go` 通过本机、配对和无认证路由核对日期端点、无截止、跨日、只读年计数和虚拟条目。聚合前后 total_changes 不变 |
+| 迁移与备份 | 存储及 CLI 测试覆盖空库、旧库、重复启动、损坏与未来版本拒绝、v10 执行块备份恢复。另用 `41918fa` 的 v7 临时库运行 `tools/habit-legacy-smoke.cjs`，当前后端两次启动至 v10 并核对原件和明细。`0dd6ec2` 的 v9 临时程序创建 10:15 截止任务，用旧 CLI 备份、新 CLI 验证恢复仍为 v9，当前程序连续启动两次后为 v10，实例、截止、任务版本保持，执行块为零，外键检查正常 |
+| Node | P0 的 9 个文件与 `tools/calendar-*.test.mjs`、`tools/tasks-*.test.mjs`、`tools/task-time-block.test.mjs` 去重后 20 个文件，118 项通过、0 失败、0 跳过。覆盖执行块权限、日期吸附、跨月续段、午夜、夏令时缺口和回拨、深链接、旧任务日历及布局 |
+| 真实联动 | 两种部署都通过 `--tasks`。1440×900 从待办快建高优先级任务，3 月 3 日 17:00 截止。筛选后拖到 2 月 29 日 10:00，移动至 3 月 1 日 11:00，拉长到 12:30。查父子、跳原编辑器改名、在待办日历缩至 11:45、跳回全局日历，核对专注的 taskId，已有会话不重复启动，完成、撤销再完成并回读实际状态。拖动预览无写入，原截止未动，未新增日程 |
+| 失败与触屏 | 409 保留输入，服务已提交但响应中断后重试请求体一致且版本只前进一次。取消后任务回到待安排，删除后再写 404。重复预览只读。无日期任务完成后可经面板撤销。360×800 模拟触摸按表单安排长中文标题的无截止任务，23:45–00:15 读回 1800 秒。纽约浏览器、上海显示区及服务器 Local 跨日定位均通过 |
+| 旧功能与布局 | 两种部署均复跑 P3 原生交互和 P2 七档视口、七种视图，结果通过，每套保存 81 张截图（含任务专项 9 张）。单程序 `tools/smoke.cjs` 全站退出 0，覆盖原任务 6A/6B、重复、专注、撤销、书写保护、经典入口及其他业务，模型与外发沿用原脚本测试替身。待办侧还单独跑过 6A 和临时执行模式拖放、跨午夜与失败重放 |
+
+**静态资源升级**　新增日历任务面板及共享执行表单样式，按项目约定将 `frontend/habit-sw.js` 静态外壳从 v5 升至 v6。以 `git archive` 提取 `0dd6ec2` 的 frontend 至临时目录，运行 `node tools/habit-upgrade-smoke.cjs "$out/app.exe" "$old/frontend" --bad-manifest` 退出 0。缺图标及错误清单均保留旧外壳，恢复后核对两份新样式已缓存、旧队列原包和其他缓存保留、离线刷新、联网同步及同号重放。只更新公共静态资源，未给任务接入离线写入或缓存业务响应。
+
+复用下方 P2 的临时输出目录与构建步骤。三个浏览器模式须分别运行，每次自动创建新的隔离数据库。
+
+~~~powershell
+go test -count=1 -timeout=180s ./backend/internal/tasks ./backend/internal/calendar ./backend/internal/storage ./backend -run 'TimeBlock|Unscheduled|Calendar|DaybookBackupCLI|ConcurrentEvent|ReceiptAtomic'
+go test -count=1 -timeout=180s ./...
+go vet ./...
+go test -race -count=1 -timeout=180s ./backend/internal/tasks ./backend/internal/calendar ./backend -run 'TimeBlock|Unscheduled|Calendar|ConcurrentEvent|ReceiptAtomic'
+$tests = Get-ChildItem tools/almanac.test.mjs,tools/holidays.test.mjs,tools/countdown-*.test.mjs,tools/calendar-*.test.mjs,tools/tasks-*.test.mjs,tools/task-time-block.test.mjs
+node --test @tests
+node tools/calendar-workspace-smoke.cjs "$out/app.exe" "--shots=$out/app-shots" --tasks
+node tools/calendar-workspace-smoke.cjs "$out/api.exe" "$out/ui.exe" "--shots=$out/split-shots" --tasks
+node tools/smoke.cjs "$out/app.exe"
+~~~
+
+将两条日历命令的 `--tasks` 分别换成 `--interactions` 和空参数再跑。首次联动测试直接点击待办的悬停按钮超时，改为先悬停再点击，未使用强制点击。后续补了窄列标题、服务器 Local 定位及无日期撤销的检查，复跑两种部署。截图在本轮工作区外 `calendar/phase4/verified` 和其 `split` 子目录中。全站脚本在最终窄列和撤销入口调整前跑过。双部署日历专项在外壳版本调整前跑过，调整后另验外壳升级并复跑 Go 和 Node。未验证实体手机、真实远程网络、安装包、生产数据或大规模压力。
+
 ## Phase 3 实际执行
 
 基于当前未提交工作区，使用临时构建、独立数据目录和随机回环端口。单程序、分离版均使用真实 Go 服务、SQLite 和 Playwright Edge 浏览器。日程通过正式接口建立，故障测试仅控制请求送达顺序和回执返回时机。未连接用户库。
@@ -123,7 +154,7 @@ go test -count=1 -timeout=60s ./backend/internal/ical -run '^(TestWrite|TestText
 | P1 | `backend/internal/storage/calendar_test.go`、`backend/internal/calendar/service_test.go`、`backend/calendar_range_test.go` | 空库、历史 v7/8/9、重复启动、异常版本、故障回滚、旧数据逐项回读、停服备份恢复和外键检查。日历创建/编辑/默认保护/归档恢复，事件创建编辑复制删除、全天和跨天、相邻边界不误命中。两客户端 409、同号重试和同号异体。共享越权失败，同 ID 不串源 |
 | P2 | `tools/calendar-range.test.mjs`、`tools/calendar-layout.test.mjs`、`tools/calendar-workspace-smoke.cjs` | 六类视图和三/四日共用，前后周期、今天、闰月月末、年份边界、密集条目展开、图层、长标题、键盘、深链刷新与返回。年接口不含正文。延迟旧响应、连翻、离开与并发刷新不污染新 DOM |
 | P3 | `backend/internal/calendar/exceptions_test.go`、`backend/calendar_preview_test.go`、`tools/calendar-interactions.cjs` | 月末、闰日、跨年、间隔、指定星期、次数/截止、23/25 小时日、回拨歧义、跨区显示、跨午夜分段。例外从窗口外移入和反向移出、取消、系列拆分及失败回滚。拖建、改期、拉伸、跨列、滚动、取消、冲突仍可保存。核对真实回读及 POST 次数 |
-| P4 | `backend/internal/tasks/time_blocks_test.go`、`tools/calendar-task-smoke.cjs` | 有截止无块仍在待安排。清单/搜索/优先级可筛。两工作区设置、缩放、取消同一执行块，原 due、records、提醒和状态未变。重放、旧版本、跨实例、撤销边界、子任务、完成与恢复、虚拟项禁写和后继去重。备份 CLI 接受 v10 且拒绝更新未知版 |
+| P4 | `backend/internal/tasks/time_blocks_test.go`、`backend/calendar_tasks_test.go`、`tools/calendar-tasks.cjs`（`--tasks`） | 有截止无块仍在待安排。清单/搜索/优先级可筛。两工作区设置、缩放、取消同一执行块，原 due、records、提醒和状态未变。重放、旧版本、跨实例、撤销边界、子任务、完成与恢复、虚拟项禁写和后继去重。备份 CLI 接受 v10 且拒绝更新未知版 |
 | P5 | `backend/calendar_activity_test.go`、`tools/calendar-activity-smoke.cjs` | 个人时区昨日、未来计划、跨周目标、暂停跳过、关联健康只写一次、离线待同步及重放。饮水聚合、体重最后一笔、用药和无起点运动不虚构时段。专注跨午夜/暂停/丢弃与 insights 一致，日历 GET 不结算。倒数日对照 Go/JS，含农历、工作日、跨月、归档与里程碑 |
 | P6 | `backend/calendar_sources_test.go`、`tools/calendar-relations-smoke.cjs` | 关闭层无查询、无敏感字段，Ready=false 不迁移，账本独立跨日。重复 GET 不改计划、交易、分录、运行记录。验证会议备忘录与文档关联、创建任务、草稿离开、版本冲突无覆盖请求、换库/回收站失效及解除无级联 |
 | P7 | `backend/internal/{reminders/calendar,ical/events,calendar/analysis}_test.go`、`tools/calendar-exchange-smoke.cjs` | 多渠道、多提前量、全天、例外、改期、重启去重、授权撤销、失败退避、过期和无渠道。旧订阅内容不扩张，新凭据隔离、撤销和隐私。ICS 往返、重复文件、未知规则、孤立例外、预览无写和确认回滚。搜索定位、分页、相邻时段、并集、冲突与空档口径 |

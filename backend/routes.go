@@ -31,6 +31,7 @@ type App struct {
 	db          *sql.DB
 	local       bool
 	assistant   *assistant.Service
+	calendarAI  *calendarAIState
 	knowledgeAI knowledge.AIService
 	reminders   *reminders.Service
 }
@@ -39,6 +40,7 @@ func newApp(db *sql.DB, local bool) *App {
 	a := &App{db: db, local: local}
 	if local {
 		a.assistant = &assistant.Service{DB: db}
+		a.calendarAI = &calendarAIState{clock: time.Now}
 		a.reminders = reminders.New(db)
 	}
 	return a

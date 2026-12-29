@@ -14,6 +14,7 @@ import { habitDetail } from './habit-detail.js'
 import { taskDetail } from './task-detail.js'
 import { createTimeBlock, blockFromWall, blockDay } from '../tasks/time-block.js'
 import { exchange } from './exchange.js'
+import { calendarAssistant } from './assistant.js'
 import { reminders } from './reminders.js'
 import { searchCalendar, analyzeCalendar } from './planning.js'
 import { calendarEditor } from './editor.js'
@@ -402,10 +403,11 @@ export function mountCalendar(view, path) {
     if (cwMode) return move(cwMode,cwDate)
     if (cw==='note' && !busy()) return content.compose(m.day)
     if (cw==='focus' && !busy()) return focus()
-    if (['search','analysis','exchange'].includes(cw)) {
+    if (['search','analysis','exchange','ai'].includes(cw)) {
       if (pending || !m.prefs.defaultCalendarId) return toast('请等日历读取完成')
       if (overlay) dismiss()
       if (cw==='analysis') return analyzeCalendar(sources,m,get)
+      if (cw==='ai') return calendarAssistant(sources,m,get,()=>{ queue.refresh(); refresh() })
       if (cw==='exchange') return m.prefs.canManage && exchange(sources,m,refresh)
       return searchCalendar(sources,m,async ({day,key})=>{
         if (!validDay(day)) return

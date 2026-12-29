@@ -126,46 +126,56 @@ func mutate(db *sql.DB, op string, id int64, m mutation) (result, error) {
 		return result{}, err
 	}
 	return transaction(db, func(tx *sql.Tx) (result, error) {
-		if m.Instance != "" {
-			if err := checkInstance(tx, m.Instance); err != nil {
-				return result{}, err
-			}
-		}
-		if m.RequestID == "" {
-			return applyMutation(tx, op, id, m)
-		}
-		encoded, err := json.Marshal([]any{op, id, m})
-		if err != nil {
-			return result{}, err
-		}
-		sum := sha256.Sum256(encoded)
-		var fingerprint []byte
-		var target, version int64
-		err = tx.QueryRow("SELECT fingerprint,result_id,result_version FROM task_requests WHERE request_id=?", m.RequestID).Scan(&fingerprint, &target, &version)
-		if err == nil {
-			if !bytes.Equal(fingerprint, sum[:]) {
-				return result{}, ErrConflict
-			}
-			out, err := replay(tx, op, target, version)
-			if err == nil && (op == "item" || op == "delete") {
-				out.undoToken, err = replayToken(tx, m.RequestID)
-			}
-			return out, err
-		}
-		if !errors.Is(err, sql.ErrNoRows) {
-			return result{}, err
-		}
-		out, err := applyMutation(tx, op, id, m)
-		if err != nil {
-			return result{}, err
-		}
-		target, version = out.task.ID, out.task.Version
-		if op == "lists" {
-			target = out.list.ID
-		}
-		_, err = tx.Exec("INSERT INTO task_requests(request_id,fingerprint,result_id,result_version) VALUES(?,?,?,?)", m.RequestID, sum[:], target, version)
-		return out, err
+		return mutateTx(tx, op, id, m, nil)
 	})
+}
+
+// 调用者先校验命令。额外的首次写入约束放在回执查询之后，避免拒绝已成功的重试。
+func mutateTx(tx *sql.Tx, op string, id int64, m mutation, before func() error) (result, error) {
+	if m.Instance != "" {
+		if err := checkInstance(tx, m.Instance); err != nil {
+			return result{}, err
+		}
+	}
+	if m.RequestID == "" {
+		return applyMutation(tx, op, id, m)
+	}
+	encoded, err := json.Marshal([]any{op, id, m})
+	if err != nil {
+		return result{}, err
+	}
+	sum := sha256.Sum256(encoded)
+	var fingerprint []byte
+	var target, version int64
+	err = tx.QueryRow("SELECT fingerprint,result_id,result_version FROM task_requests WHERE request_id=?", m.RequestID).Scan(&fingerprint, &target, &version)
+	if err == nil {
+		if !bytes.Equal(fingerprint, sum[:]) {
+			return result{}, ErrConflict
+		}
+		out, err := replay(tx, op, target, version)
+		if err == nil && (op == "item" || op == "delete") {
+			out.undoToken, err = replayToken(tx, m.RequestID)
+		}
+		return out, err
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return result{}, err
+	}
+	if before != nil {
+		if err = before(); err != nil {
+			return result{}, err
+		}
+	}
+	out, err := applyMutation(tx, op, id, m)
+	if err != nil {
+		return result{}, err
+	}
+	target, version = out.task.ID, out.task.Version
+	if op == "lists" {
+		target = out.list.ID
+	}
+	_, err = tx.Exec("INSERT INTO task_requests(request_id,fingerprint,result_id,result_version) VALUES(?,?,?,?)", m.RequestID, sum[:], target, version)
+	return out, err
 }
 
 func replay(tx *sql.Tx, op string, id, version int64) (result, error) {

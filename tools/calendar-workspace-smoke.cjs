@@ -319,6 +319,7 @@ async function main(){
   const browser=await chromium.launch({channel:'msedge',headless:true})
   try {
     if (process.argv.includes('--mobile')) await require('./calendar-mobile.cjs')(browser,url,shots)
+    else if (process.argv.includes('--ai')) await require('./calendar-ai-smoke.cjs')(browser,url,shots)
     else if (process.argv.includes('--planning')) await require('./calendar-planning.cjs')(browser,url,shots)
     else if (process.argv.includes('--exchange')) await require('./calendar-exchange.cjs')(browser,url,shots)
     else if (process.argv.includes('--reminders')) await require('./calendar-reminders.cjs')(browser,url,shots)

@@ -17,14 +17,16 @@ type TimeBlock struct {
 	Timezone string `json:"timezone"`
 }
 
+// 0 是合法的 Unix 秒，不能与缺失端点混淆。
+type blockInput struct {
+	StartAt  *int64 `json:"startAt"`
+	EndAt    *int64 `json:"endAt"`
+	Timezone string `json:"timezone"`
+}
+
 type blockChange struct {
-	Action string `json:"action"`
-	// 0 是合法的 Unix 秒，不能与缺失端点混淆。
-	TimeBlock *struct {
-		StartAt  *int64 `json:"startAt"`
-		EndAt    *int64 `json:"endAt"`
-		Timezone string `json:"timezone"`
-	} `json:"timeBlock,omitempty"`
+	Action    string      `json:"action"`
+	TimeBlock *blockInput `json:"timeBlock,omitempty"`
 }
 
 func (b blockChange) validate() error {

@@ -3,15 +3,17 @@ package tasks
 import (
 	"context"
 	"database/sql"
+	"slices"
 	"time"
 )
 
 // CalendarHabit 只投影当前目标，不带说明、历史、备注或健康测量明细。
 type CalendarHabit struct {
-	Today  string           `json:"today"`
-	DayEnd int64            `json:"dayEnd"`
-	Day    calendarHabitDay `json:"day"`
-	Link   *calendarLink    `json:"link,omitempty"`
+	ReminderTimes []string         `json:"-"`
+	Today         string           `json:"today"`
+	DayEnd        int64            `json:"dayEnd"`
+	Day           calendarHabitDay `json:"day"`
+	Link          *calendarLink    `json:"link,omitempty"`
 }
 
 type calendarHabitDay struct {
@@ -53,11 +55,22 @@ type CalendarHabitSnapshot struct {
 	links              map[int64]*calendarLink
 	from, until, today string
 	dayEnd             int64
+	forPlan            bool
 }
 
 // 只取与窗口相交的完整周。计算周进度时使用个人今天截断，日期标签不随显示时区偏移。
 func ReadCalendarHabits(ctx context.Context, tx *sql.Tx, from, until string, now time.Time) (CalendarHabitSnapshot, error) {
-	s := CalendarHabitSnapshot{from: from, until: until, today: habitISO(now)}
+	return readCalendarHabits(ctx, tx, from, until, now, false)
+}
+
+// ReadCalendarHabitPlan 只为本机推荐排程附加提醒时刻，不读取健康关联详情。
+// now 及返回的星期、日期、时刻都以习惯个人时区为准。
+func ReadCalendarHabitPlan(ctx context.Context, tx *sql.Tx, from, until string, now time.Time) (CalendarHabitSnapshot, error) {
+	return readCalendarHabits(ctx, tx, from, until, now, true)
+}
+
+func readCalendarHabits(ctx context.Context, tx *sql.Tx, from, until string, now time.Time, reminders bool) (CalendarHabitSnapshot, error) {
+	s := CalendarHabitSnapshot{from: from, until: until, today: habitISO(now), forPlan: reminders}
 	if !ValidDate(from) || !validUntil(until) || from >= until {
 		return s, ErrInvalid
 	}
@@ -69,8 +82,8 @@ func ReadCalendarHabits(ctx context.Context, tx *sql.Tx, from, until string, now
 	if err = ctx.Err(); err != nil {
 		return s, err
 	}
-	s.list, err = readHabitData(tx, 0, habitRead{today: s.today, periods: []habitEntryRange{week}})
-	if err != nil || len(s.list) == 0 || s.today < from || s.today >= until {
+	s.list, err = readHabitData(tx, 0, habitRead{today: s.today, periods: []habitEntryRange{week}, calendarReminders: reminders})
+	if err != nil || reminders || len(s.list) == 0 || s.today < from || s.today >= until {
 		return s, err
 	}
 	period, err := Days(now, now.Location(), 0, 1)
@@ -137,6 +150,27 @@ func (s CalendarHabitSnapshot) day(h *habit, date string) (CalendarHabit, bool) 
 	}}
 	if date == s.today {
 		c.DayEnd, c.Link = s.dayEnd, s.links[h.ID]
+	}
+	if s.forPlan {
+		if d.Done || d.PeriodDone {
+			return c, false
+		}
+		day := habitDate(date)
+		// future 不回显进度，但本周已达标的周目标无需继续留出提醒时间。
+		if d.Goal.Kind == "weekly" {
+			progress, recorded := h.weeks[habitISO(habitMonday(day))]
+			if d.Goal.met(progress, recorded) {
+				return c, false
+			}
+		}
+		for _, r := range h.Reminders {
+			if len(r.Weekdays) > 0 && !slices.Contains(r.Weekdays, habitWeekday(day)) {
+				continue
+			}
+			if !slices.Contains(c.ReminderTimes, r.Time) {
+				c.ReminderTimes = append(c.ReminderTimes, r.Time)
+			}
+		}
 	}
 	return c, true
 }

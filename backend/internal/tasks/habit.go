@@ -221,12 +221,13 @@ func habitMonday(d time.Time) time.Time { return d.AddDate(0, 0, 1-habitWeekday(
 type habitEntryRange struct{ first, last string }
 
 type habitRead struct {
-	planIDs     []int64 // 联动写入只批量读取指定习惯的配置，包括待恢复的习惯。
-	periods     []habitEntryRange
-	today       string // 周累计截止日。完整历史保留跨区后暂时晚于今天的打卡。
-	compactDate string // 非空时只读取列表所需周及选中项的完整历史。
-	detailID    int64
-	entryDate   string // 写入前仅需单日打卡。
+	calendarReminders bool    // 仅在本地排程时附带提醒时刻，仍省略说明和打卡备注。
+	planIDs           []int64 // 联动写入只批量读取指定习惯的配置，包括待恢复的习惯。
+	periods           []habitEntryRange
+	today             string // 周累计截止日。完整历史保留跨区后暂时晚于今天的打卡。
+	compactDate       string // 非空时只读取列表所需周及选中项的完整历史。
+	detailID          int64
+	entryDate         string // 写入前仅需单日打卡。
 }
 
 // 提供互不重叠的日期段时只读复盘所需字段，避免带出习惯正文和打卡备注。
@@ -263,6 +264,10 @@ func readHabitData(tx *sql.Tx, id int64, opt habitRead) ([]*habit, error) {
 	body, reminders := "r.body", "h.reminders"
 	if len(opt.periods) > 0 || len(opt.planIDs) > 0 {
 		body, reminders = "''", "'[]'"
+		if opt.calendarReminders {
+			// 与 DispatchHabitAlerts 一致，旧版单次时刻无星期限制。
+			reminders = `CASE WHEN r.remind=1 AND r.time!='' THEN json_insert(h.reminders,'$[#]',json_object('time',r.time)) ELSE h.reminders END`
+		}
 	} else if opt.compactDate != "" {
 		body = "CASE WHEN h.record_id=?1 THEN r.body ELSE '' END"
 		reminders = "CASE WHEN h.record_id=?1 THEN h.reminders ELSE '[]' END"

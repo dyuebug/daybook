@@ -126,6 +126,24 @@ func Instance(tx *sql.Tx, expected string) (string, error) {
 // Write 以原始命令的类型化 JSON 为指纹，重试先查回执，再考虑当前业务版本。
 func Write(ctx context.Context, db *sql.DB, local bool, op string, raw []byte) (Receipt, error) {
 	var out Receipt
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return out, err
+	}
+	defer tx.Rollback()
+	out, err = WriteTx(ctx, tx, local, op, raw)
+	if err != nil {
+		return Receipt{}, err
+	}
+	if err = tx.Commit(); err != nil {
+		return Receipt{}, err
+	}
+	return out, nil
+}
+
+// WriteTx 供需要在同一快照复核冲突的调用方使用。请求回执、版本和提醒仍走相同路径。
+func WriteTx(ctx context.Context, tx *sql.Tx, local bool, op string, raw []byte) (Receipt, error) {
+	var out Receipt
 	m, err := parseCommand(ctx, local, op, raw)
 	if err != nil {
 		return out, err
@@ -136,11 +154,6 @@ func Write(ctx context.Context, db *sql.DB, local bool, op string, raw []byte) (
 		return out, err
 	}
 	fingerprint := fmt.Sprintf("%x", sha256.Sum256(data))
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return out, err
-	}
-	defer tx.Rollback()
 	if _, err = Instance(tx, c.Instance); err != nil {
 		return out, err
 	}
@@ -181,9 +194,6 @@ func Write(ctx context.Context, db *sql.DB, local bool, op string, raw []byte) (
 	_, err = tx.Exec(`INSERT INTO calendar_requests(instance,request_id,operation,fingerprint,result_id,result_version,receipt,created_at)
  VALUES(?,?,?,?,?,?,?,?)`, c.Instance, c.RequestID, op, fingerprint, id, out.Version, string(receipt), now)
 	if err != nil {
-		return Receipt{}, err
-	}
-	if err = tx.Commit(); err != nil {
 		return Receipt{}, err
 	}
 	return out, nil

@@ -21,6 +21,10 @@ import (
 func (a *App) calendarHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	path := strings.TrimPrefix(r.URL.Path, "/api/calendar/")
+	if strings.HasPrefix(path, "ai/") {
+		a.serveCalendarAI(w, r, path)
+		return
+	}
 	if strings.HasPrefix(path, "ics/") {
 		a.calendarICS(w, r, path)
 		return

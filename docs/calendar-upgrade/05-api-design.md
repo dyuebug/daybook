@@ -232,13 +232,13 @@ GET 可附 `instance` 核对原库，拒绝未知或重复参数。POST 使用 a
 
 成功回执示例为 `{"instance":"example-instance","id":"7","version":4,"replayed":false,"refreshRequired":false}`。解除调用 `POST /api/calendar/relations/unlink`，改用当前日程 version、目标版本和新请求号。重复实例用原始起始日期。知识库改用 kind=knowledge、知识库实例、文档字符串编号和 revision。失效知识库项仅返回 kind、当前 targetInstance、unavailable=true 和 relationRef，解除改传 relationRef 并省略 targetId、targetVersion。进程重启或日程变更后重新取得失效引用。写入响应丢失时原包重发，禁止换号自动重建原件。
 
-## 后续设计，未注册
+## 扩展接口与实现范围
 
 | 候选接口 | 输入与结果 | 权限与阶段 |
 |---|---|---|
 | POST `/api/calendar/search`、GET `/api/calendar/analysis` | 范围筛选、稳定游标或日/周统计与完整性。关键词放请求体，搜索无写入 | P7 已实现。仅显式来源，知识库须通过实例校验，金额和正文不参与匹配 |
 | POST `/api/calendar/ics/{preview,confirm,export}`、`/api/calendar/feeds/{create,revoke}` | 文件预览、选择导入、按日历导出或撤销。export 返回 text/calendar，使用现有认证头的专用下载封装 | 仅本机的三个 ics 接口已实现。feeds 与独立发布未实施 |
-| POST `/api/calendar/ai/{preview,confirm}` | 输入意图和必要时间上下文，预览结构化草稿。确认核对草稿、当前版本、模型配置和冲突后派发正式命令 | P9 仅本机，无直接模型写入口 |
+| GET `/api/calendar/ai/model`、POST `/api/calendar/ai/{preview,confirm}` | 读取本机目标、解析或重新校验、确认选择项 | P9 已实现。配置、草稿和业务版本复核见[使用与验收](12-ai-calendar.md) |
 
 扩展来源须先按原域权限、可见性和就绪状态裁剪。键保留来源和角色，例如 task:42:deadline 与 task:42:block。日期点不补造结束时刻，timeKind 区分 planned、deadline、actual、target、business、preview。知识库保留自己的 scope 和独立请求。搜索游标应绑定条件及实例，正文、敏感金额和健康明细不得进入未授权摘要。例外、拆分与回执已原子提交。后续关联变化需纳入同一事务边界。旧业务写入仍走各自服务。
 
@@ -281,3 +281,15 @@ GET 可附 `instance` 核对原库，拒绝未知或重复参数。POST 使用 a
 返回 `{digest,rows:[{uid,title,date,timing,keys,status,reason?}]}`。status 为 new、duplicate、conflict 或 unsupported。`POST ics/confirm` 向原样请求体加入 `{"digest":"预览返回值","requestId":"ics-2028-1","selected":["review-2028"]}` 的三个字段。确认时重新比较目标日历版本、摘要、所选完整系列与 UID，全部成功才提交，返回 `{digest,imported,replayed?}`。
 
 `POST ics/export` 提交 `{"instance":"INSTANCE","calendarIds":["1"],"location":false,"description":false}`，返回 text/calendar，最多 100 个活动日历，默认不含地点、描述、提醒与关联内容。文件上限、规则和拒绝条件见 [验收报告](11-acceptance.md)。原订阅令牌与路由不变。
+
+## Phase 9 本机智能日历
+
+沿用同源、`X-Daybook: 1` 和库实例校验。共享入口即使已配对也返回 403。模型和预览都不缓存到浏览器离线队列。下面的实例、令牌和编号是接口示例，实际调用取自响应。
+
+1. `GET /api/calendar/ai/model?instance=example-instance&zone=Asia%2FShanghai` 返回 `instance`、`model`（提供者、模型、主机和版本）、`modelToken`、`zone`、`taskZone`。仅读取配置，不调用模型。仅日历偏好为 Local 时接受客户端明确时区作为本次显示区。
+2. `POST /api/calendar/ai/preview` 发送 `{"instance":"example-instance","modelToken":"目标令牌","text":"每周一九点开例会，共四次"}`。只在这一步向已核对的模型发送文本。
+3. 本机修改复用 preview，发送 `{"instance":"example-instance","token":"预览令牌","intent":{"kind":"event","title":"例会","date":"2027-01-04","time":"10:00","duration":45,"frequency":"weekly","weekdays":[1],"count":4}}`。要求原意图类型，重算成功后旧预览不能再提交。
+4. 预览公共字段为 `instance/model/zone/taskZone/token/expiresAt/intent/notes/lines/rows`。`notes` 展示假设，`lines` 为只读结果，`rows` 仅为可选业务变更，形如 `[{"id":"1","title":"例会","detail":"…","conflicts":[]}]`。行号只在这一份预览内有效。任务目标、版本、业务命令和配置指纹仅保留在服务端。
+5. `POST /api/calendar/ai/confirm` 发送 `{"instance":"example-instance","token":"最新预览令牌","confirmed":true,"selected":["1"]}`。成功返回 `{"instance":"example-instance","ids":["42"],"replayed":false}`。相同选择原包重试返回同一组结果及 `replayed:true`。服务端以票据和行号生成独立领域 requestId。确认不接受正文、模型指令或业务 ID。
+
+非法输入或无可用模型返回 400，无法可靠解析返回 422，版本变化、过期、新冲突或改变已确认选择返回 409。上游错误使用 modelapi 的脱敏状态。预览和模型票据在进程内各限 15 分钟，总计最多 128 项。过期、重启或被淘汰后不重建旧命令，先核实原业务记录。未收到确认回执时，在当前有效会话使用原包重试。

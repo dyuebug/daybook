@@ -1,0 +1,20 @@
+#cw-source:has(.cw-ai) { width:min(540px,calc(100vw - 24px)); }
+#cw-source .cw-ai summary { cursor:pointer; color:var(--green); padding:8px 0; }
+#cw-source .cw-ai textarea { width:100%; min-width:0; resize:vertical; }
+#cw-source .cw-ai :is(input,textarea,button,select) { scroll-margin-block:24px; }
+#cw-source .cw-ai .ct-plan { list-style:none; margin:10px 0; }
+#cw-source .cw-ai .cw-ai-row, #cw-source .cw-ai label.toggle {
+  display:flex;
+  gap:10px;
+  align-items:center;
+  margin:0;
+  padding:12px 0;
+}
+#cw-source .cw-ai .cw-ai-row { border-bottom:1px solid var(--line); align-items:start; }
+#cw-source .cw-ai-row small { display:block; margin-top:4px; }
+#cw-source .cw-ai [type=checkbox] { width:18px; height:18px; margin:3px 0; flex:none; }
+#cw-source .cw-ai ul:not(.ct-plan) { margin:6px 0; padding-inline-start:20px; font-size:14px; }
+#cw-source .cw-ai-lines li + li { margin-top:6px; }
+#cw-source .cw-ai .cwe-week:not([hidden]) { display:flex; gap:4px; flex-wrap:wrap; }
+#cw-source .cw-ai .cwe-week label { margin:0; justify-items:center; flex:1; min-width:28px; cursor:pointer; }
+#cw-source .cw-ai-edit { border-bottom:1px solid var(--line); margin:6px 0; }

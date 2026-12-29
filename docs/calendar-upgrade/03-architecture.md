@@ -48,7 +48,7 @@ POST preview 只读验证目标和例外映射，取候选后在事务外展开�
 | P6 | `backend/internal/records/http.go`、`backend/internal/knowledge/http.go` 与 daily.go、`frontend/pages/ledger/ledger.js`、`frontend/app/main.js` 复用 note 编辑入口 | `backend/internal/finance/calendar.go`、`backend/internal/records/calendar_notes.go`、`004_calendar_relations.sql`、`frontend/pages/calendar/relations.js` |
 | P7 | `backend/internal/reminders/scheduler.go`、`backend/routes.go`、`frontend/pages/settings/channels.js`，保留旧 feed 行为 | `backend/internal/reminders/calendar.go`、`backend/internal/ical/{events,import}.go`、`backend/internal/calendar/{reminders,analysis}.go`、`005_calendar_delivery.sql`、`frontend/pages/calendar/{search,review,exchange}.js` |
 | P8 | `frontend/pages/calendar/calendar.css`、`frontend/app/responsive.css`、`tools/{smoke,ledger-smoke,countdown-smoke}.cjs`，检查分离反代与 embed | `frontend/pages/calendar/mobile.js`、`tools/calendar-mobile-smoke.cjs` |
-| P9 | `backend/routes.go` 本机模型注入，评估 `internal/httpserver/server.go:23` 的长请求路由。复用 assistant 能力 | `backend/internal/assistant/calendar_draft.go`、`frontend/pages/calendar/assistant.js`、`tools/calendar-ai-smoke.cjs` |
+| P9 | `backend/routes.go` 仅本机持有短期预览。复用 assistant 配置和 modelapi，模型时限最多 25 秒，HTTP 操作最多 35 秒 | `backend/calendar_ai*.go`、`backend/internal/{assistant,tasks}/calendar_ai*.go`、`frontend/pages/calendar/assistant.js`、`tools/calendar-ai-smoke.cjs` |
 
 SQL 简写均在 `backend/internal/storage/migrations/`。每阶段同步增加同包 *_test.go、tools 单测与浏览器断言，见[验证计划](08-test-plan.md)。`shared/state.js` 保留 meta 和旧状态，不扩展 s.rows 为多域容器。`shared/api.js` 已接受 signal，优先包装复用。`app/dialog.js`、`shared/forms.js`、`shared/ui.js` 先复用，只有通用契约确需变动才改。首页、统计、旧订阅、知识库正文编辑、健康离线存储与通知发送器不做大规模重构。
 

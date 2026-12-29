@@ -159,7 +159,7 @@ go test -count=1 -timeout=60s ./backend/internal/ical -run '^(TestWrite|TestText
 | P6 | `backend/calendar_sources_test.go`、`tools/calendar-relations-smoke.cjs` | 关闭层无查询、无敏感字段，Ready=false 不迁移，账本独立跨日。重复 GET 不改计划、交易、分录、运行记录。验证会议备忘录与文档关联、创建任务、草稿离开、版本冲突无覆盖请求、换库/回收站失效及解除无级联 |
 | P7 | `backend/internal/{reminders/calendar,ical/events,calendar/analysis}_test.go`、`tools/calendar-exchange-smoke.cjs` | 多渠道、多提前量、全天、例外、改期、重启去重、授权撤销、失败退避、过期和无渠道。旧订阅内容不扩张，新凭据隔离、撤销和隐私。ICS 往返、重复文件、未知规则、孤立例外、预览无写和确认回滚。搜索定位、分页、相邻时段、并集、冲突与空档口径 |
 | P8 | `tools/calendar-mobile-smoke.cjs` 及原完整回归 | 桌面/手机尺寸、横竖、触摸与滚动、长按、键盘、焦点、安全区、返回、未保存离开、网络中断、请求取消、实例切换。单程序及分离版分别验证本机、HTTPS 配对/撤销和订阅。真机不可用时单列未验 |
-| P9 | `backend/internal/assistant/calendar_draft_test.go`、`tools/calendar-ai-smoke.cjs` | 固定当前日期验证需求中的六类意图。mock 捕获最小模型请求，禁发未授权字段。错误 JSON、歧义、重配、取消、跨实例、越权、过期预览均无写入。确认只执行选择项，重复确认无重复行，无模型基础流程通过。再跑完整回归 |
+| P9 | `backend/calendar_ai_test.go`、`backend/internal/{assistant,tasks}/calendar_ai_test.go`、`tools/calendar-ai-smoke.cjs` | 固定时钟、模拟两种协议、十项能力、最小发送范围、错误/取消/重配、草稿替换与过期、并发确认、选择、冲突、任务版本、个人偏好、习惯、DST、无模型手动日历和两个入口，见[实测](12-ai-calendar.md) |
 
 ## 失败路径与性能记录
 

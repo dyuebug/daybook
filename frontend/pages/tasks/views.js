@@ -30,6 +30,7 @@ export const workspace = `
   <nav id="task-nav" aria-label="任务导航" tabindex="-1">
     <div class="tk-brand">待办管理${button('task-nav-close','x','关闭清单导航')}</div>
     <button id="task-global-search">${icon('search',17)}搜索任务</button>
+    <button id="task-template-library" class="te-link" aria-haspopup="dialog">${icon('copy',17)}<span>任务与清单模板</span></button>
     <button id="task-calendar" data-view="calendar">${icon('calendar-days',17)}<span>任务日历</span></button>
     <button data-act="go:focus" class="te-link">${icon('timer',17)}<span>番茄专注</span></button>
     <button data-act="go:habit" class="te-link">${icon('target',17)}<span>习惯打卡</span></button>
@@ -176,7 +177,7 @@ export function menu(t, movement, handle, canSelect, archivedList, hasUnfinished
     complete + select + moves + action('archive','library','归档任务') + action('delete','trash-2','移入回收站')
 }
 
-function stamp(value,zone) {
+export function stamp(value,zone) {
   if (!value) return '未知'
   const date = new Date(value*1000)
   try { return date.toLocaleString('zh-CN',{timeZone:zone === 'Local' ? undefined : zone,hour12:false}) }
@@ -220,6 +221,8 @@ export function detail(t, lists) {
       <div id="task-properties"></div>
       <div id="task-children" role="group" aria-label="子任务"></div>
       ${line('circle-check','状态', `<select name="status" aria-label="任务状态">${options([['todo','待处理'],['doing','进行中'],['done','已完成']])}</select>`)}
+      ${line('link-2','依赖',`<button type="button" class="tk-schedule-open" id="task-relations" aria-haspopup="dialog"><span>前置与后置</span>${icon('chevron-right',14)}</button>`)}
+      ${line('copy','模板',`<button type="button" class="tk-schedule-open" id="task-templates" aria-haspopup="dialog"><span>保存模板或复制结构</span>${icon('chevron-right',14)}</button>`)}
       ${line('flag','优先级', `<select name="priority" aria-label="优先级">${priorityOptions}</select>`)}
       ${line('list','清单', `<select name="listId" aria-label="所属清单">${listsHTML(lists)}</select>`)}
       <hr>
@@ -227,7 +230,11 @@ export function detail(t, lists) {
       ${dateLine('start','开始')}
       ${dateLine('due','截止')}
       ${line('calendar-clock','计划执行',`<button type="button" class="tk-schedule-open" data-task-block aria-haspopup="dialog"><span></span>${icon('chevron-down',14)}</button>`)}
-      <button type="button" data-task-global>${icon('calendar-days',15)}在全局日历中查看</button>
+      <div class="tk-execution" role="group" aria-label="执行时段"></div>
+      <div class="tk-detail-actions">
+        <button type="button" data-segment="add" aria-haspopup="dialog" hidden>${icon('plus',15)}添加执行段</button>
+        <button type="button" data-task-global>${icon('calendar-days',15)}在全局日历中查看</button>
+      </div>
       ${line('repeat-2','重复',`<button type="button" class="tk-schedule-open" id="task-repeat" aria-label="重复规则" aria-haspopup="dialog"><span>不重复</span>${icon('chevron-down',14)}</button>`)}
       ${line('bell','站内提醒',`<button type="button" class="tk-schedule-open" id="task-alerts" aria-label="管理站内提醒" aria-haspopup="dialog"><span>添加提醒</span>${icon('chevron-down',14)}</button>`)}
       ${line('bell','渠道提醒','<label class="tk-hit"><input type="checkbox" name="remind" aria-label="到时提醒"></label>')}
@@ -235,6 +242,10 @@ export function detail(t, lists) {
       ${line('timer','预计耗时','<div class="tk-duration"><input name="estimateMinutes" aria-label="预计耗时（分钟）" aria-describedby="task-estimate-error" type="number" min="0" step="1" inputmode="numeric"> 分钟</div>')}
       <small id="task-estimate-error" role="alert" hidden>请输入非负整数分钟，无效输入不会保存</small>
       ${line('timer','累计专注',`<button type="button" id="task-focus" data-act="go:focus/${t.id}" title="关联此任务开始专注"><span>读取中…</span>去专注${icon('chevron-right',14)}</button>`)}
+      <div class="tk-detail-actions">
+        <button type="button" data-execution="activity" aria-haspopup="dialog">${icon('clock',15)}任务动态</button>
+        <button type="button" data-execution="documents" aria-haspopup="dialog">${icon('link-2',15)}关联文档</button>
+      </div>
       <div class="tk-stamps"></div>
     </fieldset></div>`
 }

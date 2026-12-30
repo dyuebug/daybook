@@ -33,13 +33,14 @@ type edits struct {
 
 type mutation struct {
 	edits
-	RequestID string        `json:"requestId"`
-	Instance  string        `json:"instance"`
-	Version   int64         `json:"version"`
-	Name      *string       `json:"name"`
-	ParentID  *int64        `json:"parentId,omitempty"`
-	Repeat    *repeatChange `json:"repeatChange,omitempty"`
-	Block     *blockChange  `json:"blockChange,omitempty"`
+	RequestID string          `json:"requestId"`
+	Instance  string          `json:"instance"`
+	Version   int64           `json:"version"`
+	Name      *string         `json:"name"`
+	ParentID  *int64          `json:"parentId,omitempty"`
+	Repeat    *repeatChange   `json:"repeatChange,omitempty"`
+	Document  *documentChange `json:"documentChange,omitempty"`
+	Block     *blockChange    `json:"blockChange,omitempty"`
 }
 
 func (e edits) patch(s Schedule) Patch {
@@ -61,6 +62,9 @@ func (e edits) patch(s Schedule) Patch {
 var requestKey = regexp.MustCompile(`^[a-zA-Z0-9_.:-]{1,128}$`)
 
 func (m mutation) validate(op string, id int64) error {
+	if (op == "documents") != (m.Document != nil) || op == "documents" && (m.Instance == "" || m.RequestID == "" || id <= 0) {
+		return ErrInvalid
+	}
 	if (op == "time-block") != (m.Block != nil) || op == "time-block" && (m.RequestID == "" || m.Instance == "" || id <= 0) {
 		return ErrInvalid
 	}
@@ -249,6 +253,10 @@ func applyMutation(tx *sql.Tx, op string, id int64, m mutation) (result, error) 
 	}
 	if op == "repeat" {
 		changed, err := m.Repeat.apply(tx, current)
+		return result{task: changed}, err
+	}
+	if op == "documents" {
+		changed, err := m.Document.apply(tx, current)
 		return result{task: changed}, err
 	}
 	if op == "time-block" {

@@ -6,7 +6,7 @@ import { calendarKey, renderCalendar, spans } from './calendar-grid.js'
 import { createCalendarPlan } from './calendar-plan.js'
 import { atMinute, calendarGestures } from './calendar-gestures.js'
 import { advance, clampDay, clock, firstDay, lastDay, minute, period } from './calendar-time.js'
-import { blockDay, blockDrop, createTimeBlock } from './time-block.js'
+import { blockDay, blockDrop, createTimeBlock, selectBlock } from './time-block.js'
 import { clockZone } from '../calendar/layout.js'
 import { api } from '../../shared/api.js'
 
@@ -83,26 +83,26 @@ export function createCalendar(root,{store,signal,layer,toast,openDetail,changeS
   }
   done.checked = preference('calendarDone') === 'true'
 
-  const execution = createTimeBlock(root,{signal,layer,saved(task) {
+  const execution = createTimeBlock(root,{signal,layer,saved(task,block) {
     if (m.items.get(task.id)?.version > task.version) {
       store.refresh()
       return toast('任务已有更新，请核对最新执行安排')
     }
-    if (active() && task.timeBlock && clockZone(m.zone)) {
-      const target = blockDay(task.timeBlock,m.zone)
+    if (active() && block && clockZone(m.zone)) {
+      const target = blockDay(block,m.zone)
       if (target < days[0] || target > days.at(-1)) day = target
     }
     store.applySchedule(task)
-    toast(task.timeBlock ? '已保存执行时间' : '已取消执行安排，保留任务')
+    toast(block ? '已保存执行时间' : '已取消本段执行安排，保留任务')
   }})
-  function planExecution(t,target) {
+  function planExecution(t,target,add=false) {
     const current = m.items.get(t.id)
     if (!current || current.version!==t.version || current.status==='done') {
       store.refresh()
       return toast('任务已变化，请刷新后核对')
     }
     if (store.locked(t.id) || m.drafts.state(t.id).status!=='saved') return toast('请先保存任务详情')
-    const options = {instance:m.instance,day:day || m.today,zone:m.zone}
+    const options = {instance:m.instance,day:day || m.today,zone:m.zone,add}
     if (target) {
       // Local 不能由手机或电脑猜测。仅在用户确认的具名时区内保存。
       const known = clockZone(m.zone)
@@ -112,25 +112,27 @@ export function createCalendar(root,{store,signal,layer,toast,openDetail,changeS
       try { options.timeBlock = blockDrop(t,target,zone) }
       catch (err) { return toast(err.message) }
     }
-    execution.open(current,options)
+    execution.open(t,options)
   }
   let navigation = 0
-  async function fromDetail(global) {
+  async function fromDetail(global,blockId,add=false) {
     const action = ++navigation
     const id = m.selected
     if (!id || store.locked(id)) return
-    const t = await m.drafts.flush(id)
-    const valid = () => t && action===navigation && !signal.aborted && m.selected===id && m.items.get(id)?.version===t.version &&
+    const task = await m.drafts.flush(id)
+    const valid = () => task && action===navigation && !signal.aborted && m.selected===id && m.items.get(id)?.version===task.version &&
       m.drafts.state(id).status==='saved' && !store.locked(id)
     if (!valid()) return
-    if (!global) return planExecution(t)
+    const t = selectBlock(task,blockId)
+    if (!t) return toast('执行时段已变化，请重新读取任务')
+    if (!global) return planExecution(t,null,add)
     let date = t.dueDate || t.startDate || m.today
     if (t.timeBlock) {
       const prefs = await api('calendar/preferences?instance='+encodeURIComponent(m.instance),undefined,undefined,signal)
       if (!valid() || prefs.instance !== m.instance) return
       date = blockDay(t.timeBlock,prefs.timezone)
     }
-    location.hash = 'calendar/day/'+clampDay(date)+'/task/'+id
+    location.hash = 'calendar/day/'+clampDay(date)+'/task/'+id+(blockId ? '/block/'+blockId : '')
   }
 
   // 冲突按全部未完成任务判断，清单和标签筛选不会隐藏冲突。重叠由用户确认。

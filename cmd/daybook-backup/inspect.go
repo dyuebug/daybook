@@ -12,6 +12,7 @@ import (
 	"daybook/internal/agentschema"
 	"daybook/internal/calendarschema"
 	"daybook/internal/notificationschema"
+	"daybook/internal/taskschema"
 
 	_ "modernc.org/sqlite"
 )
@@ -51,14 +52,17 @@ func inspect(dir string) (inspection, error) {
         AND EXISTS(SELECT 1 FROM prefs WHERE key='tasks.instance' AND length(value)=32)
         AND EXISTS(SELECT 1 FROM prefs WHERE key='pair' AND value!='')
         FROM task_migrations`).Scan(&summary.Version, &valid)
-	if err != nil || !valid || summary.Version < 7 || summary.Version > 10 {
-		return summary, errors.New("仅支持任务数据库 v7 至 v10，请核对迁移序列、实例与配对配置")
+	if err != nil || !valid || summary.Version < 7 || summary.Version > 11 {
+		return summary, errors.New("仅支持任务数据库 v7 至 v11，请核对迁移序列、实例与配对配置")
 	}
 	// 拒绝版本号与执行块表不匹配的库，避免丢失旧清单未覆盖的计划时间。
 	if err = db.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='task_time_blocks' AND type='table')=(? >= 10)
 		AND (? < 10 OR EXISTS(SELECT 1 FROM pragma_index_list('task_time_blocks') WHERE name='task_blocks_time'))`,
 		summary.Version, summary.Version).Scan(&valid); err != nil || !valid {
 		return summary, errors.New("任务执行块结构与迁移版本不一致")
+	}
+	if err = taskschema.Check(db, summary.Version); err != nil {
+		return summary, err
 	}
 	summary.SummarySHA256, err = businessDigest(db, summary.Version)
 	return summary, err
@@ -146,6 +150,14 @@ func businessDigest(db *sql.DB, version int) (string, error) {
 	if version >= 10 {
 		queries = append(queries, `SELECT json_array(record_id,start_at,end_at,tzid,updated_at)
 		 FROM task_time_blocks ORDER BY record_id`)
+	}
+	if version >= 11 {
+		queries = append(queries,
+			`SELECT json_array(id,record_id,instance,document_id) FROM task_documents ORDER BY id`,
+			`SELECT json_array(block_id,record_id,start_at,end_at,tzid,updated_at) FROM task_segments ORDER BY block_id`,
+			`SELECT json_array(record_id,version,at,status,estimate,due_date,action) FROM task_activity ORDER BY record_id,version`,
+			`SELECT json_array(record_id,predecessor_id) FROM task_dependencies ORDER BY record_id,predecessor_id`,
+			`SELECT json_array(id,name,kind,content,created_at) FROM task_templates ORDER BY id`)
 	}
 	if calendarVersion >= 3 {
 		queries = append(queries, `SELECT json_array(session_id,event_id,original_key)

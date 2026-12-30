@@ -78,6 +78,10 @@ func readCalendarTasks(ctx context.Context, tx *sql.Tx, f calendarFilter) (calen
 				return nil, calendar.ErrLimit
 			}
 			item := taskCalendarItem(t, "block", t.ID)
+			item.BlockID = t.BlockID
+			if !t.IsPrimaryBlock() {
+				item.Key += ":" + strconv.FormatInt(t.BlockID, 10)
+			}
 			item.AllDay, item.TimeKind, item.Timezone = false, "planned", b.Timezone
 			start := time.Unix(b.StartAt, 0).In(w.Location)
 			item.Start, item.End = start.Format(time.RFC3339), time.Unix(b.EndAt, 0).In(w.Location).Format(time.RFC3339)

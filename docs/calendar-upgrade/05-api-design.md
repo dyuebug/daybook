@@ -180,9 +180,9 @@ GET 可附 `instance` 核对原库，拒绝未知或重复参数。POST 使用 a
 | 读取 | 响应与约束 |
 |---|---|
 | `GET /api/tasks/unscheduled?instance=example-instance&q=校对&listId=1&priority=3&limit=30` | `{instance,timezone,lists,items,nextCursor}`。只查未完成、未归档、未删除且无执行块的真实任务。有截止仍可入选。按 ID 降序，下一页传非空 `cursor`，默认 50，范围 1–100。搜索与清单、优先级沿用任务筛选。摘要不传正文内容 |
-| `GET /api/tasks/17?instance=example-instance` | 原任务详情，含版本、状态、优先级、正文、开始和截止、可选 `timeBlock`。`GET /api/tasks/17/children?instance=example-instance` 返回 `{instance,items}`，每项含 id、title、status、priority、version。`GET /api/tasks/17/repeat` 返回原系列信息 |
-| `GET /api/tasks/calendar?from=2028-03-01&until=2028-03-02&instance=example-instance` | 保留原 `items`、`previews` 和快照字段，另有 `blocks`。每项含任务摘要、`timeBlock` 和任务时区 RFC3339 的 `blockStart/blockEnd`。半开窗口最长 42 个自然日 |
-| `GET /api/calendar/range?from=2028-03-01&until=2028-03-02&zone=Asia%2FShanghai&sources=task` | `task:17:target` 为开始、`task:17:deadline` 为截止，日期点不占时。`task:17:block` 的 `timeKind=planned`、`allDay=false`、`start/end` 带显示区偏移，`timezone` 为计划时区。`task:17:preview:2` 的 `ordinal=2` 和 sourceId 指向当前真实项，虚拟项只读。`priority` 取 0–3，状态为 pending、doing、done |
+| `GET /api/tasks/17?instance=example-instance` | 原任务详情，含版本、状态、优先级、正文、开始和截止、兼容首段 `timeBlock`、`blockId` 和按 ID 排序的 `timeBlocks` 分段明细。`GET /api/tasks/17/children?instance=example-instance` 返回 `{instance,items}`，每项含 id、title、status、priority、version。`GET /api/tasks/17/repeat` 返回原系列信息 |
+| `GET /api/tasks/calendar?from=2028-03-01&until=2028-03-02&instance=example-instance` | 保留原 `items`、`previews` 和快照字段，另有 `blocks`。每段一项，含任务摘要、`blockId`、`primaryBlock`、该段 `timeBlock` 和任务时区 RFC3339 的 `blockStart/blockEnd`。半开窗口最长 42 个自然日 |
+| `GET /api/calendar/range?from=2028-03-01&until=2028-03-02&zone=Asia%2FShanghai&sources=task` | `task:17:target` 为开始、`task:17:deadline` 为截止，日期点不占时。首段键 `task:17:block`，其余 `task:17:block:<blockId>`，各自携带 blockId。执行段的 `timeKind=planned`、`allDay=false`、`start/end` 带显示区偏移，`timezone` 为计划时区。`task:17:preview:2` 的 `ordinal=2` 和 sourceId 指向当前真实项，虚拟项只读。`priority` 取 0–3，状态为 pending、doing、done |
 
 `POST /api/tasks/17/time-block` 设置或替换 2028 年 3 月 1 日上海时间 11:00–11:45 的执行安排。开始、结束为整分钟 Unix 秒，须指定有效的具名时区或 UTC，拒绝 Local。时区内自 1900 年起，最晚结束于 9999 年首日零点。
 
@@ -199,7 +199,7 @@ GET 可附 `instance` 核对原库，拒绝未知或重复参数。POST 使用 a
  "timeBlock":{"startAt":1835492400,"endAt":1835495100,"timezone":"Asia/Shanghai"}}
 ~~~
 
-同路径取消执行安排。成功返回版本 6 的任务，省略 `timeBlock`。
+同路径取消唯一执行段。成功返回版本 6 的任务，省略 `timeBlock`。多段时 `set`、`clear` 必传正整数 `blockId`，省略返回 409。新增分段用 `action=add` 并传 `timeBlock`，不传 ID。删除首段后旧键指向下一存续段，精确定位应使用 blockId。见[完整接口](../daybook-3-upgrade/17-待办日历与专注.md)。
 
 ~~~json
 {"instance":"example-instance","requestId":"plan-17-2","version":5,"action":"clear"}

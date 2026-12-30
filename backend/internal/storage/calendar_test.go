@@ -76,7 +76,7 @@ func TestCalendarInitialization(t *testing.T) {
 		t.Cleanup(func() { db.Close() })
 		taskCount(t, db, "SELECT count(*) FROM calendar_migrations WHERE version=1 AND applied_at>0", 1)
 		taskCount(t, db, "SELECT count(*) FROM calendar_migrations WHERE applied_at>0", 5)
-		taskCount(t, db, "SELECT count(*) FROM task_migrations", 10)
+		taskCount(t, db, "SELECT count(*) FROM task_migrations", 11)
 		if i == 0 {
 			taskCount(t, db, "SELECT count(*) FROM calendars WHERE id=1 AND name='个人' AND archived_at IS NULL", 1)
 			taskCount(t, db, "SELECT count(*) FROM calendar_preferences WHERE default_calendar_id=1 AND timezone='Local' AND work_week=31 AND default_minutes=60", 1)

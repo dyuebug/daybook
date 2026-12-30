@@ -3,6 +3,8 @@ import { createStore, preference, message, scopeOf, viewScope, groupOf } from '.
 import { workspace, row, navButton, menu, empty, snapshot } from './views.js'
 import { createQuick } from './quick.js'
 import { canLeaveAI } from './pending.js'
+import { duration } from './focus-time.js'
+import { executionDetails } from './execution.js'
 import { createDetail } from './detail.js'
 import { actions } from './actions.js'
 import { createChildren } from './children.js'
@@ -65,6 +67,7 @@ export function mountTasks(view, inbox = false, onInboxChange) {
   const flush = id => {
     if (m.drafts.state(id).status === 'dirty') m.drafts.flush(id).catch(() => {})
   }
+  const execution = executionDetails(root,panel,{store,signal,layer,toast})
   const editor = createDetail(panel, {edit,flush,selected,signal,store,layer,toast})
   const children = createChildren(panel,{
     signal,edit,toast,menu:openMenu,
@@ -172,9 +175,15 @@ export function mountTasks(view, inbox = false, onInboxChange) {
       if (ctl !== focusRead || !label.isConnected || id !== m.selected) return
       if (data.instance !== m.instance || data.taskId !== id) throw new Error('任务已变化')
       const seconds = data.totalSeconds
-      label.textContent = seconds < 60 ? seconds+' 秒' : Math.floor(seconds/60)+' 分 '+seconds%60+' 秒'
+      label.dataset.seconds = seconds
+      execution.paint(selected())
+      label.textContent = duration(seconds)
     } catch {
-      if (ctl === focusRead && label.isConnected && id === m.selected) label.textContent = '暂不可用'
+      if (ctl === focusRead && label.isConnected && id === m.selected) {
+        delete label.dataset.seconds
+        label.textContent = '暂不可用'
+        execution.paint(selected())
+      }
     } finally {
       if (ctl === focusRead) focusRead = null
     }
@@ -207,9 +216,11 @@ export function mountTasks(view, inbox = false, onInboxChange) {
     if (focus && (reset || focus.dataset.loaded !== String(t.id))) {
       focus.dataset.loaded = t.id
       focus.dataset.act = 'go:focus/'+t.id
+      delete focus.querySelector('span').dataset.seconds
       focus.querySelector('span').textContent = '读取中…'
       readFocus()
     }
+    execution.paint(t)
     panel.querySelector('.tk-fields').disabled = locked
     panel._snapshot = null
     children.paint(t,ops.children(t.id),store.locked,archivedList(t))
@@ -586,6 +597,8 @@ export function mountTasks(view, inbox = false, onInboxChange) {
     draw()
   }
   async function click(btn) {
+    if (btn.hasAttribute('data-execution')) return execution.open(btn.dataset.execution)
+    if (btn.hasAttribute('data-segment')) return calendar.fromDetail(btn.hasAttribute('data-locate'),+btn.dataset.segment || undefined,btn.dataset.segment==='add')
     if (btn.matches('[data-task-block],[data-task-global]')) return calendar.fromDetail(btn.matches('[data-task-global]'))
     if (btn.dataset.ai && m.instance) {
       if (quick.busy() || children.pending() || children.busy() || store.busy() || calendar.busy() || board.busy()) return toast('请先完成正在编辑的内容')
@@ -769,6 +782,12 @@ export function mountTasks(view, inbox = false, onInboxChange) {
       return store.refresh()
     },
     async leave() {
+      const structure = find('#task-structure[open]')
+      if (structure) {
+        structure.dispatchEvent(new Event('cancel',{cancelable:true}))
+        if (structure.open) return false
+      }
+      if (!execution.leave()) return false
       if (board.pending() || board.busy()) { toast('请先完成或取消卡片操作'); return false }
       if (calendar.busy() || calendar.pending()) { toast('请先完成或取消当前排期'); return false }
       if (catalog.busy() || store.busy() || children.busy() || quick.busy() || listBusy) { toast('正在写入，请稍后再离开'); return false }

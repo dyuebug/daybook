@@ -1,11 +1,13 @@
 import { checkbox, detail, listsHTML } from './views.js'
 import { esc } from '../../shared/ui.js'
 import { createSchedule } from './schedule-panel.js'
+import { createRelations } from './relations.js'
 import { blockText } from './time-block.js'
 
 // 输入期间只更新状态、关联控件和时间戳，避免替换正在组合输入的 DOM。
 export function createDetail(panel, { edit, flush, selected, signal, store, layer, toast }) {
   const planner = createSchedule(panel, { selected, signal, store, layer, toast })
+  const relations = createRelations(panel, { selected, signal, store, layer, toast })
   const find = q => panel.querySelector(q)
   const field = name => find(`[name="${name}"]`)
   let timed = false, composing = false, id, lastSchedule, lastLists
@@ -62,10 +64,12 @@ export function createDetail(panel, { edit, flush, selected, signal, store, laye
     field('remind').disabled = !(t.dueDate ? t.dueTime : t.startTime)
     const execution = find('[data-task-block]')
     execution.disabled = t.status === 'done'
-    execution.querySelector('span').textContent = t.timeBlock ? blockText(t.timeBlock) : execution.disabled ? '未安排' : '安排执行'
+    const prefix = t.timeBlocks?.length > 1 ? '第 1 段 · ' : ''
+    execution.querySelector('span').textContent = t.timeBlock ? prefix + blockText(t.timeBlock) : execution.disabled ? '未安排' : '安排执行'
     find('.tk-help').textContent = field('allDay').checked ? '取消全天后可设置具体时间' :
       field('remind').disabled ? '设置具体时间后可开启渠道提醒' : '到期时使用已连接的通知渠道'
     planner.paint(t,reset)
+    relations.paint(t,reset)
     const fmt = seconds => {
       if (seconds == null) return '未知'
       const date = new Date(seconds * 1000)

@@ -100,7 +100,7 @@ export function layers(root, signal, onClose) {
     if (filter && !history.state?.taskFilter) {
       filter = false
       const ai = root.querySelector('#task-ai[open]')
-      const block = root.querySelector('#task-time-block[open]')
+      const block = root.querySelector('#task-time-block[open],#cw-source[open],#task-structure[open]')
       if (ai) ai.dispatchEvent(new Event('ai-back'))
       else if (block) {
         block.dispatchEvent(new Event('cancel',{cancelable:true}))

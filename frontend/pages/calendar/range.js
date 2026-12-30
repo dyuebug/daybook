@@ -17,11 +17,33 @@ export function routeFor(path, saved, today) {
       return { mode, day, eventRef: { instance, key: 'event:' + id + ':' + occurrence } }
     }
   }
-  if (extra.length === 2 && extra[0] === 'task' && /^[1-9]\d*$/.test(extra[1]) &&
-      Number.isSafeInteger(+extra[1]) && mode === 'day' && validDay(day))
-    return {mode,day,taskId:+extra[1]}
+  const positive = id => /^[1-9]\d*$/.test(id) && Number.isSafeInteger(+id)
+  if (extra[0] === 'task' && positive(extra[1]) && mode === 'day' && validDay(day)) {
+    if (extra.length === 2) return {mode,day,taskId:+extra[1]}
+    if (extra.length === 4 && extra[2] === 'block' && positive(extra[3]))
+      return {mode,day,taskId:+extra[1],blockId:+extra[3]}
+  }
   if (!extra.length && Object.hasOwn(modes,mode) && validDay(day)) return {mode,day}
   return {mode:Object.hasOwn(modes,saved?.mode) ? saved.mode : 'month',day:validDay(saved?.day) ? saved.day : today}
+}
+
+export function locateTaskBlock(items,taskId,blockId) {
+  for (const item of items) {
+    if (item.source==='task' && +item.sourceId===taskId && item.timeKind==='planned' &&
+        (blockId == null || item.blockId===blockId)) return item
+  }
+}
+
+// 同一任务的开始、截止与多个执行段只对应一个写入目标。
+export function editableTasks(items) {
+  const unique=new Map()
+  for (const item of items || []) {
+    const id=Number(item.sourceId)
+    if (item.source!=='task' || item.timeKind==='preview' || item.status==='done' || !item.capabilities?.edit ||
+        !Number.isSafeInteger(id) || id<=0 || !Number.isSafeInteger(item.version) || item.version<1) continue
+    if (!unique.has(id)) unique.set(id,item)
+  }
+  return [...unique.values()]
 }
 
 // 日程深链接只允许打开当前日视图已返回且可见的实例，不用 URL 直接查询日程详情。

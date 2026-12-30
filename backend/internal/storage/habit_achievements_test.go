@@ -37,7 +37,7 @@ func TestTaskV9AwardsMigration(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { upgraded.Close() })
-		taskCount(t, upgraded, "SELECT count(*) FROM task_migrations", 10)
+		taskCount(t, upgraded, "SELECT count(*) FROM task_migrations", 11)
 		taskCount(t, upgraded, "SELECT count(*) FROM habit_entries WHERE record_id=91 AND note='原备注' AND amount=1000", 1)
 		taskCount(t, upgraded, "SELECT count(*) FROM prefs WHERE key='tasks.awards.snapshot' AND value='legacy'", 1)
 		const insert = "INSERT INTO habit_achievements(record_id,code,rule_version,name,condition,earned_date,created_at) VALUES(?, ?,1,'名称','条件','2024-02-29',1)"

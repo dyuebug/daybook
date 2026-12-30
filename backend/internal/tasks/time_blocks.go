@@ -24,17 +24,29 @@ type blockInput struct {
 	Timezone string `json:"timezone"`
 }
 
+type Segment struct {
+	BlockID int64 `json:"blockId"`
+	TimeBlock
+}
+
+// IsPrimaryBlock 供日历保留历史首段键。
+func (t Task) IsPrimaryBlock() bool { return t.primaryBlockID == t.BlockID }
+
 type blockChange struct {
+	BlockID   *int64      `json:"blockId,omitempty"`
 	Action    string      `json:"action"`
 	TimeBlock *blockInput `json:"timeBlock,omitempty"`
 }
 
 func (b blockChange) validate() error {
 	v := b.TimeBlock
+	if b.BlockID != nil && (*b.BlockID <= 0 || b.Action == "add") {
+		return ErrInvalid
+	}
 	if b.Action == "clear" && v == nil {
 		return nil
 	}
-	if b.Action != "set" || v == nil || v.StartAt == nil || v.EndAt == nil ||
+	if (b.Action != "set" && b.Action != "add") || v == nil || v.StartAt == nil || v.EndAt == nil ||
 		*v.StartAt >= *v.EndAt || *v.StartAt%60 != 0 || *v.EndAt%60 != 0 {
 		return fmt.Errorf("%w：请提供有效的整分钟执行区间", ErrInvalid)
 	}
@@ -66,16 +78,10 @@ func (b blockChange) apply(tx *sql.Tx, t Task) (Task, error) {
 	if err != nil {
 		return Task{}, err
 	}
-	if b.Action == "clear" {
-		err = checkChange(tx.Exec("DELETE FROM task_time_blocks WHERE record_id=?", t.ID))
-	} else {
-		v := b.TimeBlock
-		_, err = tx.Exec(`INSERT INTO task_time_blocks(record_id,start_at,end_at,tzid,updated_at)
- VALUES(?,?,?,?,unixepoch()) ON CONFLICT(record_id) DO UPDATE SET
- start_at=excluded.start_at,end_at=excluded.end_at,tzid=excluded.tzid,updated_at=excluded.updated_at`,
-			t.ID, *v.StartAt, *v.EndAt, v.Timezone)
+	if err = b.writeSegment(tx, t); err != nil {
+		return Task{}, err
 	}
-	if err != nil {
+	if _, err = tx.Exec("UPDATE task_activity SET action='block' WHERE record_id=? AND version=?", t.ID, t.Version+1); err != nil {
 		return Task{}, err
 	}
 	if err = checkChange(tx.Exec("UPDATE records SET updated=unixepoch() WHERE id=? AND kind='task'", t.ID)); err != nil {
@@ -84,20 +90,57 @@ func (b blockChange) apply(tx *sql.Tx, t Task) (Task, error) {
 	return Get(tx, t.ID)
 }
 
-const blockOverlap = ` FROM task_time_blocks WHERE start_at<?2 AND end_at>?1 AND ?1<?2`
+// 原表保存首段。单删首段时在一个事务内提升下一段，不更改其 ID。
+func (b blockChange) writeSegment(tx *sql.Tx, t Task) error {
+	id := t.BlockID
+	if b.BlockID != nil {
+		id = *b.BlockID
+	} else if b.Action != "add" && len(t.TimeBlocks) > 1 {
+		return fmt.Errorf("%w：请指定要更改的执行分段", ErrConflict)
+	}
+	if b.Action == "clear" {
+		if id == t.BlockID && len(t.TimeBlocks) == 1 {
+			return checkChange(tx.Exec("DELETE FROM task_time_blocks WHERE record_id=?", t.ID))
+		}
+		if err := checkChange(tx.Exec("DELETE FROM task_segments WHERE record_id=? AND block_id=?", t.ID, id)); err != nil {
+			return err
+		}
+		if id != t.BlockID {
+			return nil
+		}
+		return checkChange(tx.Exec(`UPDATE task_time_blocks SET (start_at,end_at,tzid,updated_at)=
+  (SELECT start_at,end_at,tzid,updated_at FROM task_segments WHERE record_id=? ORDER BY block_id LIMIT 1) WHERE record_id=?`, t.ID, t.ID))
+	}
+	v := b.TimeBlock
+	if b.Action == "add" && t.BlockID != 0 {
+		return checkChange(tx.Exec("INSERT INTO task_segments(record_id,start_at,end_at,tzid,updated_at) VALUES(?,?,?,?,unixepoch())", t.ID, *v.StartAt, *v.EndAt, v.Timezone))
+	}
+	if id == 0 {
+		return checkChange(tx.Exec("INSERT INTO task_time_blocks(record_id,start_at,end_at,tzid,updated_at) VALUES(?,?,?,?,unixepoch())", t.ID, *v.StartAt, *v.EndAt, v.Timezone))
+	}
+	if id == t.BlockID {
+		return checkChange(tx.Exec("UPDATE task_time_blocks SET start_at=?,end_at=?,tzid=?,updated_at=unixepoch() WHERE record_id=?", *v.StartAt, *v.EndAt, v.Timezone, t.ID))
+	}
+	return checkChange(tx.Exec("UPDATE task_segments SET start_at=?,end_at=?,tzid=?,updated_at=unixepoch() WHERE record_id=? AND block_id=?", *v.StartAt, *v.EndAt, v.Timezone, t.ID, id))
+}
+
+const blockOverlap = ` FROM task_segments WHERE start_at<?2 AND end_at>?1 AND ?1<?2`
 const visibleTask = `m.deleted_at IS NULL AND m.archived_at IS NULL`
 
 // TimeBlocks 按实际相交的执行区间查找，不以任务截止窗口限制候选。正文仅在详情中读取。
 func TimeBlocks(ctx context.Context, tx *sql.Tx, start, end int64) ([]Task, error) {
-	const query = summaryProjection + visibleTask + ` AND m.record_id IN
- (SELECT record_id` + blockOverlap + `) ORDER BY b.start_at,m.record_id LIMIT 10001`
+	const query = `SELECT r.id,r.title,'',` + taskFields + `'[]',b.block_id,
+ (SELECT min(block_id) FROM task_segments WHERE record_id=m.record_id)
+ FROM task_segments b JOIN task_meta m ON m.record_id=b.record_id JOIN records r ON r.id=m.record_id AND r.kind='task'
+ WHERE b.start_at<?2 AND b.end_at>?1 AND ?1<?2 AND ` + visibleTask + `
+ ORDER BY b.start_at,m.record_id,b.block_id LIMIT 10001`
 	return blockRows(ctx, tx, start, end, query, func(rows *sql.Rows) (Task, error) { return scanTask(rows) })
 }
 
 // TimeBlockSpans 为年密度提供同一快照下的轻量投影，不读取标题、正文或提醒。
 func TimeBlockSpans(ctx context.Context, tx *sql.Tx, start, end int64) ([]TimeBlock, error) {
 	const query = `SELECT start_at,end_at,tzid` + blockOverlap + ` AND EXISTS(
- SELECT 1 FROM task_meta m WHERE m.record_id=task_time_blocks.record_id AND ` + visibleTask + `) LIMIT 10001`
+ SELECT 1 FROM task_meta m WHERE m.record_id=task_segments.record_id AND ` + visibleTask + `) LIMIT 10001`
 	return blockRows(ctx, tx, start, end, query, func(rows *sql.Rows) (TimeBlock, error) {
 		var block TimeBlock
 		err := rows.Scan(&block.StartAt, &block.EndAt, &block.Timezone)
@@ -127,8 +170,9 @@ func blockRows[T any](ctx context.Context, tx *sql.Tx, start, end int64, query s
 
 type calendarBlock struct {
 	Task
-	BlockStart string `json:"blockStart"`
-	BlockEnd   string `json:"blockEnd"`
+	PrimaryBlock bool   `json:"primaryBlock"`
+	BlockStart   string `json:"blockStart"`
+	BlockEnd     string `json:"blockEnd"`
 }
 
 func calendarBlocks(ctx context.Context, tx *sql.Tx, window DateRange) ([]calendarBlock, error) {
@@ -141,7 +185,7 @@ func calendarBlocks(ctx context.Context, tx *sql.Tx, window DateRange) ([]calend
 	}
 	out := make([]calendarBlock, 0, len(items))
 	for _, t := range items {
-		out = append(out, calendarBlock{t, stamp(t.TimeBlock.StartAt), stamp(t.TimeBlock.EndAt)})
+		out = append(out, calendarBlock{t, t.IsPrimaryBlock(), stamp(t.TimeBlock.StartAt), stamp(t.TimeBlock.EndAt)})
 	}
 	return out, nil
 }

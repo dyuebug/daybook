@@ -30,6 +30,7 @@ type calendarNavigation struct {
 }
 
 type calendarItem struct {
+	BlockID      int64                `json:"blockId,omitempty"`
 	Knowledge    *calendarKnowledge   `json:"knowledge,omitempty"`
 	Finance      *calendarFinance     `json:"finance,omitempty"`
 	Countdown    *countdownDisplay    `json:"countdown,omitempty"`

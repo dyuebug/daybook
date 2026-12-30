@@ -48,7 +48,7 @@ export async function knowledgeActions(d,context) {
   }
 }
 
-async function chooseBook(d,context,scope,relations,meeting) {
+export async function chooseBook(d,context,scope,relations,meeting) {
   d.render('正在读取知识库…',{})
   try {
     const books=await read('books',d.signal)

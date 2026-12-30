@@ -98,7 +98,7 @@ func TestTaskLegacyMigration(t *testing.T) {
 		t.Cleanup(func() { db.Close() })
 		taskCount(t, db, "SELECT count(*) FROM (SELECT * FROM expected_records EXCEPT SELECT * FROM records)", 0)
 		taskCount(t, db, "SELECT count(*) FROM (SELECT * FROM records EXCEPT SELECT * FROM expected_records)", 0)
-		taskCount(t, db, "SELECT count(*) FROM task_migrations", 10)
+		taskCount(t, db, "SELECT count(*) FROM task_migrations", 11)
 		taskCount(t, db, "SELECT count(*) FROM task_meta", 5)
 		taskCount(t, db, `SELECT count(*) FROM records r JOIN task_meta m ON m.record_id=r.id
 			WHERE r.kind='task' AND m.list_id=1 AND m.created_at IS NULL AND m.completed_at IS NULL
@@ -144,11 +144,11 @@ func TestTaskMigrationRollback(t *testing.T) {
 		t.Fatal(err)
 	}
 	taskCount(t, db, "SELECT count(*) FROM task_meta WHERE record_id=42", 1)
-	taskSQL(t, db, "INSERT INTO task_migrations VALUES(11,unixepoch())")
+	taskSQL(t, db, "INSERT INTO task_migrations VALUES(12,unixepoch())")
 	if err := initRecordMetadata(db); err == nil {
 		t.Fatal("不应接受未来版本")
 	}
-	taskCount(t, db, "SELECT max(version) FROM task_migrations", 11)
+	taskCount(t, db, "SELECT max(version) FROM task_migrations", 12)
 }
 
 func TestTaskV10BlocksMigration(t *testing.T) {
@@ -181,7 +181,7 @@ func TestTaskV10BlocksMigration(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer upgraded.Close()
-		taskCount(t, upgraded, "SELECT count(*) FROM task_migrations", 10)
+		taskCount(t, upgraded, "SELECT count(*) FROM task_migrations", 11)
 		taskCount(t, upgraded, "SELECT count(*) FROM records WHERE id=91 AND date='2028-03-01' AND time='10:00' AND remind=1", 1)
 		taskCount(t, upgraded, `SELECT count(*) FROM task_meta WHERE record_id=91 AND version=8 AND status='doing'
 			AND start_date='2028-02-29' AND start_time='09:00' AND due_date='2028-03-01' AND due_time='10:00'`, 1)
@@ -242,7 +242,7 @@ func TestTaskV7HabitHistoryAndRollback(t *testing.T) {
 		if err := initRecordMetadata(db); err != nil {
 			t.Fatal(err)
 		}
-		taskCount(t, db, "SELECT count(*) FROM task_migrations", 10)
+		taskCount(t, db, "SELECT count(*) FROM task_migrations", 11)
 		taskCount(t, db, "SELECT count(*) FROM habit_entries WHERE record_id=91 AND amount=1000 AND updated IS NULL AND date IN ('2024-02-29','2024-03-01')", 2)
 		taskCount(t, db, "SELECT count(*) FROM records WHERE id=91 AND title='晨读' AND body='笔记' AND remind=1", 1)
 		taskCount(t, db, "SELECT count(*) FROM focus_sessions", 0)
@@ -274,7 +274,7 @@ func TestTaskV2Upgrade(t *testing.T) {
 		if err := initRecordMetadata(db); err != nil {
 			t.Fatal(err)
 		}
-		taskCount(t, db, "SELECT count(*) FROM task_migrations", 10)
+		taskCount(t, db, "SELECT count(*) FROM task_migrations", 11)
 		taskCount(t, db, "SELECT count(*) FROM task_meta WHERE record_id=91 AND version=7 AND status='doing' AND due_time='12:00'", 1)
 		taskCount(t, db, "SELECT count(*) FROM task_tag_links WHERE record_id=91", 1)
 		got := Pref(db, "tasks.instance")
@@ -310,7 +310,7 @@ func TestTaskV3Upgrade(t *testing.T) {
 		if err = initRecordMetadata(db); err != nil {
 			t.Fatal(err)
 		}
-		taskCount(t, db, "SELECT count(*) FROM task_migrations", 10)
+		taskCount(t, db, "SELECT count(*) FROM task_migrations", 11)
 		taskCount(t, db, "SELECT count(*) FROM task_requests WHERE request_id='saved' AND result_id=55 AND result_version=4", 1)
 		taskCount(t, db, "SELECT count(*) FROM task_meta WHERE record_id=55 AND deleted_at=789 AND version=4", 1)
 		taskCount(t, db, "SELECT count(*) FROM task_tag_links WHERE record_id=55", 1)
@@ -343,7 +343,7 @@ func TestTaskV5Upgrade(t *testing.T) {
 		if err = initRecordMetadata(db); err != nil {
 			t.Fatal(err)
 		}
-		taskCount(t, db, "SELECT count(*) FROM task_migrations", 10)
+		taskCount(t, db, "SELECT count(*) FROM task_migrations", 11)
 		taskCount(t, db, "SELECT count(*) FROM task_meta WHERE record_id=82 AND due_date='2024-02-29' AND status='done' AND series_id IS NULL", 1)
 		taskCount(t, db, "SELECT count(*) FROM records WHERE id=82 AND remind=1 AND done=1 AND body='正文'", 1)
 		taskCount(t, db, "SELECT count(*) FROM deliveries WHERE record=82 AND state='sent'", 1)
@@ -383,5 +383,54 @@ func TestTaskIncompleteSchema(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+func TestTaskV11InterruptAndRetry(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "pre11.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	taskSQL(t, db, schema+recordNotes+recordCountdowns+recordTasks+taskRequests+taskBatches+taskRepeat+taskAlerts+taskFocus+taskHabits+taskHabitHealth+taskHabitAchievements+taskTimeBlocks+`
+ CREATE TABLE task_migrations(version INTEGER PRIMARY KEY,applied_at INTEGER NOT NULL);
+ INSERT INTO task_migrations VALUES(1,1),(2,2),(3,3),(4,4),(5,5),(6,6),(7,7),(8,8),(9,9),(10,10);
+ INSERT INTO records VALUES(91,'task','原件','2028-03-01','10:00','','',0,0,0,0,1,42);
+ UPDATE task_meta SET version=8,estimate_minutes=75 WHERE record_id=91;
+ INSERT INTO task_time_blocks VALUES(91,120,3600,'UTC',42);
+ INSERT INTO focus_sessions(task_id,mode,started_at,ended_at,elapsed,state,planned) VALUES(91,'countup',120,180,60,'finished',0);
+ CREATE TEMP TRIGGER block_v11 BEFORE INSERT ON task_migrations WHEN NEW.version=11
+ BEGIN SELECT RAISE(ABORT,'interrupt v11'); END;`)
+	if err = initRecordMetadata(db); err == nil || !strings.Contains(err.Error(), "interrupt v11") {
+		t.Fatal(err)
+	}
+	taskCount(t, db, "SELECT count(*) FROM task_migrations", 10)
+	taskCount(t, db, "SELECT count(*) FROM sqlite_schema WHERE name IN ('task_segments','task_dependencies','task_documents','task_activity','task_templates')", 0)
+	taskCount(t, db, "SELECT count(*) FROM task_time_blocks WHERE record_id=91 AND start_at=120", 1)
+	if err = db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 2 {
+		upgraded, err := Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer upgraded.Close()
+		taskCount(t, upgraded, "SELECT count(*) FROM task_segments WHERE record_id=91 AND block_id=1 AND start_at=120 AND end_at=3600", 1)
+		taskCount(t, upgraded, "SELECT count(*) FROM task_meta WHERE record_id=91 AND version=8 AND estimate_minutes=75 AND due_time='10:00'", 1)
+		taskCount(t, upgraded, "SELECT count(*) FROM focus_sessions WHERE task_id=91 AND elapsed=60", 1)
+		if i == 0 {
+			taskSQL(t, upgraded, "INSERT INTO task_segments VALUES(2,91,3600,7200,'UTC',48)")
+		} else {
+			taskCount(t, upgraded, "SELECT count(*) FROM task_segments", 2)
+			taskSQL(t, upgraded, "DELETE FROM records WHERE id=91")
+			taskCount(t, upgraded, "SELECT count(*) FROM task_segments", 0)
+			taskCount(t, upgraded, "SELECT count(*) FROM pragma_foreign_key_check", 0)
+		}
+		if err = upgraded.Close(); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

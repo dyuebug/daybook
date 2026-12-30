@@ -3,11 +3,13 @@
 @import './catalog.css';
 @import './query.css';
 @import './schedule-panel.css';
+@import './relations.css';
 @import './notices.css';
 @import './calendar.css';
 @import './calendar-grid.css';
 @import './calendar-plan.css';
 @import './time-block.css';
+@import './execution.css';
 @import './board.css';
 @import './board-grid.css';
 @import './matrix-dialog.css';

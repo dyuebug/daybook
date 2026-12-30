@@ -69,16 +69,21 @@ export function card(m, part, kind, style = '', continues = part.after, row = 0)
   const label = compact ? brief : time
   const shortRole = compact && task && item.allDay ? time.split(' ').at(-1) : ''
   const short = kind === 'block' && part.bottom - part.top < 40
+  // 时间轴跨日标识与钟点同行，避免占用短时段的标题行。
+  const startMarker = before ? '‹ ' : ''
+  const endMarker = continues ? ' ›' : ''
+  const clock = kind === 'block' ? startMarker + label + endMarker : label
+  const shortMarker = short && (before || continues) ? (before ? '‹ ' : '› ') : ''
   return `<button type="button" class="cv-card cv-${kind}${done ? ' cv-done' : ''}${short ? ' cv-short' : ''}"
     data-cw-open="${esc(item.key)}" data-cw-date="${day}" ${hint(description + help)} style="--cv-color:${color(item)};${style}"
     ${move ? 'data-cv-move' : ''}
     ${compact ? `data-cv-row="${row + 1}"` : ''}>
-    ${before ? '<span>‹</span>' : ''}
-    ${label ? `<span class="cv-when">${esc(label)}</span>` : ''}
+    ${before && kind !== 'block' ? '<span>‹</span>' : ''}
+    ${clock ? `<span class="cv-when">${esc(clock)}</span>` : ''}
     ${shortRole ? `<span class="ct-role">${esc(shortRole)}</span>` : ''}
-    ${kind === 'block' ? `<span class="cv-start">${esc(time.slice(0, 5))}</span>` : ''}
-    <span class="cv-name">${(task || item.habit?.day.state === 'done') && done ? icon('check',12) : ''}${item.recurring ? icon('repeat-2', 12) : ''}${priority ? `<span class="ct-priority">${priority} · </span>` : ''}${esc(name)}</span>
-    ${continues ? '<span>›</span>' : ''}
+    ${kind === 'block' ? `<span class="cv-start">${startMarker}${esc(time.slice(0, 5))}${endMarker}</span>` : ''}
+    <span class="cv-name">${shortMarker}${(task || item.habit?.day.state === 'done') && done ? icon('check',12) : ''}${item.recurring ? icon('repeat-2', 12) : ''}${priority ? `<span class="ct-priority">${priority} · </span>` : ''}${esc(name)}</span>
+    ${continues && kind !== 'block' ? '<span>›</span>' : ''}
     ${kind === 'entry' ? `<small>${esc(source)}</small>` : ''}
     ${before ? '' : handle('start')}${continues ? '' : handle('end')}
   </button>`

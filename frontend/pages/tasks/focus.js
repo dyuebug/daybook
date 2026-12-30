@@ -21,10 +21,21 @@ const markup = `<div class="tf-panel">
       <label>`+icon('link-2',16)+`<select id="tf-task" aria-label="关联任务"></select></label>
       <label><input type="number" id="tf-minutes" min="1" max="1440" required step="1" aria-label="本次时长（分钟）" inputmode="numeric">分钟</label>
     </div>
-    <p id="tf-title" hidden></p>
+    <div class="tf-caption" hidden>
+      <p id="tf-title"></p>
+      <button type="button" data-tf="expand" aria-controls="tf-title" aria-expanded="false" hidden>展开</button>
+    </div>
+    <p id="tf-estimate" hidden></p>
     <div class="tf-buttons">`+
       button('start','开始','primary')+button('pause','暂停','primary')+button('resume','继续','primary')+
       button('end','结束')+button('skip','跳过休息')+button('restart','重新开始')+button('discard','放弃')+`</div>
+    <details class="tf-switch" hidden>
+      <summary>切换任务</summary>
+      <p>保存本次实际用时，立即以相同模式和时长开始新一轮。</p>
+      <div class="tf-choice"><label><select id="tf-target" aria-label="切换到任务"></select></label>
+      `+button('switch','保存并切换','primary')+`</div>
+    </details>
+    <div id="tf-interruptions" hidden></div>
     <form class="tf-note" hidden>
       <label for="tf-note"></label><input id="tf-note" maxlength="240" placeholder="简短备注（可选）">
       <div><button type="submit" class="primary" data-tf="save">保存实际时长</button>`+button('cancel','取消')+button('discard','放弃记录')+`</div>
@@ -39,22 +50,44 @@ const markup = `<div class="tf-panel">
   </div>
   <section class="tf-log" aria-label="专注记录" hidden>
     <div class="tf-tabs">`+button('today','今日记录')+button('history','全部记录')+`</div>
+    <div class="tf-distribution" hidden>
+      <div><input type="date" id="tf-day" min="1900-01-01" aria-label="查看专注日期">`+button('reload','刷新分布')+`</div>
+      <details><summary></summary><div id="tf-hours"></div></details>
+      <small>分布按实际时段切分，以下记录按结束日列出。</small>
+    </div>
     <div id="tf-rows"></div>
     <div class="tf-pages">`+button('prev','上一页')+button('next','下一页')+`</div>
   </section>
 </div>`
 
-function historyHTML(records,m) {
-  return records.map(s=>{
+function interruptionsHTML(info) {
+  if (!info) return ''
+  const gaps = info.gaps.map(g=>'<p>'+esc(g.start)+' 至 '+esc(g.end)+' · '+duration(g.seconds)+'</p>').join('')
+  const extra = info.count>info.gaps.length ? '<small>仅列出前 '+info.gaps.length+' 次</small>' : ''
+  return '<details class="tf-gaps"><summary>暂停中断 '+info.count+' 次 · '+duration(info.seconds)+'</summary>'+gaps+extra+'</details>'
+}
+
+function estimateText(stats,live=0) {
+  if (!stats) return ''
+  const actual = stats.savedSeconds+live, estimated = stats.estimateMinutes*60
+  if (!estimated) return '任务未估时 · 累计 '+duration(actual)
+  return '任务估时 '+duration(estimated)+' · 累计 '+duration(actual)+' · '+
+    (estimated>actual ? '剩余 '+duration(estimated-actual) : actual>estimated ? '超出 '+duration(actual-estimated) : '已达估时')
+}
+
+function historyHTML(data,m) {
+  return data.records.map(s=>{
     const task = m.items.get(s.taskId)
-    const title = esc(task?.title || s.title || '自由专注')
+    const title = (s.eventId?'日程 · ':'')+esc(task?.title || s.title || '自由专注')
+    const totals = data.taskTotals?.[s.taskId]
     const available = task && !task.deletedAt && !task.archivedAt
-    return '<article data-tf-id="'+s.id+'"><div><small>'+s.day+' · '+s.clock+' · '+labels[s.mode]+'</small>'+
-      '<strong>'+duration(s.elapsed)+'</strong></div><div>'+
-      (available ? button('task',title+icon('arrow-up-right',14)) : '<span>'+title+'</span>')+
+    return '<article data-tf-id="'+s.id+'"><div><div><small>'+s.day+' · '+s.clock+' · '+labels[s.mode]+'</small>'+
+      '<strong>'+duration(s.elapsed)+'</strong></div>'+
       '<button type="button" data-tf="edit" aria-label="编辑备注">'+icon('pencil-line',16)+'</button>'+
       '<button type="button" data-tf="delete" aria-label="删除记录">'+icon('trash-2',16)+'</button></div>'+
-      (s.note ? '<p>'+esc(s.note)+'</p>' : '')+'</article>'
+      '<div>'+(available ? button('task',title+icon('arrow-up-right',14)) : '<span>'+title+'</span>')+'</div>'+
+      (totals ? '<p>'+estimateText(totals)+'（已保存）</p>' : '')+
+      interruptionsHTML(data.interruptions?.[s.id])+(s.note ? '<p>'+esc(s.note)+'</p>' : '')+'</article>'
   }).join('') || '<p>暂无专注记录</p>'
 }
 
@@ -66,6 +99,10 @@ export function createFocus(host,{store,signal,toast,openTask}) {
   const task = find('#tf-task'), minutes = find('#tf-minutes'), title = find('#tf-title')
   const note = find('.tf-note'), settings = find('.tf-settings'), memo = find('#tf-note')
   const clock = find('#tf-clock'), ring = find('#tf-ring'), total = find('#tf-total')
+  const estimate = find('#tf-estimate'), gaps = find('#tf-interruptions'), switcher = find('.tf-switch')
+  const target = find('#tf-target'), date = find('#tf-day'), distribution = find('.tf-distribution')
+  const expand = find('[data-tf=expand]')
+  let day = ''
   let visible = false, writing = false, reading, tickTimer, data, anchor, proposed, editor, retry, requestedTask
   let mode = 'pomodoro', linked = 0, history = false, offset = 0, nextCheck = 0, dirty = false
   let ending, syncVersion = 0
@@ -75,18 +112,42 @@ export function createFocus(host,{store,signal,toast,openTask}) {
     notice.firstElementChild.textContent = text
     notice.lastElementChild.hidden = !again
   }
-  const choices = ()=>{
-    const tasks = [...m.items.values()].filter(t=>!t.archivedAt && !t.deletedAt)
+  const choices = (select,exclude=0)=>{
+    const tasks = [...m.items.values()].filter(t=>!t.archivedAt && !t.deletedAt && t.id!==exclude)
     const recent = tasks.filter(t=>data.recent.includes(t.id)).sort((a,b)=>data.recent.indexOf(a.id)-data.recent.indexOf(b.id))
     const group = (name,list)=>list.length ? '<optgroup label="'+name+'">'+list.map(t=>'<option value="'+t.id+'">'+esc(t.title)+'</option>').join('')+'</optgroup>' : ''
-    const html = '<option value="0">不关联任务</option>'+group('最近专注',recent)+group('任务',tasks.filter(t=>!recent.includes(t)))
-    if (task._html!==html) task.innerHTML = task._html = html
+    const placeholder = select===task ? '不关联任务' : tasks.length ? '选择下一项任务' : '暂无其他任务'
+    const html = '<option value="0">'+placeholder+'</option>'+group('最近专注',recent)+group('任务',tasks.filter(t=>!recent.includes(t)))
+    if (select._html!==html) select.innerHTML = select._html = html
+    if (select===target) return
     if (linked && !tasks.some(t=>t.id===linked)) {
       task.add(new Option('任务已失效，请重选',linked))
       task.lastChild.disabled = true
       task._html = null
     }
     task.value = linked
+  }
+  function drawDay() {
+    const d = data.distribution
+    distribution.hidden = history || !d
+    if (distribution.hidden) return
+    date.max = d.today
+    date.value = d.date
+    const peak = Math.max(...d.hours,1)
+    distribution.querySelector('summary').textContent = '当日分布 · '+duration(d.seconds)+'（刷新时）'
+    find('#tf-hours').innerHTML = d.hours.map((n,i)=>n ?
+      '<div><span>'+String(i).padStart(2,'0')+' 时</span><meter aria-hidden="true" max="'+peak+'" value="'+n+'"></meter><span>'+duration(n)+'</span></div>' : ''
+    ).join('') || '<p>这天还没有专注时段</p>'
+  }
+  function foldTitle(open) {
+    title.classList.toggle('tf-folded',!open)
+    expand.setAttribute('aria-expanded',String(open))
+    expand.textContent = open ? '收起' : '展开'
+  }
+  function measureTitle() {
+    if (title.parentElement.hidden || !title.classList.contains('tf-folded')) return
+    expand.hidden = true
+    expand.hidden = title.scrollHeight<=title.clientHeight+1
   }
   function tick() {
     if (!visible || !data || document.hidden) return
@@ -100,6 +161,10 @@ export function createFocus(host,{store,signal,toast,openTask}) {
     }
     ring.style.strokeDashoffset = 100*(1-t.fraction)
     total.textContent = duration(data.todaySeconds+t.today)
+    if (!estimate.hidden) {
+      const live = sample.planned ? sample.planned-t.seconds : t.seconds
+      estimate.textContent = estimateText(data.taskTotals[sample.taskId],live)
+    }
     if ((t.due || now>=data.dayEnd) && !writing && !reading && Date.now()>=nextCheck) {
       nextCheck = Date.now()+5000
       refresh()
@@ -118,21 +183,41 @@ export function createFocus(host,{store,signal,toast,openTask}) {
     find('.tf-choice').hidden = !!a || !!editor
     task.parentElement.hidden = pause
     minutes.parentElement.hidden = curr==='countup'
-    title.hidden = !a || pause
-    title.textContent = m.items.get(a?.taskId)?.title || a?.title || '自由专注'
+    title.parentElement.hidden = !a || pause
+    const caption = (a?.eventId?'日程 · ':a?.taskId?'任务 · ':'')+(m.items.get(a?.taskId)?.title || a?.title || '自由专注')
+    if (title.textContent!==caption) {
+      title.textContent = caption
+      foldTitle(false)
+    }
+    measureTitle()
+    estimate.hidden = !data.taskTotals?.[a?.taskId]
+    const info = data.interruptions?.[a?.id]
+    gaps.hidden = !info
+    if (info) gaps.innerHTML = interruptionsHTML(info)
+    switcher.hidden = !a || pause || !!editor || !data.distribution
+    if (switcher.hidden || switcher.dataset.session!==String(a?.id)) {
+      switcher.open = false
+      target.value = '0'
+    }
+    switcher.dataset.session = String(a?.id)
+    if (!switcher.hidden) {
+      choices(target,a.taskId)
+      find('[data-tf=switch]').disabled = !(+target.value>0)
+    }
     if (!a) {
-      choices()
+      choices(task)
       minutes.value = proposed ?? data.settings[curr==='pomodoro' ? 'work' : curr] ?? 0
     }
     const allowed = !a ? ['start'] : [paused ? 'resume':'pause',pause ? 'skip':'end','restart',pause ? '' : 'discard']
     for (const b of find('.tf-buttons').children) b.hidden = !allowed.includes(b.dataset.tf)
     find('.tf-buttons').hidden = !!editor
     find('[data-tf=settings]').disabled = !!editor
-    find('[data-tf=today]').setAttribute('aria-pressed',String(!history))
+    find('[data-tf=today]').setAttribute('aria-pressed',String(!history && !day))
     find('[data-tf=history]').setAttribute('aria-pressed',String(history))
     find('[data-tf=next]').hidden = !data.more
     find('[data-tf=prev]').hidden = !offset
-    const rows = find('#tf-rows'), html = historyHTML(data.records,m)
+    drawDay()
+    const rows = find('#tf-rows'), html = historyHTML(data,m)
     if (rows._html!==html) rows.innerHTML = rows._html = html
     log.inert = !!editor
     tick()
@@ -166,6 +251,7 @@ export function createFocus(host,{store,signal,toast,openTask}) {
   }
   function path(write) {
     const q = new URLSearchParams({history:history?'1':'0',offset})
+    if (day && !history) q.set('day',day)
     if (!write) q.set('instance',m.instance)
     return '/focus?'+q
   }
@@ -178,7 +264,10 @@ export function createFocus(host,{store,signal,toast,openTask}) {
       const result = await store.request(path(false),undefined,ctl.signal)
       if (reading===ctl && visible) accept(result)
     } catch(err) {
-      if (reading===ctl && visible) status(message(err),true)
+      if (reading===ctl && visible) {
+        if (data?.distribution) date.value = data.distribution.date
+        status(message(err),true)
+      }
     } finally { if (reading===ctl) reading = null }
   }
   function cancelRead() {
@@ -191,9 +280,18 @@ export function createFocus(host,{store,signal,toast,openTask}) {
     dirty = false
     memo.value = ''
   }
+  function restoreFocus(previous) {
+    if (!previous || !visible || signal.aborted || editor) return
+    const origin = previous.kind==='note' ? find('[data-tf-id="'+previous.id+'"] [data-tf=edit]') :
+      previous.kind==='settings' ? find('[data-tf=settings]') : find('[data-tf=end]:not([hidden])')
+    const control = origin || find('.tf-buttons button:not([hidden])')
+    control?.focus({preventScroll:true})
+    control?.scrollIntoView({block:'nearest'})
+  }
   async function write(input,replay=false) {
     if (writing || !data) return
     cancelRead()
+    const previous = editor
     const body = replay ? input : {version:editor?.version ?? data.version,instance:m.instance,requestId:requestId(),...input}
     writing = work.inert = log.inert = true
     status('保存中…')
@@ -204,6 +302,7 @@ export function createFocus(host,{store,signal,toast,openTask}) {
       closeEditor()
       if (body.action==='settings' || body.action==='start') proposed = undefined
       if (body.action==='start' && rest(body.mode)) mode = 'pomodoro'
+      if (body.action==='switch' && result.active?.taskId===body.taskId) linked = body.taskId
       accept(result)
       // 提前结束的暂停响应丢失后，重放成功仍须回到原会话的结算表单。
       if (ending && ending===data.active?.id && data.active.state==='paused') {
@@ -213,6 +312,7 @@ export function createFocus(host,{store,signal,toast,openTask}) {
       ending = null
       preference(stamp(),result.version)
       if (body.action==='settings') toast('已保存设置')
+      if (body.action==='switch') toast(result.active?.taskId===body.taskId ? '已保存上一段并切换任务' : '已保存上一段，当前计时已变化')
       if (['finish','delete','note'].includes(body.action)) toast(body.action==='delete'?'已删除记录':'已保存专注记录')
       return true
     } catch(err) {
@@ -229,6 +329,7 @@ export function createFocus(host,{store,signal,toast,openTask}) {
       writing = false
       work.inert = !!retry
       log.inert = !!editor || !!retry
+      restoreFocus(previous)
       if (syncVersion>data.version) refresh()
     }
   }
@@ -242,33 +343,41 @@ export function createFocus(host,{store,signal,toast,openTask}) {
         else input.value = value
       }
       settings.hidden = false
-      settings.scrollIntoView({block:'nearest'})
     } else {
       note.querySelector('label').textContent = (kind==='finish'?'已暂停 · ':'编辑备注 · ')+duration(record.elapsed)
       note.querySelector('[data-tf=save]').textContent = kind==='finish'?'保存实际时长':'保存备注'
       note.querySelector('[data-tf=discard]').hidden = kind!=='finish'
       memo.value = record.note
       note.hidden = false
-      memo.focus()
-      note.scrollIntoView({block:'nearest'})
     }
     paint()
+    const field = kind==='settings' ? settings.elements.work : memo
+    field.focus({preventScroll:true})
+    field.form.scrollIntoView({block:'nearest'})
   }
   async function action(key,record) {
     const a = data?.active
     if (key==='retry') return retry ? write(retry,true) : refresh()
     if (!data || writing || retry) return
-    if (['today','history','next','prev'].includes(key)) {
+    if (key==='expand') return foldTitle(expand.getAttribute('aria-expanded')!=='true')
+    if (key==='reload') return refresh()
+    if (['today','history','next','prev','day'].includes(key)) {
       if (key==='next' || key==='prev') offset = Math.max(0,offset+(key==='next'?40:-40))
-      else { offset = 0; history = key==='history' }
+      else {
+        offset = 0
+        history = key==='history'
+        day = key==='day' && date.value!==date.max ? date.value : ''
+      }
       cancelRead()
       return refresh()
     }
     if (key==='cancel') {
       if (dirty && !confirm('放弃尚未保存的修改？')) return
+      const previous = editor
       closeEditor()
       status()
-      return paint()
+      paint()
+      return restoreFocus(previous)
     }
     if (key==='task') return openTask(record.taskId)
     if (key==='edit') return edit('note',record)
@@ -280,6 +389,7 @@ export function createFocus(host,{store,signal,toast,openTask}) {
       return write({action:key,mode,minutes:mode==='countup'?0:+minutes.value,taskId:rest(mode)?0:linked})
     }
     if (!a) return
+    if (key==='switch' && +target.value>0) return write({action:'switch',id:a.id,taskId:+target.value})
     if (key==='end') {
       if (a.state==='running') {
         ending = a.id
@@ -318,6 +428,11 @@ export function createFocus(host,{store,signal,toast,openTask}) {
     if (editor) dirty = true
     if (e.target===minutes) { proposed = minutes.value; tick() }
     if (e.target===task) linked = +task.value
+    if (e.target===target) find('[data-tf=switch]').disabled = !(+target.value>0)
+  },{signal})
+  date.addEventListener('change',()=>{
+    if (date.value && date.reportValidity()) action('day')
+    else date.value = data.distribution.date
   },{signal})
   host.addEventListener('keydown',e=>{
     if (e.key==='Enter' && (e.isComposing || e.keyCode===229 || e.repeat)) e.preventDefault()
@@ -327,6 +442,10 @@ export function createFocus(host,{store,signal,toast,openTask}) {
     }
   },{signal})
   const wake = ()=>{ if (!document.hidden && visible) { tick(); refresh() } }
+  window.addEventListener('resize',measureTitle,{signal})
+  switcher.addEventListener('toggle',()=>{
+    if (switcher.open) switcher.scrollIntoView({block:'nearest'})
+  },{signal})
   document.addEventListener('visibilitychange',wake,{signal})
   window.addEventListener('pageshow',wake,{signal})
   window.addEventListener('online',wake,{signal})

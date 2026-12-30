@@ -4,7 +4,7 @@ import { btn, esc, icon } from '../../shared/ui.js'
 import { meta } from '../../shared/state.js'
 import { almanac } from './almanac.js'
 import { details } from './calendar.js'
-import { modes, monthDays, step } from './range.js'
+import { editableTasks, modes, monthDays, step } from './range.js'
 import { dayParts } from './layout.js'
 import { card, healthValue } from './views.js'
 
@@ -95,9 +95,20 @@ function healthSummary(parts) {
 
 export function detail(m) {
   const parts = dayParts(m.day,m.byDay)
-  const counts = new Map()
-  for (const {item} of parts) counts.set(item.source,(counts.get(item.source)||0)+1)
-  const totals = [...counts].map(([key,n])=>(key==='financeSummary'?'账本':labels[key])+' '+n).join(' · ')
+  const choices = editableTasks(m.byDay.get(m.day))
+  const counts = new Map(), tasks = new Set()
+  let planned=0, previews=0
+  for (const {item} of parts) {
+    if (item.source!=='task') counts.set(item.source,(counts.get(item.source)||0)+1)
+    else if (item.timeKind==='preview') previews++
+    else {
+      tasks.add(item.sourceId)
+      if (item.timeKind==='planned') planned++
+    }
+  }
+  const totals = [...counts].map(([key,n])=>(key==='financeSummary'?'账本':labels[key])+' '+n)
+    .concat(tasks.size && '待办 '+tasks.size+' 项',planned && '执行 '+planned+' 段',previews && '预览 '+previews+' 项')
+    .filter(Boolean).join(' · ')
   const list = m.mode === 'year' ?
     `<button class="soft" data-cw-mode="day" data-cw-date="${m.day}">查看当日 ${m.density[m.day] || 0} 项${icon('arrow-right',15)}</button>` :
     parts.map(p=>card(m,p,'entry')).join('') || '<p class="cw-quiet">当天没有可显示的条目</p>'
@@ -105,7 +116,8 @@ export function detail(m) {
     <div class="cw-heading"><b>${short(m.day)} · 当日记录</b>${btn('new:choose',icon('plus',15)+'记录','soft','新建记录')}</div>
     ${totals?'<small class="cw-totals">'+totals+'</small>':''}
     <div class="cw-day-actions"><button type="button" class="soft" data-cw="focus">${icon('timer',15)}现在开始专注</button>
-      <button type="button" class="soft" data-cw="note">${icon('file-text',15)}写备忘录</button></div>
+      <button type="button" class="soft" data-cw="note">${icon('file-text',15)}写备忘录</button>
+      ${choices.length ? '<button type="button" class="line" data-cw="batch">多选任务 · '+choices.length+'</button>' : ''}</div>
     ${healthSummary(parts)}
     <div class="cw-items">${list}</div>
     ${details(m.day,almanac(m.day),m.today)}`

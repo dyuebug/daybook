@@ -10,7 +10,7 @@ POST preview 只读验证目标和例外映射，取候选后在事务外展开�
 
 `navigation.js` 在原有 shell 挂载 `mountCalendar`。`workspace.js` 负责路由、实例、请求、折叠和卸载，`panels.js` 组合工具栏、左侧选择和右侧历书。`range.js` 复用任务日期函数并维护一个可见窗口，`layout.js` 按日期切段、按周排带、给重叠时段分列。`views.js` 共享条目渲染与时间轴，视图不负责网络。`editor.js` 单独管理原生弹窗、版本与重试。`main.js` 保留旧记录分发、焦点和定时刷新。换层清空当前条目，换请求取消旧 GET，退出解绑监听并移除弹窗。
 
-`backend/calendar_tasks.go` 在同一读事务中取开始、截止、执行块与任务域重复预览。任务预览在事务内展开，年视图通过 `CalendarPreviewDays` 和 `TimeBlockSpans` 取计数与端点。释放连接后按显示时区切段和合并。任务详情通过任务 ID 单读，旧 `calendar/day` 保留兼容日期语义。待安排查询与主窗口分别取消过期请求。`tasks/time-block.js` 供两个工作区共用，任务完成、撤销和启动关联专注继续走任务接口。新增样式由 `index.html` 与 `tasks.css` 引入，`habit-sw.js` 外壳版本更新至 v6。业务请求和离线队列规则不变。
+`backend/calendar_tasks.go` 在同一读事务中取开始、截止、执行块与任务域重复预览。任务预览在事务内展开，年视图通过 `CalendarPreviewDays` 和 `TimeBlockSpans` 取计数与端点。释放连接后按显示时区切段和合并。Daybook 3.0 Phase 10 起按任务 ID 和 blockId 区分各段，精确排程、忙闲分析和年密度均读取 task_segments，候选按兼容表排除已有分段的任务。任务详情通过任务 ID 单读，旧 `calendar/day` 保留兼容日期语义。待安排查询与主窗口分别取消过期请求。`tasks/time-block.js` 供两个工作区共用，任务完成、撤销和启动关联专注继续走任务接口。新增样式由 `index.html` 与 `tasks.css` 引入，`habit-sw.js` 外壳版本在 P4 为 v6，Daybook 3.0 Phase 10 为 v30。业务请求和离线队列规则不变。
 
 ## 目标读写边界（含后续阶段）
 

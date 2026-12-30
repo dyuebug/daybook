@@ -8,7 +8,9 @@ const priorities = ['无优先级','低优先级','中优先级','高优先级']
 const percent = n => (100*n/1440)+'%'
 const valid = day => day >= firstDay && day <= lastDay
 
-export const calendarKey = t => t.preview ? 'p'+t.sourceId+'-'+t.ordinal : (t.execution?'b':'')+t.id
+// 保留原首段键。跨日续段仍指向同一块，其他执行段按独立 ID 查找。
+export const calendarKey = t => t.preview ? 'p'+t.sourceId+'-'+t.ordinal :
+  t.execution ? 'b'+t.id+(t.blockId && !t.primaryBlock ? '-'+t.blockId : '') : String(t.id)
 
 // 同时填写了两个日期时，缺失的起止时刻分别按当天开始、当天结束处理。
 // 与后端 Schedule.Normalize 一致，同日零长度的历史数据仍作为单时刻展示。
@@ -36,7 +38,8 @@ export function spans(t,day) {
 function segmentLabel({task:t,day,allDay,start,end}) {
   if (t.execution) {
     const offsets = t.blockStart.slice(19)!==t.blockEnd.slice(19)
-    return clock(start)+(offsets ? ' '+t.blockStart.slice(19) : '')+'–'+clock(end)+(offsets ? ' '+t.blockEnd.slice(19) : '')
+    const before = day > t.blockStart.slice(0,10)
+    return (before?'续 · ':'')+clock(start)+(offsets ? ' '+t.blockStart.slice(19) : '')+'–'+clock(end)+(offsets ? ' '+t.blockEnd.slice(19) : '')
   }
   const before = t.startDate && t.startDate < day
   const after = t.dueDate && t.dueDate > day && !(diff(t.dueDate,day) === 1 && t.dueTime === '00:00')

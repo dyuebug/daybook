@@ -1,0 +1,67 @@
+#tasks #task-structure {
+  width: min(460px, 94vw);
+  max-height: 90dvh;
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background: var(--paper);
+  color: var(--ink);
+  padding: 0;
+  font-size: var(--font-control);
+  border-radius: var(--panel-radius);
+}
+#tasks #task-structure[open] { display:flex; flex-direction:column; }
+#task-structure::backdrop { background:var(--veil); }
+#task-structure :is(header,footer) {
+  flex:none;
+  padding:var(--space-2) var(--space-4);
+  margin:0;
+}
+#task-structure header { border-bottom:1px solid var(--line); }
+#task-structure [data-body] {
+  padding:0 var(--space-4) max(var(--space-3),env(safe-area-inset-bottom));
+  overflow:auto;
+  overscroll-behavior:contain;
+  scrollbar-width:thin;
+}
+#task-structure [data-body]:empty, #task-structure footer:has(output:empty) { display:none; }
+#task-structure footer {
+  display:flex;
+  align-items:center;
+  gap:var(--space-2);
+  max-height:34dvh;
+  overflow:auto;
+  border-top:1px solid var(--line);
+}
+#tasks #task-structure footer output { margin:0; flex:1; overflow-wrap:anywhere; color:var(--danger); }
+#tasks #task-structure output[data-kind=progress] { color:var(--sub); }
+#tasks #task-structure output[data-kind=warning] { color:var(--warning); }
+#task-structure [data-dismiss] { min-width:44px; }
+#task-structure [data-body] > :first-child { border-top:0; }
+#task-structure [data-reference] { margin:0; font-size:var(--font-small); }
+#task-structure [data-delete] { color:var(--danger); }
+#task-structure :is(header, .tr-peer) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+#task-structure h2 { margin: 0; font-size: 17px; }
+#task-structure h3, #task-structure summary { font-size: 14px; font-weight: 600; }
+#task-structure summary { cursor: pointer; padding: 12px 0; }
+#task-structure :is(form, details) { padding-block: 10px; border-top: 1px solid var(--line); }
+#task-structure form, #task-structure label { display: grid; gap: 8px; }
+#tasks #task-structure :is(input, select) {
+  min-height: 44px;
+  width: 100%;
+  min-width: 0;
+  padding: 8px;
+  color: var(--ink);
+  background: var(--canvas);
+  border-radius: 8px;
+}
+#tasks #task-structure :is(form, label) { min-width: 0; grid-template-columns: minmax(0, 1fr); }
+#tasks #task-structure button { min-height: 44px; padding: 6px 10px; flex: none; }
+#task-structure :is(p, span) { overflow-wrap: anywhere; white-space: normal; }
+#task-structure p { color: var(--sub); line-height: 1.6; margin: 6px 0 12px; }
+#tasks #task-relations[data-blocked=true] { color:var(--warning); }
+#task-structure .tr-peer + .tr-peer { border-top: 1px solid var(--line); }

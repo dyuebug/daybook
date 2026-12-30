@@ -35,7 +35,12 @@ type Filter struct {
 // 无统计信息的新库可能按状态重复遍历全部已完成项。进度始终按父项索引定位。
 const projection = `SELECT r.id,r.title,r.body,` + taskColumns
 const summaryProjection = `SELECT r.id,r.title,'',` + taskColumns
-const taskColumns = `r.remind,r.updated,
+const taskColumns = taskFields + `
+ CASE WHEN b.record_id IS NULL THEN '[]' ELSE
+ (SELECT json_group_array(json_object('blockId',block_id,'startAt',start_at,'endAt',end_at,'timezone',tzid))
+ FROM (SELECT block_id,start_at,end_at,tzid FROM task_segments WHERE record_id=m.record_id ORDER BY block_id)) END,0,0` + taskJoin + `
+ LEFT JOIN task_time_blocks b ON b.record_id=m.record_id WHERE `
+const taskFields = `r.remind,r.updated,
  m.list_id,coalesce(m.section_id,0),coalesce(m.parent_id,0),m.priority,m.status,
  m.start_date,m.start_time,m.due_date,m.due_time,m.all_day,m.sort_order,m.estimate_minutes,
  coalesce(m.series_id,0),m.created_at,m.completed_at,m.archived_at,m.deleted_at,m.version,
@@ -44,23 +49,28 @@ const taskColumns = `r.remind,r.updated,
  (SELECT count(*) FROM task_meta c INDEXED BY task_by_parent WHERE c.parent_id=m.record_id AND c.deleted_at IS NULL AND c.archived_at IS NULL AND c.status='done'),
  m.status<>'done' AND EXISTS(SELECT 1 FROM task_series s WHERE s.id=m.series_id AND s.head_id=m.record_id AND s.stopped=0),
  (SELECT count(*) FROM task_alerts a WHERE a.record_id=m.record_id AND a.enabled=1 AND a.state<>'cancelled' AND a.dismissed=0),
- coalesce(b.start_at,0),coalesce(b.end_at,0),coalesce(b.tzid,'')
- FROM task_meta m CROSS JOIN records r ON r.id=m.record_id AND r.kind='task'
- LEFT JOIN task_time_blocks b ON b.record_id=m.record_id WHERE `
+ coalesce(b.start_at,0),coalesce(b.end_at,0),coalesce(b.tzid,''),`
+const taskJoin = ` FROM task_meta m CROSS JOIN records r ON r.id=m.record_id AND r.kind='task'`
 
 type scanner interface{ Scan(...any) error }
 
 func scanTask(row scanner) (Task, error) {
 	var t Task
 	var block TimeBlock
-	var tags string
+	var tags, segments string
 	err := row.Scan(&t.ID, &t.Title, &t.Body, &t.Remind, &t.UpdatedAt,
 		&t.ListID, &t.SectionID, &t.ParentID, &t.Priority, &t.Status,
 		&t.StartDate, &t.StartTime, &t.DueDate, &t.DueTime, &t.AllDay, &t.SortOrder, &t.EstimateMinutes,
 		&t.SeriesID, &t.CreatedAt, &t.CompletedAt, &t.ArchivedAt, &t.DeletedAt, &t.Version, &tags, &t.ChildCount, &t.ChildDone,
-		&t.Repeating, &t.AlertCount, &block.StartAt, &block.EndAt, &block.Timezone)
+		&t.Repeating, &t.AlertCount, &block.StartAt, &block.EndAt, &block.Timezone, &segments, &t.BlockID, &t.primaryBlockID)
 	if block.Timezone != "" {
 		t.TimeBlock = &block
+		if err == nil && segments != "[]" {
+			err = json.Unmarshal([]byte(segments), &t.TimeBlocks)
+			if err == nil && len(t.TimeBlocks) > 0 {
+				t.BlockID = t.TimeBlocks[0].BlockID
+			}
+		}
 	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return Task{}, ErrNotFound

@@ -1,0 +1,19 @@
+#tasks .tk-execution { display:grid; gap:var(--space-1); min-width:0; }
+#tasks .tk-execution div, #tasks .tk-detail-actions { display:flex; gap:var(--space-1); align-items:center; }
+#tasks .tk-detail-actions { flex-wrap:wrap; justify-content:space-between; }
+#tasks :is(.tk-execution,.tk-detail-actions) button {
+  min-height:44px;
+  padding:var(--space-1) var(--space-2);
+  color:var(--green);
+  border-radius:var(--radius);
+  font-size:var(--font-small);
+  text-align:left;
+}
+#tasks :is(.tk-execution,.tk-detail-actions) button:enabled:hover { background:var(--hover); }
+#tasks .tk-execution button:disabled { color:var(--muted); }
+#tasks .tk-execution [data-segment]:first-child { flex:1; overflow-wrap:anywhere; }
+#tasks .tk-execution [data-locate] { min-width:44px; }
+#tasks .tk-execution small { font-size:var(--font-small); line-height:1.65; color:var(--sub); padding-block:var(--space-1); }
+#tasks .tk-history { padding:0; list-style:none; font-size:14px; }
+#tasks .tk-history li { padding:10px 0; border-bottom:1px solid var(--line); }
+#tasks .tk-history small { display:block; color:var(--muted); margin-top:4px; }

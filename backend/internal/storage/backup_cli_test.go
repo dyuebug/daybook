@@ -31,6 +31,7 @@ func backupWALFixture(t *testing.T, dir string) {
         (43,'water','饮水','2025-12-31','16:53','','',250,0,0,0,0,13),
         (44,'task','fixture-private-task','2026-01-01','09:00','','',0,0,0,0,0,14);
         INSERT INTO task_time_blocks VALUES(44,1767142800,1767146400,'Asia/Shanghai',15);
+        INSERT INTO task_segments(record_id,start_at,end_at,tzid,updated_at) VALUES(44,1767146400,1767148200,'UTC',16);
         INSERT INTO habit_entries(record_id,date,amount) VALUES(42,'2025-12-31',1000);
         INSERT INTO habit_events(record_id,date,action,amount) VALUES(42,'2025-12-31','check',1000);
         INSERT INTO health_details(record_id,metric) VALUES(43,'water');
@@ -123,9 +124,10 @@ func TestDaybookBackupCLI(t *testing.T) {
 			t.Fatal(err)
 		}
 		taskCount(t, db, "SELECT count(*) FROM assistant_actions a JOIN assistant_plans p ON p.id=a.plan WHERE a.request='sample-request' AND json_extract(p.payload,'$.text')='fixture-private-agent'", 1)
-		taskCount(t, db, "SELECT count(*) FROM task_migrations", 10)
+		taskCount(t, db, "SELECT count(*) FROM task_migrations", 11)
 		taskCount(t, db, "SELECT count(*) FROM notification_marks WHERE id='sample' AND until_at=123", 1)
 		taskCount(t, db, "SELECT count(*) FROM automation_runs r JOIN automation_rules a ON a.id=r.rule_id WHERE r.state='unknown' AND a.enabled=0", 1)
+		taskCount(t, db, "SELECT count(*) FROM task_segments WHERE record_id=44 AND block_id=2 AND start_at=1767146400 AND end_at=1767148200", 1)
 		taskCount(t, db, "SELECT count(*) FROM task_time_blocks WHERE record_id=44 AND start_at=1767142800 AND end_at=1767146400 AND tzid='Asia/Shanghai' AND updated_at=15", 1)
 		taskCount(t, db, "SELECT count(*) FROM calendar_migrations", 5)
 		checkCalendarReminderFixture(t, db)
@@ -219,12 +221,24 @@ func TestDaybookBackupCLI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	taskSQL(t, changed, "UPDATE task_segments SET end_at=end_at+120 WHERE block_id=2")
+	if err = changed.Close(); err != nil {
+		t.Fatal(err)
+	}
+	segmentDigest := digest(filepath.Join(root, "仅第二段变更"))
+	if segmentDigest == blockDigest {
+		t.Fatal("第二段未纳入业务摘要")
+	}
+	changed, err = sql.Open("sqlite", filepath.Join(dst, "daybook.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	taskSQL(t, changed, "UPDATE focus_event_links SET original_key='2024-03-01' WHERE session_id=63")
 	if err = changed.Close(); err != nil {
 		t.Fatal(err)
 	}
 	linkDigest := digest(filepath.Join(root, "专注关联变更后"))
-	if linkDigest == blockDigest {
+	if linkDigest == segmentDigest {
 		t.Fatal("专注关联原始键未纳入业务摘要")
 	}
 	changed, err = sql.Open("sqlite", filepath.Join(dst, "daybook.db"))
@@ -281,9 +295,11 @@ func TestDaybookBackupCLI(t *testing.T) {
 		{"DROP INDEX assistant_history", "智能中枢数据库结构"},
 		{"DROP TABLE assistant_actions", "智能中枢数据库结构"},
 		{"DELETE FROM task_migrations WHERE version=5", "迁移序列"},
-		{"INSERT INTO task_migrations VALUES(11,1)", "迁移序列"},
-		{"DELETE FROM task_migrations WHERE version=10", "任务执行块结构"},
+		{"INSERT INTO task_migrations VALUES(12,1)", "迁移序列"},
+		{"DELETE FROM task_migrations WHERE version>=10", "任务执行块结构"},
 		{"DROP INDEX task_blocks_time", "任务执行块结构"},
+		{"DROP INDEX task_segments_time", "任务执行块结构"},
+		{"DELETE FROM task_migrations WHERE version=11", "任务执行块结构"},
 		{"DROP TABLE task_time_blocks", "任务执行块结构"},
 		{"INSERT INTO calendar_migrations VALUES(6,1)", "日历数据库版本"},
 		{"DELETE FROM calendar_migrations WHERE version=5", "日历数据库版本"},
@@ -360,7 +376,7 @@ func TestDaybookBackupCLI(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, version := range []int{7, 8, 9} {
+	for _, version := range []int{7, 8, 9, 10} {
 		old := t.TempDir()
 		snapshot, restored := filepath.Join(old, "archive"), filepath.Join(old, "restored")
 		original := t.TempDir()
@@ -384,6 +400,11 @@ func TestDaybookBackupCLI(t *testing.T) {
 		}
 		if version >= 9 {
 			taskSQL(t, db, taskHabitAchievements+"INSERT INTO task_migrations VALUES(9,9);")
+			if version == 10 {
+				taskSQL(t, db, taskTimeBlocks+`INSERT INTO task_migrations VALUES(10,10);
+  UPDATE task_meta SET estimate_minutes=70 WHERE record_id=92;
+  INSERT INTO task_time_blocks VALUES(92,1709164800,1709168400,'UTC',123);`)
+			}
 			// 旧任务服务允许没有时区偏好，此时按 Local 解释。
 			taskSQL(t, db, "DELETE FROM prefs WHERE key='tasks.timezone'")
 		}
@@ -409,11 +430,16 @@ func TestDaybookBackupCLI(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { db.Close() })
-			taskCount(t, db, "SELECT count(*) FROM task_migrations", 10)
-			taskCount(t, db, "SELECT count(*) FROM task_time_blocks", 0)
+			taskCount(t, db, "SELECT count(*) FROM task_migrations", 11)
+			if version == 10 {
+				taskCount(t, db, "SELECT count(*) FROM task_segments WHERE block_id=1 AND record_id=92 AND start_at=1709164800 AND end_at=1709168400 AND tzid='UTC' AND updated_at=123", 1)
+				taskCount(t, db, "SELECT count(*) FROM task_activity WHERE action='baseline' AND record_id=92 AND estimate=70 AND version=4", 1)
+			} else {
+				taskCount(t, db, "SELECT count(*) FROM task_time_blocks", 0)
+			}
 			taskCount(t, db, "SELECT count(*) FROM calendar_migrations", 5)
 			taskCount(t, db, "SELECT count(*) FROM calendars", 1)
-			if version == 9 {
+			if version >= 9 {
 				taskCount(t, db, "SELECT count(*) FROM prefs WHERE key='tasks.timezone'", 0)
 				taskCount(t, db, "SELECT count(*) FROM calendar_preferences WHERE timezone='Local'", 1)
 			} else {

@@ -29,12 +29,32 @@
 #cw .cv-card[data-cw-open*=":preview:"] { border:1px dashed var(--sub); background:var(--canvas); }
 :is(#cw-task,#cw-habit,#cw-source) { width:min(460px,calc(100vw - 24px)); max-height:86dvh; overflow:auto; padding:clamp(16px,4vw,24px); overscroll-behavior:contain; overflow-wrap:anywhere; }
 :is(#cw-task,#cw-habit,#cw-source) fieldset { border:0; margin:0; padding:0; min-width:0; }
+/* 多段任务和批量表单只滚动正文，横屏也能关闭、看到保存状态并重试。 */
+:is(#cw-task,#cw-source:has(.ct-picks))[open] {
+  display:grid;
+  grid-template-rows:auto minmax(0,1fr) auto;
+  padding-block:var(--space-3);
+}
+:is(#cw-task,#cw-source:has(.ct-picks)) > .section-title {
+  margin-bottom:var(--space-2);
+  padding-bottom:var(--space-2);
+  border-bottom:1px solid var(--line);
+}
+:is(#cw-task,#cw-source:has(.ct-picks)) > fieldset { min-height:0; overflow:auto; scrollbar-width:thin; }
+:is(#cw-task,#cw-source:has(.ct-picks)) > output { max-height:26dvh; overflow:auto; }
+#cw-task .ct-period button { min-height:var(--control-height); }
+@media (pointer:coarse) {
+  :is(#cw-task,#cw-source:has(.ct-picks)) button { min-height:44px; }
+}
 :is(#cw-task,#cw-habit,#cw-source) h3 { margin:10px 0 6px; font-size:18px; }
 :is(#cw-task,#cw-habit,#cw-source) h4 { margin:16px 0 4px; }
 :is(#cw-task,#cw-habit,#cw-source) p { margin:12px 0; }
-:is(#cw-task,#cw-habit,#cw-source) .ct-body { white-space:pre-wrap; max-height:26dvh; overflow:auto; line-height:1.6; }
+:is(#cw-task,#cw-habit,#cw-source) .ct-body { white-space:pre-wrap; line-height:1.6; }
+:is(#cw-habit,#cw-source) .ct-body { max-height:26dvh; overflow:auto; }
 :is(#cw-task,#cw-habit,#cw-source) .ct-plan { display:grid; gap:7px; border-radius:12px; background:var(--canvas); padding:12px; font-size:14px; }
 :is(#cw-task,#cw-habit,#cw-source) .ct-plan button { justify-self:start; }
+#cw-task .ct-period { display:grid; gap:6px; padding-block:6px; border-top:1px solid var(--line); }
+#cw-task .ct-period[aria-current] { border-inline-start:3px solid var(--green); padding-inline-start:10px; }
 :is(#cw-task,#cw-habit,#cw-source) .ct-kids button { display:flex; gap:8px; text-align:left; width:100%; min-height:40px; border-bottom:1px solid var(--line); }
 :is(#cw-task,#cw-habit,#cw-source) .ct-kids span { flex:1; }
 :is(#cw-task,#cw-habit,#cw-source) .ct-actions { display:flex; flex-wrap:wrap; gap:7px; margin:18px 0 6px; }
@@ -50,4 +70,8 @@
 #cw-source .cw-relation button:first-child, #cw-source .ct-actions button { white-space:normal; overflow-wrap:anywhere; text-align:left; min-width:0; }
 #cw-source label { display:grid; min-width:0; gap:6px; margin:14px 0; }
 #cw-source :is(input,select) { width:100%; min-width:0; }
+#cw-source .ct-picks { max-height:32dvh; overflow:auto; border-block:1px solid var(--line); }
+#cw-source .ct-picks label { display:flex; align-items:center; min-height:44px; margin:0; gap:10px; cursor:pointer; }
+#cw-source .ct-picks input { flex:none; width:18px; height:18px; accent-color:var(--green); }
+#cw-source .ct-picks small { display:block; color:var(--sub); }
 #cw-source .ct-kids button { white-space:normal; overflow-wrap:anywhere; }

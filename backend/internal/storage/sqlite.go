@@ -4,6 +4,7 @@ package storage
 import (
 	"crypto/rand"
 	"database/sql"
+	"daybook/internal/taskschema"
 	_ "embed"
 	"fmt"
 	"strings"
@@ -87,6 +88,12 @@ var taskHabitAchievements string
 //go:embed migrations/012_record_task_blocks.sql
 var taskTimeBlocks string
 
+//go:embed migrations/013_record_segments.sql
+var taskSegments string
+
+//go:embed migrations/013_record_task_relations.sql
+var taskRelations string
+
 // 任务独立编号，不占用全库 user_version。脚本与版本记录随外层事务一起提交。
 func migrateTasks(tx *sql.Tx) error {
 	if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS task_migrations(
@@ -97,7 +104,7 @@ func migrateTasks(tx *sql.Tx) error {
 	if err := tx.QueryRow("SELECT coalesce(max(version),0),count(*) FROM task_migrations").Scan(&version, &count); err != nil {
 		return err
 	}
-	scripts := []string{recordTasks, taskRequests, taskBatches, taskRepeat, taskAlerts, taskFocus, taskHabits, taskHabitHealth, taskHabitAchievements, taskTimeBlocks}
+	scripts := []string{recordTasks, taskRequests, taskBatches, taskRepeat, taskAlerts, taskFocus, taskHabits, taskHabitHealth, taskHabitAchievements, taskTimeBlocks, taskSegments + "\n" + taskRelations}
 	if version != count || version > len(scripts) {
 		return fmt.Errorf("不支持或不连续的任务数据库版本 %d", version)
 	}
@@ -182,7 +189,7 @@ func migrateTasks(tx *sql.Tx) error {
 	if !complete {
 		return fmt.Errorf("任务数据库结构不完整，请检查备份与迁移记录")
 	}
-	return nil
+	return taskschema.Check(tx, len(scripts))
 }
 
 // MoodMetricSQL 由服务端初始化。旧版允许用户使用 mood 等任意合法编码。

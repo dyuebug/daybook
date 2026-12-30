@@ -103,6 +103,10 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 		a.calendarHTTP(w, r)
 		return
 	}
+	if strings.HasPrefix(r.URL.Path, "/api/tasks/") && strings.HasSuffix(r.URL.Path, "/documents") {
+		knowledge.WithInstance(a.db, w, r, "", func() { tasks.ServeHTTP(a.db, w, r) })
+		return
+	}
 	if r.URL.Path == "/api/tasks/ai" {
 		var provider tasks.AIProvider
 		if a.local && a.assistant != nil {

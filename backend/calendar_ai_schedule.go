@@ -194,6 +194,7 @@ func (p *aiPreview) taskSpace(ctx context.Context, tx *sql.Tx, slots []aiInterva
 		}
 		// TimeBlocks 依起点排序，重复占用只扣一次分钟数。
 		lastEnd := w.Start
+		counted := make(map[int64]bool)
 		for _, task := range blocks {
 			block := task.TimeBlock
 			if block.EndAt+buffer <= w.Start || block.StartAt-buffer >= w.End {
@@ -205,7 +206,8 @@ func (p *aiPreview) taskSpace(ctx context.Context, tx *sql.Tx, slots []aiInterva
 			if block.EndAt <= w.Start || block.StartAt >= w.End {
 				continue
 			}
-			if task.Priority == 3 {
+			if task.Priority == 3 && !counted[task.ID] {
+				counted[task.ID] = true
 				budget.focus--
 			}
 			lo, hi := max(lastEnd, block.StartAt), min(w.End, block.EndAt)

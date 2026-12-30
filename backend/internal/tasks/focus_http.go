@@ -36,7 +36,8 @@ func (r focusCommand) apply(ctx context.Context, tx *sql.Tx, f *focusState, now 
 		r.Event.Version <= 0 || r.Event.OccurrenceID == "") {
 		return ErrInvalid
 	}
-	if (r.Action == "settings") != (r.Settings != nil) || (r.Action != "start" && (r.Minutes != 0 || r.Mode != "" || r.TaskID != 0)) ||
+	if (r.Action == "settings") != (r.Settings != nil) || (r.Action != "start" && (r.Minutes != 0 || r.Mode != "")) ||
+		(r.Action != "start" && r.Action != "switch" && r.TaskID != 0) ||
 		(r.Action != "note" && r.Action != "finish" && r.Note != "") || (r.Note != "" && !validText(r.Note, 240)) {
 		return ErrInvalid
 	}
@@ -74,6 +75,15 @@ func (r focusCommand) apply(ctx context.Context, tx *sql.Tx, f *focusState, now 
 		return ErrConflict
 	}
 	switch r.Action {
+	case "switch":
+		if focusBreak(s.Mode) || r.TaskID <= 0 || r.TaskID == s.TaskID {
+			return ErrInvalid
+		}
+		// 在同一版本和事务内结束原计时并开启新一轮。目标不可用时原计时一并回滚。
+		if err := s.stop(tx, now, "finished", "", false); err != nil {
+			return err
+		}
+		return startFocus(ctx, tx, now, s.Mode, s.Planned, r.TaskID, nil)
 	case "pause":
 		if s.State != "running" {
 			return ErrConflict
@@ -147,35 +157,40 @@ func (r focusCommand) save(ctx context.Context, tx *sql.Tx, now int64) error {
 
 type focusResult struct {
 	focusState
-	Instance     string         `json:"instance"`
-	Now          int64          `json:"now"`
-	DayStart     int64          `json:"dayStart"`
-	DayEnd       int64          `json:"dayEnd"`
-	TodaySeconds int64          `json:"todaySeconds"`
-	Records      []focusSession `json:"records"`
-	Recent       []int64        `json:"recent"`
-	More         bool           `json:"more"`
+	Instance      string                       `json:"instance"`
+	Now           int64                        `json:"now"`
+	DayStart      int64                        `json:"dayStart"`
+	DayEnd        int64                        `json:"dayEnd"`
+	TodaySeconds  int64                        `json:"todaySeconds"`
+	Records       []focusSession               `json:"records"`
+	Recent        []int64                      `json:"recent"`
+	More          bool                         `json:"more"`
+	Distribution  focusDay                     `json:"distribution"`
+	Interruptions map[int64]focusInterruptions `json:"interruptions"`
+	TaskTotals    map[int64]focusTaskTotal     `json:"taskTotals"`
 }
 
 const focusSaved = "state='finished' AND deleted_at IS NULL AND mode IN ('pomodoro','countup')"
 
-func focusHistory(tx *sql.Tx, now time.Time, instance string, history bool, offset int) (focusResult, error) {
+func focusHistory(tx *sql.Tx, now time.Time, instance string, history bool, offset int, day string) (focusResult, error) {
 	out := focusResult{Instance: instance, Now: now.Unix(), Records: []focusSession{}, Recent: []int64{}}
 	period, err := Days(now, now.Location(), 0, 1)
 	if err != nil {
 		return out, err
 	}
 	out.DayStart, out.DayEnd = period.Start.Unix(), period.End.Unix()
+	if day != "" {
+		window, err := insightPeriod(now, "custom", day, day)
+		if err != nil {
+			return out, err
+		}
+		period = DateRange{Start: window.Start, End: window.End}
+	}
 	out.focusState, err = readFocus(tx)
 	if err != nil {
 		return out, err
 	}
-	// 累计已封口的有效片段。正在运行的最后一段在客户端按服务器时间补齐。
-	err = tx.QueryRow(`SELECT coalesce(sum(min(g.ended_at,?2)-max(g.started_at,?1)),0)
- FROM focus_segments g JOIN focus_sessions s ON s.id=g.session_id
- WHERE g.ended_at>?1 AND g.started_at<?2 AND s.deleted_at IS NULL
- AND s.state IN ('running','paused','finished')`, out.DayStart, out.DayEnd).Scan(&out.TodaySeconds)
-	if err != nil {
+	if err = out.distribute(tx, now, period); err != nil {
 		return out, err
 	}
 	rows, err := tx.Query(`SELECT task_id FROM focus_sessions WHERE ` + focusSaved + ` AND task_id IS NOT NULL
@@ -199,7 +214,7 @@ func focusHistory(tx *sql.Tx, now time.Time, instance string, history bool, offs
 	var args []any
 	if !history {
 		query += " AND ended_at>=? AND ended_at<?"
-		args = []any{out.DayStart, out.DayEnd}
+		args = []any{period.Start.Unix(), period.End.Unix()}
 	}
 	rows, err = tx.Query(query+" ORDER BY ended_at DESC,id DESC LIMIT 41 OFFSET ?", append(args, offset)...)
 	if err != nil {
@@ -219,7 +234,12 @@ func focusHistory(tx *sql.Tx, now time.Time, instance string, history bool, offs
 		row.Day, row.Clock = end.Format(time.DateOnly), end.Format("15:04")
 		out.Records = append(out.Records, row)
 	}
-	return out, rows.Err()
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return out, err
+	}
+	err = out.details(tx, now)
+	return out, err
 }
 
 type focusSnapshot struct {
@@ -256,8 +276,19 @@ func focusHTTP(db *sql.DB, w http.ResponseWriter, r *http.Request, now time.Time
 		return peekFocus(db, q.Get("instance"), now)
 	}
 	for key, values := range q {
-		if len(values) != 1 || (key != "instance" && key != "taskId" && key != "history" && key != "offset") {
+		if len(values) != 1 || (key != "instance" && key != "taskId" && key != "history" && key != "offset" && key != "day" && key != "sessions") {
 			return nil, ErrInvalid
+		}
+	}
+	if q.Has("sessions") && (!q.Has("taskId") || q.Get("sessions") != "1") {
+		return nil, ErrInvalid
+	}
+	if q.Has("day") {
+		if q.Has("taskId") || q.Get("history") == "1" {
+			return nil, ErrInvalid
+		}
+		if _, err := insightPeriod(now, "custom", q.Get("day"), q.Get("day")); err != nil {
+			return nil, err
 		}
 	}
 	var command focusCommand
@@ -288,13 +319,9 @@ func focusHTTP(db *sql.DB, w http.ResponseWriter, r *http.Request, now time.Time
 		if err != nil || id < 1 || q.Has("history") || q.Has("offset") {
 			return nil, ErrInvalid
 		}
-		var total, count int64
-		err = db.QueryRow("SELECT coalesce(sum(elapsed),0),count(*) FROM focus_sessions WHERE "+focusSaved+" AND task_id=?", id).Scan(&total, &count)
-		if err != nil {
-			return nil, err
-		}
-		instance, err := instanceID(db)
-		return map[string]any{"instance": instance, "taskId": id, "totalSeconds": total, "count": count}, err
+		return transaction(db, func(tx *sql.Tx) (map[string]any, error) {
+			return taskFocusSummary(tx, id, expected, q.Has("sessions"))
+		})
 	}
 	offset := 0
 	if q.Has("offset") {
@@ -319,6 +346,6 @@ func focusHTTP(db *sql.DB, w http.ResponseWriter, r *http.Request, now time.Time
 				return focusResult{}, err
 			}
 		}
-		return focusHistory(tx, now, instance, q.Get("history") == "1", offset)
+		return focusHistory(tx, now, instance, q.Get("history") == "1", offset, q.Get("day"))
 	})
 }

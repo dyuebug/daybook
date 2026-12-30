@@ -1,6 +1,6 @@
 # 04 · 数据模型与迁移设计
 
-**Phase 7–8 当前为日历 v5、任务 v10。** 新库按 [v1](../../backend/internal/storage/migrations/001_calendar.sql)、[v2](../../backend/internal/storage/migrations/002_calendar_recurrence.sql)、[v3](../../backend/internal/storage/migrations/003_calendar_focus.sql)、[v4](../../backend/internal/storage/migrations/004_calendar_relations.sql)、[v5](../../backend/internal/storage/migrations/005_calendar_reminders.sql) 顺序执行，已有库仅补缺的后续迁移。任务、账本和知识库版本链独立。未增加新发布凭据。验证只使用隔离临时库。
+**Daybook 3.0 Phase 10 当前为日历 v5、任务 v11。** 新库按 [v1](../../backend/internal/storage/migrations/001_calendar.sql)、[v2](../../backend/internal/storage/migrations/002_calendar_recurrence.sql)、[v3](../../backend/internal/storage/migrations/003_calendar_focus.sql)、[v4](../../backend/internal/storage/migrations/004_calendar_relations.sql)、[v5](../../backend/internal/storage/migrations/005_calendar_reminders.sql) 顺序执行，已有库仅补缺的后续迁移。任务、账本和知识库版本链独立。未增加新发布凭据。验证只使用隔离临时库。
 
 ## 1. 当前真实装配顺序
 
@@ -9,7 +9,7 @@
 1. 内联 schema 打开 WAL，建立 records、checks、prefs、channels、deliveries 和索引。插入缺失的 feed、pair、goal。
 2. `initRecordMetadata` 在一个事务中执行 `001_record_notes.sql`、`002_record_countdowns.sql`、`migrateTasks`、`initMoodMetric` 后提交。前两份可重复执行。`sqlite.go:52–110` 列出的 003_record_tasks 至 012_record_task_blocks 依次对应任务版本 **1–10**。检查 task_migrations 连续性、v8 首次回填及结构完整性。不能扫描文件名自动排序。
 3. `backend/internal/finance/migration.go:61–84` 的 finance.Init 独立检查 finance_migrations，已有版本 1/2 和遗留收支待迁移状态要分别处理。随后 `backend/internal/storage/knowledge.go:53–105` 的 initKnowledge 依照独立内嵌列表及 kb_migrations 升级到 v13。知识库恢复暂存库有单独入口，不应在那里初始化全局日历。
-4. `cmd/daybook-backup/inspect.go:21–53,85–103` 检查任务版本 **7–10**、实例等并生成业务摘要。`backend/internal/storage/backup_cli_test.go:108–112,150–180` 和 `tasks_test.go:99,145–149` 有当前版本和未来版本假设。仅添加任务迁移会令旧备份工具拒绝新库。
+4. `cmd/daybook-backup/inspect.go:21–53,85–103` 检查任务版本 **7–11**、实例等并生成业务摘要。`backend/internal/storage/backup_cli_test.go:108–112,150–180` 和 `tasks_test.go:99,145–149` 有当前版本和未来版本假设。仅添加任务迁移会令旧备份工具拒绝新库。
 
 ## 2. 新表与所有权
 
@@ -23,7 +23,8 @@
 | P1 calendar | `calendar_requests(instance,request_id,operation,fingerprint,result_id,result_version,receipt,created_at)` | 主键 (instance,request_id)，同事务存规范化请求指纹与最小回执，避免丢响应重复创建。回执不保存正文、密钥。未规定安全重放期限前不自动淘汰创建去重键 |
 | P3 calendar | `calendar_event_exceptions(event_id,original_key,action,override_fields,actual_start_at,actual_end_at,actual_start_date,actual_end_date,version)` | 主键 (event_id,original_key)，外键指向母项。原日期索引及按定时和全天分别建立的实际区间部分索引。override 存完整的单次可写字段 JSON 和已校验的实际时间，cancel 存 `{}`、空日期及 NULL 时间 |
 | P3 calendar | `calendar_occurrence_map(old_event_id,old_key,new_event_id,new_key)` | 前两列为主键，后两列组合唯一，两个 ID 均引用日程。仅为拆分迁移的既有例外建立对应关系 |
-| P4 tasks | `task_time_blocks(record_id,start_at,end_at,tzid,updated_at)` | record_id 主键外键指向 task_meta(record_id)，每个真实任务 0 或 1 块。索引 `task_blocks_time(start_at,end_at)`，按精确区间独立查询。版本使用父任务 version，取消后仍防止旧请求复活。仅实体清除时随父清理 |
+| P4 tasks | `task_time_blocks(record_id,start_at,end_at,tzid,updated_at)` | record_id 主键外键指向 task_meta(record_id)，每个真实任务 0 或 1 条首段兼容投影。索引 `task_blocks_time(start_at,end_at)`，按精确区间独立查询。版本使用父任务 version，取消后仍防止旧请求复活。仅实体清除时随父清理 |
+| Daybook 3.0 Phase 10 | `task_segments(block_id,record_id,start_at,end_at,tzid,updated_at)` | 一个任务可有多段，最小存续 ID 镜像到原表。另有任务动态、文档引用、依赖和模板，见[完整设计](../daybook-3-upgrade/17-待办日历与专注.md) |
 | P5 专注 | `focus_event_links(session_id,event_id,original_key)` | session_id 主键关联 focus_sessions，按事件和实例反查。会话删除只删关系，日程软删不抹专注。专注命令持有写权，关系表随 calendar 迁移装配 |
 | P6 calendar | `calendar_event_relations(event_id,original_key,target_kind,target_instance,target_id)` | 五列联合主键，original_key 必填 single 或重复原日期。按 (target_kind,target_instance,target_id) 反查。kind 仅 note、knowledge。目标 ID 用文本，保留知识库字符串 ID。跨域软引用，按可见性解析，禁止级联删除源对象 |
 | P7 calendar | `calendar_event_reminders(id,event_id,offset_value,offset_unit,local_clock,channel,enabled,active_from)`、`calendar_deliveries(event_id,original_key,rule_id,channel,fire_at,event_version,state,attempts,next_at,lease_id,lease_until)` | 偏移量非负，单位区分分钟、小时与自然日，全天配当地钟点。定义与投递历史分离，规则 ID 稳定。唯一 (event_id,original_key,rule_id,channel,fire_at)，按 (state,next_at) 和事件查找。待发失效不清已发历史 |
@@ -36,7 +37,7 @@
 - `calendar_order` 排序，`calendar_events_calendar` 统计活动母项。`calendar_events_start/end` 分别按 calendar_id 加 start_at 或 end_at，`calendar_events_dates` 按 calendar_id、start_date、end_date，`calendar_events_series` 按 calendar_id、start_date 仅收重复母项。事件索引均排除软删行。`calendar_keep_default` 与 `calendar_default_active` 保护默认项。
 - 日期、钟面、tzid、uid、rule、正文均为 TEXT。布尔值用 INTEGER 0/1。全天钟面与 tzid 为空串，偏移与派生秒均为 NULL。定时保存两端的 UTC 偏移秒和 Unix 秒，结束严格晚于开始。archived_at、deleted_at 为可空秒值。日历归档不改日程行。
 - rule 是校验后的 JSON 文本。v1 只存母项，按查询窗口生成实例。calendar_requests 保存动作、类型化请求连同动作的 SHA-256 十六进制指纹、结果 ID、版本、最小 JSON 回执和时间。业务写入与回执共同提交。无自动清理策略，后续须评估保留成本。
-- [只读检查](../../internal/calendarschema/check.go) 按版本核对 v1 至 v5 的五、七、八、九、十一张表、关键列、索引与触发器存在性及活动默认引用。备份工具保留未启用日历和 v1 的摘要顺序，v2 追加例外与映射表，v3 追加专注绑定，v4 追加内容关联，v5 追加提醒规则与投递记录，任务 v7–v9 沿用旧摘要，v10 追加按 record_id 排序的执行块摘要。恢复本身不升级，第一次运行新程序才迁移。结构检查不替代外键检查或逐行内容校验。
+- [只读检查](../../internal/calendarschema/check.go) 按版本核对 v1 至 v5 的五、七、八、九、十一张表、关键列、索引与触发器存在性及活动默认引用。备份工具保留未启用日历和 v1 的摘要顺序，v2 追加例外与映射表，v3 追加专注绑定，v4 追加内容关联，v5 追加提醒规则与投递记录，任务 v7–v9 沿用旧摘要，v10 追加按 record_id 排序的执行块摘要，v11 再按稳定主键追加五张扩展表。恢复本身不升级，第一次运行新程序才迁移。结构检查不替代外键检查或逐行内容校验。
 
 统一约定日期为合法 YYYY-MM-DD，钟面为 HH:mm，精确时刻和新增审计时间为 Unix 秒。知识库既有毫秒字段不混用。事件唯一事实为全天日期或带 TZID 的本地起止，精确秒由服务端统一解析并校验同步，不能让客户端分别写两套值。时区规则库变更后的派生值重算与待发送项调整留待后续处理。颜色只允许受限色值，文本验证长度和 UTF-8。默认日历、专注绑定与内容关联已测，提醒约束留待后续。
 
@@ -58,11 +59,11 @@
 
 ## 4. 兼容、恢复和回退
 
-P4 在 `migrateTasks` 显式追加 [012_record_task_blocks.sql](../../backend/internal/storage/migrations/012_record_task_blocks.sql)，对应 `task_migrations` v10。新库及 v9 升级库初始均无执行块。启动检查主键、字段、级联外键和索引，停服备份工具支持 v7 至 v10，拒绝更新的未知版本。旧程序可能拒绝 v10，先停服备份整个数据目录，再同步更新程序、前端与备份工具。
+P4 在 `migrateTasks` 显式追加 [012_record_task_blocks.sql](../../backend/internal/storage/migrations/012_record_task_blocks.sql)，对应 `task_migrations` v10。新库及 v9 升级库初始均无执行块。启动检查主键、字段、级联外键和索引，Phase 10 在 v10 后追加 [分段及动态](../../backend/internal/storage/migrations/013_record_segments.sql)和[依赖及模板](../../backend/internal/storage/migrations/013_record_task_relations.sql)，两份 SQL 在同一迁移事务登记一次 v11。停服备份工具支持 v7 至 v11，拒绝更新的未知版本。旧程序可能拒绝 v11，先停服备份整个数据目录，再同步更新程序、前端与备份工具。
 
 `start_at`、`end_at` 为整分钟的 Unix 秒，`updated_at` 为写入时的 Unix 秒。显式 `tzid` 保存计划时区，区间为正，包含开始、不含结束。查询条件为 `start_at < 窗口结束 AND end_at > 窗口开始`。启动和读取均不从任务开始或截止推断计划。执行安排随父任务的归档、软删除隐藏，恢复后重新可见，真正清除时级联删除。完成后保留计划只读。复制、重复模板和后继不继承，原任务截止、提醒和重复语义见[任务联动](07-module-integration.md)。
 
-全库停服备份工具按有无 calendar_migrations 兼容旧库，新增摘要随每批迁移覆盖日历业务和关联，验证重复启动、损坏库拒绝、恢复至新目录、外键检查及跨域失效引用。知识库/账本单域备份保持各自范围。还原知识库后旧 instance 引用显示失效，不能按同名或同号重绑。整库恢复可能连同 tasks.instance 一并回退，须关闭旧页面、清理或隔离未决写入，不能只凭 instance 保证恢复隔离。旧版程序可能忽略新表或拒绝 v10。回退先停服并保全当前库，再用升级前完整目录和对应程序恢复，另行核对升级后新增数据，禁止直接降版本号或删表。
+全库停服备份工具按有无 calendar_migrations 兼容旧库，新增摘要随每批迁移覆盖日历业务和关联，验证重复启动、损坏库拒绝、恢复至新目录、外键检查及跨域失效引用。知识库/账本单域备份保持各自范围。还原知识库后旧 instance 引用显示失效，不能按同名或同号重绑。整库恢复可能连同 tasks.instance 一并回退，须关闭旧页面、清理或隔离未决写入，不能只凭 instance 保证恢复隔离。旧版程序可能忽略新表或拒绝 v11。回退先停服并保全当前库，再用升级前完整目录和对应程序恢复，另行核对升级后新增数据，禁止直接降版本号或删表。
 
 ## v5 实际升级与撤回边界
 

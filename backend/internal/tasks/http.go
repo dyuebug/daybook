@@ -64,6 +64,9 @@ func ServeHTTP(db *sql.DB, w http.ResponseWriter, r *http.Request) {
 }
 
 func route(path string) (string, int64, error) {
+	if path == "/api/tasks/templates" {
+		return "templates", 0, nil
+	}
 	if path == "/api/tasks" {
 		return "collection", 0, nil
 	}
@@ -115,7 +118,7 @@ func route(path string) (string, int64, error) {
 		return "item", id, nil
 	}
 	switch op {
-	case "copy", "delete", "restore", "repeat", "alerts", "time-block", "children":
+	case "copy", "delete", "restore", "repeat", "alerts", "time-block", "children", "relations", "activity", "documents":
 		return op, id, nil
 	default:
 		return "", 0, ErrNotFound
@@ -126,6 +129,12 @@ func handle(db *sql.DB, w http.ResponseWriter, r *http.Request) (any, error) {
 	op, id, err := route(r.URL.Path)
 	if err != nil {
 		return nil, err
+	}
+	if op == "activity" || op == "documents" {
+		return executionHTTP(db, w, r, id, op)
+	}
+	if op == "relations" || op == "templates" {
+		return structureHTTP(db, w, r, op, id)
 	}
 	if op == "awards" {
 		return serveHabitAwards(db, w, r)

@@ -11,7 +11,7 @@ import { sourceDialog } from './source-dialog.js'
 import { financeDetail } from './finance.js'
 import { focusDetail, startFocus } from './focus.js'
 import { habitDetail } from './habit-detail.js'
-import { taskDetail } from './task-detail.js'
+import { taskBatch, taskDetail } from './task-detail.js'
 import { createTimeBlock, blockFromWall, blockDay } from '../tasks/time-block.js'
 import { exchange } from './exchange.js'
 import { calendarAssistant } from './assistant.js'
@@ -21,7 +21,7 @@ import { calendarEditor } from './editor.js'
 import { calendarGestures } from './gestures.js'
 import { renderView } from './views.js'
 import { labels, toolbar, layers, detail } from './panels.js'
-import { indexItems, routeFor, step, validDay, viewDays, visibleEvent, windowFor } from './range.js'
+import { indexItems, locateTaskBlock, routeFor, step, validDay, viewDays, visibleEvent, windowFor } from './range.js'
 
 const defaults = ['task','habit','count','note']
 function restore(key) {
@@ -63,7 +63,7 @@ export function mountCalendar(view, path) {
   const root = view.firstElementChild, find = sel => root.querySelector(sel)
   const left = find('.cw-left'), right = find('.cw-detail'), stage = find('.cw-stage')
   const filters=find('.cw-filters')
-  let locate=m.taskId
+  let locate=m.taskId, locateBlock=m.blockId
   if (locate && !m.layers.includes('task')) m.layers.push('task')
   const bar = find('.cw-bar'), banner = find('.cw-banner')
   const create = document.querySelector('#top [data-act="new:choose"]')
@@ -85,15 +85,15 @@ export function mountCalendar(view, path) {
       blocks.open(task,{instance,day:m.day,zone:m.zone,...options})
     } catch (e) { toast(e.message) }
   }
-  function changed(t) {
+  function changed(t,block) {
     if (!valid()) return
     queue.refresh()
     if (!t) return refresh()
-    toast(t.timeBlock?'已安排执行时间':'已取消执行安排，任务已保留')
+    toast(block?'已安排执行时间':'已取消本段执行安排，任务已保留')
     if (!m.layers.includes('task')) m.layers.push('task')
-    const day=t.timeBlock ? blockDay(t.timeBlock,m.zone) : m.day
-    const mode=t.timeBlock && ['year','month','agenda'].includes(m.mode)?'day':m.mode
-    return move(mode,validDay(day)?day:m.day,{target:t.timeBlock ? t.id : null})
+    const day=block ? blockDay(block,m.zone) : m.day
+    const mode=block && ['year','month','agenda'].includes(m.mode)?'day':m.mode
+    return move(mode,validDay(day)?day:m.day,{target:block ? t.id : null,blockId:block?.blockId})
   }
   const blocks=createTimeBlock(root,{signal,saved:changed})
   const queue=taskPanel(root,m,{signal,valid,plan,show:id=>tasks.show(id),timeline:()=>move('day',m.day)})
@@ -111,7 +111,7 @@ export function mountCalendar(view, path) {
     if (item?.source!=='task') return editor.open(m,options)
     try {
       const original={startAt:Date.parse(item.start)/1000,endAt:Date.parse(item.end)/1000,timezone:item.timezone}
-      plan({id:+item.sourceId,title:item.title,version:item.version,timeBlock:original},
+      plan({id:+item.sourceId,title:item.title,version:item.version,blockId:item.blockId,timeBlock:original},
         {timeBlock:blockFromWall(change),auto:true})
     } catch (e) { toast(e.message) }
   }
@@ -214,10 +214,11 @@ export function mountCalendar(view, path) {
       if (selected) next.scrollLeft = selected.offsetLeft - (next.clientWidth-selected.offsetWidth)/2
     }
     if (locate) {
-      const id=locate
-      locate=null
-      const target=next.querySelector('[data-cw-open="task:'+id+':block"]') ||
-        next.querySelector('[data-cw-open^="task:'+id+':"]')
+      const id=locate, blockId=locateBlock
+      locate=locateBlock=null
+      const block=locateTaskBlock(m.itemsByKey.values(),id,blockId)
+      const target=block ? next.querySelector('[data-cw-open="'+CSS.escape(block.key)+'"]') :
+        !blockId && next.querySelector('[data-cw-open^="task:'+id+':"]')
       if (target) {
         target.scrollIntoView({block:'center',inline:'nearest'})
         target.focus({preventScroll:true})
@@ -225,7 +226,7 @@ export function mountCalendar(view, path) {
       // 同日条目过密时可能被收纳。任务页跳入仍要能打开详情。
       if (m.taskId===id) {
         m.taskId=null
-        tasks.show(id)
+        tasks.show(id,null,blockId)
       }
     }
     if (active) [...root.querySelectorAll('button,input')].find(el=>el.dataset[active]===focus.dataset[active])?.focus({preventScroll:true})
@@ -282,7 +283,7 @@ export function mountCalendar(view, path) {
         const nearby=[-2,-1,0,1,2].map(n=>add(m.day,n)).filter(validDay)
         const result=await get('range',{zone:'Local',sources:'task',...windowFor(nearby)},abort)
         if (!current()) return
-        const day=result.items.find(item=>item.key==='task:'+locate+':block')?.start.slice(0,10)
+        const day=locateTaskBlock(result.items,locate,locateBlock)?.start.slice(0,10)
         if (validDay(day) && day!==m.day) {
           desired=+day.slice(8)
           setRoute(m.mode,day,true)
@@ -348,9 +349,10 @@ export function mountCalendar(view, path) {
       }
     }
   }
-  function move(mode,day,{today=false,stepping=false,replace=false,metadata=false,show=false,target=null,detailId=null,eventRef=null}={}) {
+  function move(mode,day,{today=false,stepping=false,replace=false,metadata=false,show=false,target=null,blockId=null,detailId=null,eventRef=null}={}) {
     if (!valid() || !validDay(day)) return
     locate=target
+    locateBlock=blockId
     m.taskId=detailId
     m.eventRef=eventRef
     if (!stepping) desired = +day.slice(8)
@@ -379,7 +381,7 @@ export function mountCalendar(view, path) {
     }
     if (item.source === 'focus') return focusDetail(sources,item,tasks)
     if (item.source === 'habit') return habits.show(item,day)
-    if (item.source === 'task') return tasks.show(+item.sourceId,item.timeKind==='preview'?item:null)
+    if (item.source === 'task') return tasks.show(+item.sourceId,item.timeKind==='preview'?item:null,item.blockId)
     if (item.source === 'event') return editor.open(m,{item,day})
     if (item.finance) return financeDetail(sources,item)
     if (day !== m.day) await move(m.mode,day,{show:true})
@@ -431,6 +433,7 @@ export function mountCalendar(view, path) {
     if (cwMode) return move(cwMode,cwDate)
     if (cw==='note' && !busy()) return content.compose(m.day)
     if (cw==='focus' && !busy()) return focus()
+    if (cw==='batch' && !busy() && !pending) return taskBatch(sources,m,changed)
     if (['search','analysis','exchange','ai'].includes(cw)) {
       if (pending || !m.prefs.defaultCalendarId) return toast('请等日历读取完成')
       if (overlay) dismiss()
@@ -492,7 +495,7 @@ export function mountCalendar(view, path) {
       const route = routeFor(next,m,m.today)
       if (route.taskId && !m.layers.includes('task')) m.layers.push('task')
       return move(route.mode,route.day,{replace:true,today:next==='calendar' && follow,metadata:true,
-        target:route.taskId,detailId:route.taskId,eventRef:route.eventRef})
+        target:route.taskId,blockId:route.blockId,detailId:route.taskId,eventRef:route.eventRef})
     },
     leave:()=>sources.leave() && habits.leave() && blocks.leave() && tasks.leave() && editor.leave(),
     destroy() {

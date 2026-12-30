@@ -47,6 +47,32 @@ export function blockText(block,zone) {
   return a.date+' '+stamp(a)+' – '+(b.date === a.date ? '' : b.date+' ')+stamp(b)+' · '+tz
 }
 
+// 旧服务器只返回 timeBlock。指定分段已经消失时不能退回首段。
+export function taskBlocks(task) {
+  if (task.timeBlocks?.length) return task.timeBlocks
+  return task.timeBlock ? [{...task.timeBlock,blockId:task.blockId}] : []
+}
+
+export function selectBlock(task,blockId) {
+  if (blockId == null) return task
+  const timeBlock = taskBlocks(task).find(b=>b.blockId===blockId)
+  return timeBlock && {...task,timeBlock,blockId}
+}
+
+export function blockCommand(task,add,action,values) {
+  const id = task.blockId ?? task.timeBlock?.blockId
+  const target = !add && id != null ? {blockId:id} : {}
+  if (action === 'clear') return {action,...target}
+  return {action:add?'add':'set',...target,timeBlock:blockFromWall(values)}
+}
+
+export function changedBlock(result,command) {
+  if (command.action === 'clear') return null
+  if (command.action === 'add') return taskBlocks(result).at(-1)
+  if (command.blockId != null) return selectBlock(result,command.blockId)?.timeBlock
+  return taskBlocks(result).find(b=>b.blockId===result.blockId) || result.timeBlock
+}
+
 // 待办日历的旧日期排期仍由 calendar-plan.js 处理。此处只计算独立的执行区间。
 export function blockDrop(task,{day,at,resize,sourceDay},zone) {
   const old = task.timeBlock
@@ -91,7 +117,7 @@ export function createTimeBlock(root,{signal,saved,layer}) {
   dialog.setAttribute('aria-labelledby','tk-block-title')
   root.append(dialog)
   const find = q => dialog.querySelector(q)
-  let task, instance, fields, dirty, sending, pending, composing, initial, controller, expired = false
+  let task, instance, fields, dirty, sending, pending, composing, initial, controller, adding, expired = false
   const show = text => { find('output').textContent = text }
   function leave() {
     if (!dialog.open) return true
@@ -135,9 +161,10 @@ export function createTimeBlock(root,{signal,saved,layer}) {
   }
   function open(t,options={}) {
     if (expired || signal.aborted || dialog.open || sending || !t?.id || t.preview || t.deletedAt || t.archivedAt || t.status==='done') return false
-    task = t
+    adding = !!options.add
+    task = adding ? {...t,timeBlock:null,blockId:undefined} : t
     instance = options.instance
-    const block = options.timeBlock || t.timeBlock
+    const block = options.timeBlock || task.timeBlock
     const preferredZone = block?.timezone || options.zone
     const known = clockZone(preferredZone)
     const zone = known ? preferredZone : Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
@@ -155,7 +182,8 @@ export function createTimeBlock(root,{signal,saved,layer}) {
     pending = null
     dirty = !!(options.timeBlock || options.time)
     composing = false
-    dialog.innerHTML = form(t,start,end,zone,options.device || !known)
+    dialog.innerHTML = form(task,start,end,zone,options.device || !known)
+    if (adding) find('h2').textContent = '新增执行时段'
     fields = find('form').elements
     fold('start')
     fold('end')
@@ -165,13 +193,10 @@ export function createTimeBlock(root,{signal,saved,layer}) {
     return true
   }
   function command(action) {
-    const data = {instance,version:task.version,requestId:requestId(),action}
-    if (action === 'clear') return data
     const values = Object.fromEntries(new FormData(find('form')))
     values.timezone = values.timezone.trim()
     for (const key of ['startOffset','endOffset']) if (key in values) values[key] = +values[key]
-    data.timeBlock = blockFromWall(values)
-    return data
+    return {instance,version:task.version,requestId:requestId(),...blockCommand(task,adding,action,values)}
   }
   async function send(action) {
     if (!dialog.open || sending || composing || signal.aborted || expired) return
@@ -212,7 +237,7 @@ export function createTimeBlock(root,{signal,saved,layer}) {
     dirty = false
     dialog.close()
     layer?.filterOpen(false)
-    saved(result)
+    saved(result,changedBlock(result,body))
   }
   dialog.addEventListener('cancel',e=>{ e.preventDefault(); leave() })
   dialog.addEventListener('input',()=>{

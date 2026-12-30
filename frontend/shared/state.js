@@ -2,6 +2,10 @@ import { monthStart } from './dates.js'
 
 export const meta = {
   home: ['今日概览', 'layout-dashboard'],
+  projects: ['项目管理', 'folder-open'],
+  goals: ['目标管理', 'target'],
+  tags: ['全局标签', 'tag'],
+  inbox: ['统一收集箱', 'folder-input'],
   calendar: ['全局日历', 'calendar-days'],
   stats: ['数据统计', 'chart-no-axes-combined'],
   insights: ['效率复盘', 'chart-no-axes-combined'],

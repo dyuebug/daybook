@@ -1,5 +1,6 @@
 import { btn, icon, empty, esc } from '../../shared/ui.js'
 import { s, pageSize } from '../../shared/state.js'
+import { openRelated } from '../links/entries.js'
 import { cn, add, date, diff } from '../../shared/dates.js'
 import { modal, show } from '../../app/dialog.js'
 import { field, dialog } from '../../shared/forms.js'
@@ -257,6 +258,7 @@ function detail(t, ctx) {
       btn('entries:edit:' + t.id, '编辑', 'primary') +
       btn('entries:copy:' + t.id, '复制', 'line') +
       (t.type === 'expense' ? btn('entries:refund:' + t.id, '关联退款', 'soft') : '')
+  if (s.local && !ctx.privacy && !t.deleted) html += btn('entries:links:'+t.id, '项目与标签', 'line')
   show(dialog('账单详情', html + '</div>'))
 }
 
@@ -277,6 +279,11 @@ async function batch(action, ctx, categoryId = 0) {
 export async function action(act, ctx) {
   const [cmd, arg] = act.split(':')
   switch (cmd) {
+    case 'links': {
+      if (!s.local || ctx.privacy) throw Error('仅本机关闭财务隐私后可查看关联')
+      const control = modal.querySelector('[data-act="entries:links:'+CSS.escape(arg)+'"]')
+      return openRelated(control,{kind:'transaction',instance:s.instance,id:arg},()=>modal.open && s.local && !ctx.privacy)
+    }
     case 'template':
       return ctx.openEditor({ ...byId(ctx.base.templates, arg).transaction, date: ctx.today, time: ctx.clock })
     case 'transfer':

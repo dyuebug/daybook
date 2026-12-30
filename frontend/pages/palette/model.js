@@ -1,17 +1,20 @@
 import { esc } from '../../shared/ui.js'
 import { allowed, entry, groups } from '../../app/nav-layout.js'
 import { findSettings } from '../settings/catalog.js'
+import { linkSources } from '../links/entries.js'
 
 export const sources = {
   task: ['待办','circle-check-big'], event: ['日程','calendar-days'], note: ['备忘录','notebook-pen'],
   document: ['知识库文档','file-text'], annotation: ['知识库笔记','book-open'],
   countdown: ['倒数日','calendar-clock'], settings: ['设置项','settings'], finance: ['财务','wallet'],
+  ...linkSources,
 }
 export const creates = {
   task:['待办','circle-check-big','/t'], event:['日程','calendar-days'], note:['备忘录','notebook-pen','/n'],
   water:['饮水','glass-water','/w'], health:['健康记录','heart-pulse'], habit:['习惯','target'],
   expense:['支出','arrow-up-right','/e'], income:['收入','arrow-down-left'],
   countdown:['倒数日','calendar-clock'], knowledge:['知识库速记','book-open'], focus:['专注','timer','/f'],
+  ...linkSources,
 }
 export function parseShortcut(value) {
   const match = /^\/([tnwef])(?:\s+([\s\S]*))?$/i.exec(value.trim())

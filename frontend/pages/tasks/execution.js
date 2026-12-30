@@ -1,4 +1,5 @@
 import { esc } from '../../shared/ui.js'
+import { openRelated } from '../links/entries.js'
 import { duration } from './focus-time.js'
 import { stamp } from './views.js'
 import { requestId } from './drafts.js'
@@ -38,6 +39,8 @@ export function executionDetails(root,panel,{store,signal,layer,toast}) {
     const id=m.selected
     const t=await m.drafts.flush(id)
     if (!t || signal.aborted || id!==m.selected || store.locked(id) || m.drafts.state(id).status!=='saved') return
+    if (kind==='links') return openRelated(panel.querySelector('[data-execution=links]'),
+      {kind:'task',instance:m.instance,id:String(id),version:t.version},()=>!signal.aborted && id===m.selected)
     const docs=kind==='documents'
     const d=dialog.open(docs?'关联文档':'任务动态','正在读取…')
     if (!d) return

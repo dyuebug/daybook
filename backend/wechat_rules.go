@@ -12,6 +12,9 @@ import (
 type wxDates struct{ task, calendar time.Time }
 
 var (
+	wxInboxPrefix = regexp.MustCompile(`^(?:收集|放入收集箱|/inbox)(?:[ ：:，,\n]+|$)`)
+	wxLinkQueries = map[string]string{"project.query": "项目", "goal.query": "目标", "tag.query": "全局标签", "inbox.query": "收集箱"}
+
 	wxDrink     = regexp.MustCompile(`^(?:今天)?(?:喝水|饮水|喝了水) *([0-9]{1,5}) *(?:毫升|ml|ML)?$`)
 	wxWeight    = regexp.MustCompile(`^(?:今天)?(?:([0-9]{1,2}:[0-9]{2}) *)?体重 *([0-9]{1,3}(?:\.[0-9]{1,2})?) *(?:公斤|千克|kg)$`)
 	wxFocus     = regexp.MustCompile(`^开始 *([0-9]{1,3}) *分钟专注$`)
@@ -29,8 +32,25 @@ func wxStep(tool string, args agent.Args) agent.PlanStep {
 	return agent.PlanStep{Tool: tool, Args: args}
 }
 
-// 整段备忘录作为正文处理，避免将逗号、换行后的文本解释成指令。
+// 收集箱和备忘录整段作为正文处理，避免将逗号、换行后的文本解释成指令。
 func (d wxDates) parse(text string, includeTasks bool) ([]agent.PlanStep, bool) {
+	if prefix := wxInboxPrefix.FindString(text); prefix != "" {
+		body := strings.TrimSpace(strings.TrimPrefix(text, prefix))
+		title, description, _ := strings.Cut(body, "\n")
+		if body == "" {
+			return nil, true
+		}
+		// 长段落没有标题时将原文完整保存在正文，用首句片段作标题。
+		if r := []rune(title); len(r) > 200 {
+			title, description = string(r[:80])+"…", body
+		}
+		return []agent.PlanStep{wxStep("inbox.create", agent.Args{Title: strings.TrimSpace(title), Body: description})}, true
+	}
+	for tool, name := range wxLinkQueries {
+		if text == "查询"+name || text == name+"数量" {
+			return []agent.PlanStep{wxStep(tool, agent.Args{})}, true
+		}
+	}
 	for _, prefix := range []string{"记一下", "记一条", "/note ", "备忘录 ", "新建备忘录 "} {
 		if body, ok := strings.CutPrefix(text, prefix); ok {
 			title, rest, _ := strings.Cut(strings.TrimLeft(body, " ，,：:"), "\n")

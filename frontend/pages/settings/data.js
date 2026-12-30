@@ -40,6 +40,7 @@ function storage(v, system) {
   if (system) return facts([
     ['SQLite', v.sqlite],
     ...(Number.isInteger(v.agentVersion) ? [['智能中枢', 'v' + v.agentVersion]] : []),
+    ...(Number.isInteger(v.linksVersion) ? [['跨模块关联', 'v' + v.linksVersion]] : []),
     ...(Number.isInteger(v.notificationVersion) ? [['通知中心', 'v' + v.notificationVersion]] : []),
     ['任务 · 日历', `v${taskVersion} · v${calendarVersion}`],
     ['知识库 · 财务', `v${knowledgeVersion} · ${financeVersion ? 'v' + financeVersion : '旧账待迁移'}`],

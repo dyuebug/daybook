@@ -69,6 +69,7 @@ export function layers(m) {
       <button type="button" class="line" data-cw="analysis">${icon('chart-no-axes-combined',15)}时间分析</button>
     </div>
     ${m.prefs.canManage ? `<button type="button" class="cw-plan-link line" data-cw="ai">${icon('sparkle',16)}智能日历${icon('chevron-right',14)}</button>` : ''}
+    <button type="button" class="cw-plan-link line" data-cw="links">${icon('folder-open',16)}项目与目标${icon('chevron-right',14)}</button>
     ${mini(m)}
     <div class="cw-heading"><b>我的日历</b>${m.prefs.canManage?tool('manage','管理日历','settings'):''}</div>
     ${calendars || '<small>没有可用日历</small>'}

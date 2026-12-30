@@ -1,4 +1,5 @@
 import { api } from '../../shared/api.js'
+import { openRelated } from '../links/entries.js'
 import { add, diff } from '../../shared/dates.js'
 import { check, field } from '../../shared/forms.js'
 import { esc, icon } from '../../shared/ui.js'
@@ -384,10 +385,13 @@ export function calendarEditor(root, { saved, focus, relations, reminders }) {
       <div class="cw-day-actions">${item.capabilities?.focus ? button('focus','开始专注','soft','timer') : ''}
         ${session.prefs.canManage ? button('reminders',event.hasReminders?'管理提醒':'设置提醒') : ''}
         ${restricted?'<small>已设外发提醒，仅可在本机修改或删除日程。</small>':''}
-        ${button('relations','关联内容','line','link-2')}</div>
+        ${button('relations','关联内容','line','link-2')}
+        ${button('links','项目与标签','line','tag')}</div>
       <div class="actions">${canDelete ? button('remove', '删除', 'danger', 'trash-2') : ''}
       ${button('copy', '复制', 'line', 'copy')}${canEdit ? button('edit', '编辑', 'primary', 'pencil-line') : ''}</div>`, {
       reminders: () => { close(); reminders({id:item.sourceId,occurrenceId:item.occurrenceId,version:event.version}) },
+      links: el => openRelated(el,{kind:'event',instance:session.instance,id:String(item.sourceId),
+        occurrenceId:item.occurrenceId,version:event.version},()=>dialog.open && !expired),
       relations: () => {
         const day=session.day
         close()

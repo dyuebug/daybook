@@ -93,9 +93,9 @@ export function settingsContent(key, config, tests) {
 
 function generalPanel() {
   const starts = { home: '今日', recent: '最近访问的工作区' }
-  for (const key of ['calendar','task','focus','habit','health','count','note','knowledge','ledger','stats'])
+  for (const key of ['calendar','task','inbox','projects','goals','tags','focus','habit','health','count','note','knowledge','ledger','stats'])
     starts[key] = meta[key][0]
-  starts['task/inbox'] = '收集箱'
+  starts['task/inbox'] = '待办收集箱'
   return section('启动与操作',
     select('start','默认启动页面','只在无指定地址时使用。最近访问只记这里列出的工作区，不记录文档和搜索内容。',starts) +
     select('create','默认新增操作','通用页头和手机底栏的新增入口。保留业务专用操作。',{choose:'选择类型', task:'待办', note:'备忘录',water:'喝水',weight:'体重'}) +

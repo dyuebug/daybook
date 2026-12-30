@@ -5,6 +5,7 @@ const grants = {
   drink: '饮水记录', health: '体重记录', habit: '习惯打卡', task: '待办管理',
   note: '备忘录', finance: '财务记账', calendar: '日历', focus: '专注',
   countdown: '倒数日', reminder: '设置提醒', model: '模型处理', attachment: '导入附件',
+  project: '项目数量', goal: '目标数量', tag: '全局标签数量', inbox: '收集箱',
 }
 const modes = {
   cautious: ['谨慎', '写入前逐项核对计划。'],
@@ -37,6 +38,7 @@ export function policyMarkup({ policy:p, bound, history, pending }) {
     </div>
     <div class="wechat-grants">${Object.entries(grants).map(([name,label]) =>
       switchField(name, label, p.grants[name] === true)).join('')}</div>
+    <p>发送「查询项目」「查询目标」「查询全局标签」「查询收集箱」仅返回未归档数量，排除金额目标。发送「收集：内容」需确认后才写入收集箱。</p>
     <p>模型处理会将本地未识别的本轮指令发送给配置的服务。附件仅在便捷模式下直接导入 TXT、MD，识别 PNG、JPEG 还需模型授权。</p>
     <div class="wechat-heading"><h3 id="wechat-mode">执行模式</h3>
       <div class="pref-options" role="radiogroup" aria-labelledby="wechat-mode">

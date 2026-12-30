@@ -14,6 +14,7 @@ export function workspace() {
       ${button('left', 'panel-left', '切换目录', '', false, 'kb-desktop')}
       <div class="kb-crumbs"></div>
       ${button('graph-here', 'link-2', '查看当前知识图谱')}
+      <button type="button" data-kb="links" hidden title="项目与标签" aria-label="项目与标签">${icon('tag', 17)}</button>
       <button type="button" data-kb="ask" hidden title="AI 知识助手" aria-label="AI 知识助手">${icon('brain', 17)}</button>
       <button type="button" data-kb="locate" hidden title="定位当前文档" aria-label="定位当前文档">${icon('locate-fixed', 17)}</button>
       ${button('right', 'panel-right', '切换文档大纲', '', false, 'kb-desktop')}
@@ -76,6 +77,7 @@ export function breadcrumbs(root, book, tree, doc) {
   trail.innerHTML = crumbs.join(icon('chevron-right', 13))
   trail.title = [book.name, ...path.map((n) => n.title), doc?.title].filter(Boolean).join(' / ')
   root.querySelector('[data-kb=locate]').hidden = !doc
+  root.querySelector('[data-kb=links]').hidden = !doc || root.classList.contains('kb-cached')
 }
 
 export function renderIntro(root, book, tree, start = 0) {

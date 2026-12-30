@@ -245,6 +245,7 @@ export function detail(t, lists) {
       <div class="tk-detail-actions">
         <button type="button" data-execution="activity" aria-haspopup="dialog">${icon('clock',15)}任务动态</button>
         <button type="button" data-execution="documents" aria-haspopup="dialog">${icon('link-2',15)}关联文档</button>
+        <button type="button" data-execution="links" aria-haspopup="dialog">${icon('tag',15)}项目与标签</button>
       </div>
       <div class="tk-stamps"></div>
     </fieldset></div>`

@@ -11,6 +11,7 @@ import (
 
 	"daybook/backend/internal/finance"
 	"daybook/internal/agentschema"
+	"daybook/internal/linkschema"
 	"daybook/internal/notificationschema"
 
 	_ "modernc.org/sqlite"
@@ -242,6 +243,9 @@ func initRecordMetadata(db *sql.DB) error {
 		return err
 	}
 	if err := notificationschema.Init(tx); err != nil {
+		return err
+	}
+	if err := linkschema.Init(tx); err != nil {
 		return err
 	}
 	if err := initMoodMetric(tx); err != nil {

@@ -72,6 +72,9 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch r.URL.Path {
+	case "/api/links":
+		a.linksHTTP(w, r)
+		return
 	case "/api/notifications", "/api/automation", "/api/preferences":
 		if !a.local {
 			webapi.Fail(w, http.StatusForbidden, "通知管理与个人偏好仅限本机使用")

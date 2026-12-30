@@ -6,6 +6,7 @@ import { results } from './results.js'
 import { commands, sources, highlight, parseShortcut, remember } from './model.js'
 import { openResult } from './locate.js'
 import { mountCapture } from './capture.js'
+import { linkSources } from '../links/entries.js'
 
 let active, historyOwner, queries = []
 window.addEventListener('daybook:unpair',()=>{ queries = []; historyOwner = undefined })
@@ -178,6 +179,7 @@ export function openPalette({mode='search',trigger,go,legacy,committed}) {
       mode==='recent' ? '当前知识库 · 最近访问的文档' :
       source==='finance' ? '仅本机可查 · 遵循账本隐私 · 不记录搜索词' :
       source==='settings' ? '设置项不按日期筛选' :
+      Object.hasOwn(linkSources,source) ? '按起止日期筛选，无起止日期时使用创建日 · 不含归档内容' :
       !source || source==='event' ? '日程默认查过去 30 天至未来 335 天，最多 366 天'+(!source?' · 财务需单选':'') :
       source==='document'||source==='annotation'?'按知识库更新时间筛选':'可按日期范围筛选'
     if (mode!=='recent' && q==='/') {
@@ -298,6 +300,18 @@ export function openPalette({mode='search',trigger,go,legacy,committed}) {
       if (command.startsWith('create:')) {
         const kind = command.slice(7)
         const text = parseShortcut(query)?.text || ''
+        if (Object.hasOwn(linkSources,kind)) {
+          if (button.disabled) return
+          button.disabled = true
+          try {
+            const { quickLink } = await import('../links/page.js')
+            if (current() && button.isConnected && await quickLink(kind,text)) close()
+          } finally {
+            button.disabled = false
+            if (current() && button.isConnected) button.focus({preventScroll:true})
+          }
+          return
+        }
         cancel()
         modal.innerHTML = '<div data-capture></div>'
         round = new AbortController()

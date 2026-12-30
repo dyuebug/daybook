@@ -19,6 +19,9 @@ import (
 
 // 只扩展微信需要的动作，其余保持统一中枢的业务校验和写入规则。
 func wechatSpecial(s agent.PlanStep) bool {
+	if wxLinkQueries[s.Tool] != "" || s.Tool == "inbox.create" {
+		return true
+	}
 	switch s.Tool {
 	case "task.create":
 		return s.Args.Time != ""
@@ -64,6 +67,21 @@ func wechatPrepareTx(ctx context.Context, tx *sql.Tx, s *agent.PlanStep, instanc
 	p.Title = strings.TrimSpace(p.Title)
 	if p.ID < 0 || p.Version < 0 || p.Date != "" && !records.ValidDate(p.Date) {
 		return agent.ErrInput
+	}
+	if name := wxLinkQueries[s.Tool]; name != "" {
+		if *p != (agent.Args{}) {
+			return agent.ErrInput
+		}
+		s.Preview = "查询" + name + "数量"
+		return nil
+	}
+	if s.Tool == "inbox.create" {
+		item := linkFields{Kind: "inbox", Category: "wechat", Title: p.Title, Description: p.Body}
+		if *p != (agent.Args{Title: p.Title, Body: p.Body}) || item.validate(true) != nil {
+			return agent.ErrInput
+		}
+		s.Preview = "保存到收集箱"
+		return nil
 	}
 	today := now.Format(time.DateOnly)
 	switch s.Tool {
@@ -202,7 +220,7 @@ func (a *App) executeWechat(ctx context.Context, s agent.PlanStep, request strin
 	if !wechatSpecial(s) && s.Tool != "health.drink" {
 		return a.Execute(ctx, s, request)
 	}
-	read := s.Tool == "calendar.query" || s.Tool == "countdown.query"
+	read := s.Tool == "calendar.query" || s.Tool == "countdown.query" || wxLinkQueries[s.Tool] != ""
 	if !read && request == "" {
 		return "", agent.ErrInput
 	}
@@ -241,6 +259,15 @@ func (a *App) executeWechat(ctx context.Context, s agent.PlanStep, request strin
 
 func wechatExecuteTx(ctx context.Context, tx *sql.Tx, s agent.PlanStep, instance, request string, now time.Time) (string, error) {
 	p := s.Args
+	if name := wxLinkQueries[s.Tool]; name != "" {
+		var n int
+		err := tx.QueryRowContext(ctx, `SELECT count(*) FROM link_items WHERE instance=? AND kind=? AND status!='archived' AND NOT(kind='goal' AND category='money')`, instance, strings.TrimSuffix(s.Tool, ".query")).Scan(&n)
+		return fmt.Sprintf("%s · 未归档 %d 项", name, n), err
+	}
+	if s.Tool == "inbox.create" {
+		_, err := createWechatInbox(tx, p.Title, p.Body, request)
+		return "已保存到收集箱", err
+	}
 	var id int64
 	var err error
 	switch s.Tool {

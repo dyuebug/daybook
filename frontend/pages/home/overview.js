@@ -179,6 +179,13 @@ export function mountHome(root, reload, failed, entry) {
       window.scrollBy(0,link.getBoundingClientRect().top - entry.top)
     })
   }
+  window.addEventListener('daybook:links-changed',event=>{
+    if (event.detail?.instance && event.detail.instance!==instance) return
+    const slot = slots.get('links')
+    if (!slot || !active()) return
+    slot.reader.cancel()
+    read(slot,true)
+  },{signal})
   bindPriorities(root,{...ctx,signal,refresh:reload})
   const later = setTimeout(() => {
     for (const slot of slots.values()) {

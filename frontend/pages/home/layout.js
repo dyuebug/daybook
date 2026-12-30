@@ -4,7 +4,7 @@ import { dialog } from '../../shared/forms.js'
 
 const presets = {
   default: ['默认'],
-  work: ['工作', ['priorities', 'timeline', 'tasks', 'focus', 'quick', 'notes', 'documents', 'notifications', 'sync']],
+  work: ['工作', ['priorities', 'timeline', 'tasks', 'focus', 'quick', 'notes', 'documents', 'links', 'notifications', 'sync']],
   life: ['生活', ['habits', 'health', 'water', 'quick', 'timeline', 'countdown', 'finance', 'notes', 'tasks']],
   minimal: ['极简', ['tasks', 'timeline', 'quick', 'habits']],
 }

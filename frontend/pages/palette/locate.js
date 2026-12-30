@@ -5,6 +5,7 @@ import { displayDate } from '../../shared/preferences.js'
 import { routeFor } from '../calendar/range.js'
 import { repeatText, types } from '../countdown/cards.js'
 import { openLinkedTask } from '../tasks/notices.js'
+import { linkSources, checkLinkResult } from '../links/entries.js'
 
 const missing = '原件已删除、被隐藏或已移出当前范围，请重新搜索。'
 const changed = '数据实例已改变，请刷新后重新搜索。'
@@ -50,6 +51,11 @@ async function recheck(item, signal) {
   const request = AbortSignal.any([signal, AbortSignal.timeout(10000)])
   let data
   try {
+    if (Object.hasOwn(linkSources,source)) {
+      const route = await checkLinkResult(item,request)
+      checkScope(item,owner)
+      return {...ref,route}
+    }
     data = await api('discover', ref, undefined, request, undefined, instance)
   } catch (e) {
     signal.throwIfAborted()
@@ -105,7 +111,8 @@ export async function openResult(item, { signal, close, showDetail }) {
     return openLinkedTask(+sourceId, instance)
   }
   let path
-  if (source === 'event') {
+  if (Object.hasOwn(linkSources,source)) path = found.route
+  else if (source === 'event') {
     path = ['calendar','day',date,'event',instance,sourceId,occurrenceId].join('/')
     if (!routeFor(path, {}, s.today).eventRef) throw new Error(missing)
   } else if (source === 'document' || source === 'annotation') {
@@ -115,6 +122,7 @@ export async function openResult(item, { signal, close, showDetail }) {
   } else throw new Error(missing)
   const { go } = await import('../../app/navigation.js')
   signal.throwIfAborted()
+  checkScope(found,knowledgeScope())
   close()
   return go(path)
 }

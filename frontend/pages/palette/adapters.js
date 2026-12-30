@@ -2,6 +2,7 @@ import { api, knowledgeScope } from '../../shared/api.js'
 import { ensureScope } from '../calendar/knowledge.js'
 import { hiddenCalendarIds } from './locate.js'
 import { settingItems } from './model.js'
+import { linkSources, searchLinks } from '../links/entries.js'
 
 export const pageSize = 8
 export function createReaders({instance,local,q,from,to,source}, signal) {
@@ -12,6 +13,7 @@ export function createReaders({instance,local,q,from,to,source}, signal) {
     return pending
   }
   return async function read(key, offset, requestSignal) {
+    if (Object.hasOwn(linkSources,key)) return searchLinks({instance,q,from,to},key,offset,pageSize,requestSignal)
     if (key === 'settings') {
       const items = settingItems(q,local,instance)
       return { items:items.slice(offset,offset+pageSize), more:items.length>offset+pageSize }

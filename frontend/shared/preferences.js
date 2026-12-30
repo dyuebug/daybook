@@ -1,7 +1,7 @@
 // 本地偏好只参与展示和新建默认值，不改接口参数的日期格式或业务时区。
 const key = 'daybook.general.v1'
 const choices = {
-  start: ['home', 'recent', 'calendar', 'task', 'task/inbox', 'focus', 'habit', 'health', 'count', 'note', 'knowledge', 'ledger', 'stats'],
+  start: ['home', 'recent', 'calendar', 'task', 'task/inbox', 'inbox', 'projects', 'goals', 'tags', 'focus', 'habit', 'health', 'count', 'note', 'knowledge', 'ledger', 'stats'],
   date: ['original', 'iso', 'slash', 'cn'],
   time: ['24', '12'],
   week: ['mon', 'sun'],

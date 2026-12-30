@@ -13,6 +13,7 @@ import { attachmentManager } from './manager.js'
 import { Directory, button, preference, remember, ref, query } from './tree.js'
 import { form, bookForm, nodeForm, nodeMenu, movePicker } from './forms.js'
 import { workspace, breadcrumbs, renderIntro } from './workspace.js'
+import { openRelated } from '../links/entries.js'
 import { bindGestures, treeFocus } from './gestures.js'
 import { treeView } from './tree-view.js'
 import { bindPanels, navPicker, markDeleted, showUndo } from './workspace-ux.js'
@@ -524,6 +525,16 @@ export function openKnowledge(view, top, [route, docId, source]) {
         return navPicker(key, { overlay, request, visit, bookId, problem })
       case 'nav-tags':
         return tags()
+      case 'links': {
+        if (!doc || root.classList.contains('kb-cached')) return toast('请联网重新打开文档')
+        if (editor?.pending()) return toast('请先保存当前文档')
+        const target = doc
+        if (!knowledgeScope()) await request('scope')
+        const owner = knowledgeScope()
+        if (!owner || signal.aborted || target !== doc) return
+        return openRelated(control,{kind:'document',instance:s.instance,knowledgeInstance:owner.instanceId,
+          id:String(doc.id),version:doc.revision},()=>!signal.aborted && owner===knowledgeScope() && target===doc)
+      }
       case 'graph-here':
         return visit('graph/' + (doc ? 'document/' + doc.id : 'book/' + bookId))
       case 'graph-node':

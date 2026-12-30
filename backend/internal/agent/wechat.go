@@ -32,6 +32,7 @@ var wechatTools = map[string]string{
 	"finance.preview": "finance", "finance.confirm": "finance", "finance.undo": "finance",
 	"health.drink": "drink", "health.undo": "drink", "health.weight": "health",
 	"habit.check": "habit", "focus.start": "focus", "note.create": "note", "countdown.query": "countdown",
+	"project.query": "project", "goal.query": "goal", "tag.query": "tag", "inbox.query": "inbox", "inbox.create": "inbox",
 }
 
 func (e Engine) allowed(s PlanStep) (Tool, bool) {
@@ -55,10 +56,14 @@ func (e Engine) allowed(s PlanStep) (Tool, bool) {
 	}
 	if !ok {
 		risk := "write"
-		if s.Tool == "countdown.query" {
+		if strings.HasSuffix(s.Tool, ".query") {
 			risk = "read"
 		}
-		t = tool(s.Tool, "", risk)
+		fields := ""
+		if s.Tool == "inbox.create" {
+			fields = "title body"
+		}
+		t = tool(s.Tool, fields, risk)
 	}
 	t.Identity, t.Permission = "wechat", grant
 	return t, true

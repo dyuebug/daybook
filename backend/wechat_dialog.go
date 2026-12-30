@@ -52,6 +52,9 @@ func (d wxDates) edit(p agent.Plan, text string) ([]agent.PlanStep, string) {
 		if p.Text == "开始专注" {
 			more = "开始" + strings.TrimSuffix(text, "分钟") + "分钟专注"
 		}
+		if p.Text == "收集" || p.Text == "放入收集箱" || p.Text == "/inbox" {
+			more = p.Text + " " + text
+		}
 		if p.Text == "/task" {
 			more = "/task " + text
 		}
@@ -203,5 +206,5 @@ func wxUndo(plans []agent.Plan, text string, now time.Time) (agent.PlanStep, boo
 }
 
 func wxWritten(r agent.Receipt) bool {
-	return r.State == "succeeded" && r.Tool != "calendar.query" && r.Tool != "task.list" && r.Tool != "countdown.query"
+	return r.State == "succeeded" && !strings.HasSuffix(r.Tool, ".query") && r.Tool != "task.list"
 }

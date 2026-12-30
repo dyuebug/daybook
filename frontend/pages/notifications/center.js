@@ -1,8 +1,12 @@
 import { mountPreferences } from './preferences.js'
 import { mountInbox } from './inbox.js'
 import { mountRules } from './rules.js'
+import { mountLinkFeed } from '../links/entries.js'
 
-const sections = { inbox: ['通知', mountInbox], rules: ['自动化规则', mountRules], preferences: ['个人偏好', mountPreferences] }
+const sections = {
+  inbox: ['通知', mountInbox], rules: ['自动化规则', mountRules], preferences: ['个人偏好', mountPreferences],
+  links: ['项目动态', (root,instance) => mountLinkFeed(root,instance)],
+}
 
 export function mountNotifications(root, instance, position = {}) {
   root.innerHTML = `<div class="nc">

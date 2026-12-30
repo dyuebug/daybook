@@ -1,4 +1,5 @@
 import { esc, icon } from '../../shared/ui.js'
+import { openRelated } from '../links/entries.js'
 import { toast } from '../../app/dialog.js'
 import { pendingRecords } from '../../shared/habit-db.js'
 import { hasRecordSession, writeRecord } from '../../shared/habit-data.js'
@@ -39,6 +40,7 @@ function content(item,quick) {
       <p class="ch-pending" role="status" hidden></p>
       <div class="ct-actions">
         <button type="button" class="line" data-ch="detail">${future?'查看今天的习惯详情':'打开习惯详情'}</button>
+        <button type="button" class="line" data-ch="links">目标与标签</button>
         ${quick?'<button type="button" class="primary" data-ch="check" disabled>'+esc(label)+'</button>':''}
       </div>
       ${future?'':'<h4>当日事件</h4><div class="ch-events" role="status">正在读取…</div>'}
@@ -165,6 +167,8 @@ export function habitDetail(root,{instance},{signal,valid,changed}) {
     const action=e.target.closest('button')?.dataset.ch
     if (action==='close') return close()
     if (action==='check') return check(s)
+    if (action==='links') return openRelated(find('[data-ch=links]'),
+      {kind:'habit',instance,id:String(s.id),version:s.item.version},()=>current(s))
     if (action==='detail') {
       const {day,today}=s.item.habit
       close()

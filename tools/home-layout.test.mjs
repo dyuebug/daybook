@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { bindDrag, homeLayout, normalizeLayout, presetLayout } from '../frontend/pages/home/layout.js'
 
 const ids = ['priorities', 'timeline', 'tasks', 'habits', 'focus', 'health', 'water', 'finance',
-  'countdown', 'notes', 'documents', 'notifications', 'sync', 'quick']
+  'countdown', 'notes', 'documents', 'notifications', 'sync', 'quick', 'links']
 const cards = ids.map((id) => ({ id, title: '标题', size: id === 'tasks' ? 'wide' : 'normal' }))
 const visible = (layout) => layout.filter((item) => !item.hidden).map((item) => item.id)
 
@@ -48,7 +48,10 @@ test('预设保留所有隐藏项供恢复，不生成越权卡片，重复归�
       assert.ok(layout.every((item) => partial.some(({ id }) => id === item.id)))
       assert.ok(visible(layout).length)
       if (mode === 'minimal') assert.deepEqual(visible(layout), ['tasks', 'timeline', 'quick', 'habits'])
-      if (mode === 'work') assert.ok(!visible(layout).includes('health'))
+      if (mode === 'work') {
+        assert.ok(!visible(layout).includes('health'))
+        assert.ok(visible(layout).includes('links'))
+      }
       if (mode === 'life') assert.ok(!visible(layout).includes('focus'))
     }
     assert.deepEqual(presetLayout(partial, mobile, 'constructor'), normalizeLayout(partial, mobile))

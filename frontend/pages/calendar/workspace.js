@@ -1,4 +1,5 @@
 import { api } from '../../shared/api.js'
+import { mountLinkFeed } from '../links/entries.js'
 import { add, monthStart } from '../../shared/dates.js'
 import { s, selectDay } from '../../shared/state.js'
 import { esc, icon } from '../../shared/ui.js'
@@ -434,6 +435,14 @@ export function mountCalendar(view, path) {
     if (cw==='note' && !busy()) return content.compose(m.day)
     if (cw==='focus' && !busy()) return focus()
     if (cw==='batch' && !busy() && !pending) return taskBatch(sources,m,changed)
+    if (cw==='links' && !busy()) {
+      if (overlay) dismiss()
+      const dialog=sources.open(m.day+' · 项目与目标','<div data-links></div>')
+      if (!dialog) return
+      const feed=mountLinkFeed(dialog.find('[data-links]'),instance,m.day)
+      dialog.signal.addEventListener('abort',feed.close,{once:true})
+      return
+    }
     if (['search','analysis','exchange','ai'].includes(cw)) {
       if (pending || !m.prefs.defaultCalendarId) return toast('请等日历读取完成')
       if (overlay) dismiss()

@@ -28,10 +28,12 @@ import { ledger, setLedgerPage } from '../pages/ledger/ledger.js'
 
 let closeAssistant, knowledge, models, notes, counts, tasks, center
 let efficiency, efficiencyRoute, health, healthRoute, report
-let workspace, calendarRoute, notifications
+let workspace, calendarRoute, notifications, links
 // 快速输入只在当前标签页内暂存。跨日、跨实例不能把旧标题提交给新记录。
 const quickDrafts = new Map()
 window.addEventListener('daybook:unpair', () => {
+  links?.destroy()
+  links = null
   notifications?.close()
   notifications = null
   if (pageReads.home) {
@@ -61,7 +63,7 @@ function settingsChanged() {
 // Hash 切换会保留原表单，整页退出则会清空当前标签中所有日期的未提交输入。
 window.addEventListener('beforeunload', event => {
   const unsaved = quick => quick?.instance === s.instance && quick?.form.elements.title.value
-  if (!notifications?.changed() && !(s.page === 'settings' && s.local && settingsChanged()) &&
+  if (!links?.changed() && !notifications?.changed() && !(s.page === 'settings' && s.local && settingsChanged()) &&
       !unsaved(pageReads.quick) && !Array.from(quickDrafts.values()).some(unsaved)) return
   event.preventDefault()
   event.returnValue = true
@@ -111,6 +113,15 @@ async function loadPanel(current, read, offset) {
 async function renderPage({ signal, current }, offset = s.offset) {
   const page = s.page
   let rows = [], view, section, config
+  if (['projects','goals','tags','inbox'].includes(page)) {
+    if (links) return links.refresh()
+    const { mountLinks } = await import('../pages/links/page.js')
+    if (!current()) return
+    shell()
+    s.rows = []
+    links = mountLinks($('#view'), page, pageReads.route.split('/')[1] || '')
+    return links.refresh()
+  }
   if (isHabitReport(page)) {
     if (report) return report.refresh()
     const { mountReport } = await import('../pages/habit-report/page.js')
@@ -392,6 +403,15 @@ export async function navigate(page, connectionDraft = false) {
       return
     }
   }
+  if (links) {
+    if (page === pageReads.route) return links.refresh()
+    if (!links.leave()) {
+      history.replaceState(history.state, '', '#' + pageReads.route)
+      return
+    }
+    links.destroy(page)
+    links = null
+  }
   closeBinding()
   if (closeAssistant && !closeAssistant.leave()) {
     history.replaceState(history.state, '', '#' + pageReads.route)
@@ -477,6 +497,7 @@ export async function navigate(page, connectionDraft = false) {
     healthRoute = page
     page = 'health'
   }
+  if (/^(projects|goals|tags|inbox)\/[a-zA-Z0-9_-]+$/.test(page)) page = page.split('/')[0]
   if (page.startsWith('settings/')) page = 'settings'
   if (page.startsWith('knowledge/')) page = 'knowledge'
   if (page === 'assistant/agent') page = 'assistant'

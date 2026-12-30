@@ -1,6 +1,7 @@
 import { s, selectDay } from '../../shared/state.js'
 import { btn, esc, icon } from '../../shared/ui.js'
 import { api } from '../../shared/api.js'
+import { openRelated } from '../links/entries.js'
 
 const formatter = new Intl.DateTimeFormat('zh-CN', {
   year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false,
@@ -34,6 +35,7 @@ export function writer(r, folders) {
     </div>
     <div class="writer-meta">
       ${btn('pin-note', '', 'writer-tool', '置顶')}
+      ${btn('note-links', icon('tag', 17), 'writer-tool', '项目与标签')}
       ${folders ? `<label>${icon('folder', 16)}
         <select name="folderId" aria-label="移动到文件夹"><option value="0">未分类</option>
         ${folders.map((f) => `<option value="${f.id}" ${f.id === r.folderId ? 'selected' : ''}>${esc(f.name)}</option>`).join('')}
@@ -76,6 +78,8 @@ export function writingSession(form, original, finish, onSaved = () => {}) {
   const status = form.querySelector('.writer-status')
   const remove = form.querySelector('.danger')
   const pin = form.querySelector('[data-act="pin-note"]')
+  const related = form.querySelector('[data-act="note-links"]')
+  const instance = s.instance
   const output = form.querySelector('output')
   const snapshot = () => ({
     title: title.value, body: body.value, date: date.value, time: time.value,
@@ -93,6 +97,8 @@ export function writingSession(form, original, finish, onSaved = () => {}) {
     status.classList.toggle('failed', failed)
     form.querySelector('.writer-error').hidden = !failed
     form.querySelector('.save-here').textContent = failed ? '重试' : '保存'
+    related.hidden = !record.id
+    related.disabled = !!running || deleting || failed
     remove.hidden = !record.id
     remove.disabled = !!running || deleting
   }
@@ -239,6 +245,10 @@ export function writingSession(form, original, finish, onSaved = () => {}) {
     if (act === 'focus-mode') focus()
     if (act?.startsWith('font:')) font(act.split(':')[1])
     if (act === 'save-note') flush()
+    if (act === 'note-links') leave().then(ready => {
+      if (ready && record.id && form.isConnected)
+        return openRelated(related,{kind:'note',instance,id:String(record.id),version:record.version},()=>!changed() && !deleting)
+    })
     if (act === 'discard-note') discard()
     if (act === 'abandon' && failed && confirm('确定放弃尚未保存的更改？已保存的内容会保留。')) finish()
     if (act === 'pin-note') {

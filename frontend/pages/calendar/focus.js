@@ -1,11 +1,13 @@
 import { api } from '../../shared/api.js'
+import { s } from '../../shared/state.js'
+import { openRelated } from '../links/entries.js'
 import { esc } from '../../shared/ui.js'
 import { requestId } from '../tasks/drafts.js'
 import { duration } from '../tasks/focus-time.js'
 import { action } from './source-dialog.js'
 
 export function focusDetail(dialog,item,tasks) {
-  const f=item.focus
+  const f=item.focus, instance=s.instance
   const state={finished:'已结束',paused:'已暂停',running:'进行中'}[f.state]
   const d=dialog.open('实际专注',`<h3>${esc(item.title)}</h3>
     <div class="ct-plan">
@@ -15,8 +17,10 @@ export function focusDetail(dialog,item,tasks) {
       ${f.eventId?'<small>关联日程 · '+esc(f.occurrenceId==='single'?'单次':f.occurrenceId)+'</small>':''}
     </div><div class="ct-actions">
       ${f.taskId?action('task','任务 · '+f.taskTitle):''}
+      ${f.state==='finished'?action('links','全局标签'):''}
       ${action('history','专注记录')}${action('insights','效率复盘','primary')}</div>`,{
     task:()=>{d.close();tasks.show(f.taskId)},
+    links:()=>openRelated(d.find('[data-source-action=links]'),{kind:'focus',instance,id:String(item.sourceId)},d.current),
     history:()=>{d.close();location.hash='focus'},
     insights:()=>{d.close();location.hash='insights'},
   })

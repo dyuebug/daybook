@@ -11,6 +11,7 @@ import (
 
 	"daybook/internal/agentschema"
 	"daybook/internal/calendarschema"
+	"daybook/internal/linkschema"
 	"daybook/internal/notificationschema"
 	"daybook/internal/taskschema"
 
@@ -192,6 +193,17 @@ func businessDigest(db *sql.DB, version int) (string, error) {
 			`SELECT json_array(id,is_read,deleted,until_at,revision) FROM notification_marks ORDER BY id`,
 			`SELECT json_array(id,version,enabled,config,since,binding) FROM automation_rules ORDER BY id`,
 			`SELECT json_array(id,rule_id,version,cycle,template,at,state,message,error,channel,attempts,next_at) FROM automation_runs ORDER BY id`)
+	}
+	links, err := linkschema.Check(db)
+	if err != nil {
+		return "", err
+	}
+	if links {
+		queries = append(queries,
+			`SELECT json_array(id,instance,kind,title,description,category,status,start,end,version,created,updated,options) FROM link_items ORDER BY id`,
+			`SELECT json_array(source,target,created) FROM link_edges ORDER BY source,target`,
+			`SELECT json_array(item,version,action,at,current,total,memo) FROM link_history ORDER BY item,version`,
+			`SELECT json_array(instance,request,fingerprint,result) FROM link_receipts ORDER BY instance,request`)
 	}
 	h := sha256.New()
 	for i, query := range queries {

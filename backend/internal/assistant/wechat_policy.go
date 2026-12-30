@@ -57,6 +57,7 @@ func defaultWechatPolicy() wechatPolicy {
 		Grants: map[string]bool{
 			"drink": false, "health": false, "habit": false, "task": false, "note": false, "finance": false,
 			"calendar": false, "focus": false, "countdown": false, "reminder": false, "model": false, "attachment": false,
+			"project": false, "goal": false, "tag": false, "inbox": false,
 		}}
 }
 

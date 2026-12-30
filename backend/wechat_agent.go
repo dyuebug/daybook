@@ -53,7 +53,10 @@ func (a *App) handleWechat(ctx context.Context, in assistant.WechatInput) (assis
 	if !a.local || in.Subject == "" || in.Valid == nil || !in.Valid() || in.Instance == "" || in.Instance != storage.Pref(a.db, "tasks.instance") {
 		return assistant.WechatResult{}, agent.ErrForbidden
 	}
-	text := strings.TrimSpace(strings.TrimRight(strings.TrimSpace(in.Text), "。？?!！"))
+	text := strings.TrimSpace(in.Text)
+	if !wxInboxPrefix.MatchString(text) {
+		text = strings.TrimSpace(strings.TrimRight(text, "。？?!！"))
+	}
 	if text == "" || utf8.RuneCountInString(text) > 2000 {
 		return wxFeedback("failed", "请发送不超过 2000 字的指令。")
 	}

@@ -3,15 +3,15 @@ import { esc, icon } from '../shared/ui.js'
 
 // 导航只引用已注册页面和可直接访问的子路由。固定后从原组移走。
 export const groups = [
-  ['work', '工作与计划', ['home', 'task/inbox', 'calendar', 'task', 'focus', 'calendar/classic']],
+  ['work', '工作与计划', ['home', 'task/inbox', 'calendar', 'task', 'inbox', 'projects', 'goals', 'focus', 'calendar/classic']],
   ['life', '生活与健康', ['habit', 'health', 'count', 'water', 'med', 'weight', 'sport', 'habit-notices']],
-  ['library', '内容与知识', ['note', 'knowledge', 'search']],
+  ['library', '内容与知识', ['note', 'knowledge', 'tags', 'search']],
   ['finance', '个人财务', ['ledger', 'ledger/accounts', 'income', 'expense']],
   ['reports', '数据与复盘', ['stats', 'insights', 'habit-stats', 'streak', 'awards']],
   ['system', '系统', ['assistant', 'notifications', 'settings']],
 ]
 const extra = {
-  'task/inbox': ['收集箱', 'folder'],
+  'task/inbox': ['待办收集箱', 'folder'],
   'calendar/classic': ['经典月历', 'calendar'],
   'ledger/accounts': ['账户与资产', 'landmark'],
   health: ['健康概览', 'heart-pulse'],
@@ -24,6 +24,10 @@ const extra = {
 export const entry = (key) => extra[key] || meta[key]
 const mobileLabels = {
   calendar: '日历',
+  projects: '项目',
+  goals: '目标',
+  inbox: '收集箱',
+  'task/inbox': '待办箱',
   stats: '统计',
   insights: '复盘',
   habit: '习惯',

@@ -33,6 +33,10 @@ func (a *App) wxReply(p agent.Plan, in assistant.WechatInput) (assistant.WechatR
 	}
 	out := assistant.WechatResult{State: p.State, PlanID: p.ID, ExpiresAt: p.ExpiresAt.Unix(), Reply: p.Reply}
 	for _, s := range p.Steps {
+		if (wxLinkQueries[s.Tool] != "" || s.Tool == "inbox.create") && !in.Grants[strings.SplitN(s.Tool, ".", 2)[0]] {
+			out.Reply = "请在本机核对业务授权。"
+			return out, nil
+		}
 		if strings.HasPrefix(s.Tool, "finance.") && (!in.Grants["finance"] || a.agentPrivate()) {
 			out.Reply = "请在本机核对账本隐私与授权。"
 			return out, nil
@@ -56,6 +60,8 @@ func (a *App) wxReply(p agent.Plan, in assistant.WechatInput) (assistant.WechatR
 				b.WriteString("请补充专注时长，例如「25分钟」。")
 			case "/task":
 				b.WriteString("请补充任务内容，例如「明天 买牛奶」。")
+			case "收集", "放入收集箱", "/inbox":
+				b.WriteString("请补充要保存到收集箱的内容。")
 			case "记一下", "记一条":
 				b.WriteString("请补充备忘录内容。")
 			default:

@@ -23,6 +23,7 @@ globalThis.addEventListener?.('storage', (e) => {
 
 // 日历只在明确访问知识库投影或关联时沿用当前知识库实例。
 function needsKnowledge(path,body) {
+  if (path.split('?')[0] === 'links') return body?.knowledge === true || new URLSearchParams(path.split('?')[1]).get('knowledge') === '1'
   if (path === 'discover') return ['document','annotation'].includes(body?.source)
   if (path.startsWith('knowledge/') || /^tasks\/\d+\/documents(?:\?|$)/.test(path)) return true
   if (!path.startsWith('calendar/')) return false

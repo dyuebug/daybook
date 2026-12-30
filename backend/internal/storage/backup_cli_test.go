@@ -26,6 +26,13 @@ func backupWALFixture(t *testing.T, dir string) {
         INSERT INTO notification_marks VALUES('sample',0,0,123,1);
         INSERT INTO automation_rules VALUES('sample',1,0,'{}',123,'');
         INSERT INTO automation_runs VALUES(1,'sample',1,'2026-01-01','tasks',123,'unknown','fixture-private-message','','local',1,0);
+        INSERT INTO link_items SELECT 'p1',value,'project','fixture-private-project','','','active','','',1,12,12,'{}'
+          FROM prefs WHERE key='tasks.instance';
+        INSERT INTO link_edges SELECT json_object('kind','project','instance',value,'id','p1'),
+          json_object('kind','task','instance',value,'id','44'),12 FROM prefs WHERE key='tasks.instance';
+        INSERT INTO link_history VALUES('p1',1,'create',12,0,1,'fixture-private-review');
+        INSERT INTO link_receipts SELECT value,'local:create-project','fixture-private-fingerprint',
+          json_object('kind','project','instance',value,'id','p1','version',1) FROM prefs WHERE key='tasks.instance';
         INSERT INTO records VALUES
         (42,'habit','测试习惯','2025-12-31','','','',0,0,0,0,0,12),
         (43,'water','饮水','2025-12-31','16:53','','',250,0,0,0,0,13),
@@ -127,6 +134,17 @@ func TestDaybookBackupCLI(t *testing.T) {
 		taskCount(t, db, "SELECT count(*) FROM task_migrations", 11)
 		taskCount(t, db, "SELECT count(*) FROM notification_marks WHERE id='sample' AND until_at=123", 1)
 		taskCount(t, db, "SELECT count(*) FROM automation_runs r JOIN automation_rules a ON a.id=r.rule_id WHERE r.state='unknown' AND a.enabled=0", 1)
+		taskCount(t, db, `SELECT count(*) FROM link_items i JOIN prefs p ON i.instance=p.value
+		 JOIN link_receipts r ON r.instance=i.instance AND json_extract(r.result,'$.id')=i.id
+		 JOIN link_edges e ON json_extract(e.source,'$.id')=i.id AND json_extract(e.target,'$.instance')=i.instance
+		 JOIN link_history h ON h.item=i.id AND h.version=i.version
+		 WHERE p.key='tasks.instance' AND i.title='fixture-private-project' AND json_extract(e.target,'$.id')='44'
+		 AND r.fingerprint='fixture-private-fingerprint' AND h.memo='fixture-private-review'`, 1)
+		if i == 0 {
+			taskSQL(t, db, `INSERT INTO link_items SELECT 'post-restore',value,'inbox','重启后可写','','quick','active','','',1,13,13,'{}'
+			 FROM prefs WHERE key='tasks.instance'`)
+		}
+		taskCount(t, db, "SELECT count(*) FROM link_items WHERE id='post-restore' AND title='重启后可写'", 1)
 		taskCount(t, db, "SELECT count(*) FROM task_segments WHERE record_id=44 AND block_id=2 AND start_at=1767146400 AND end_at=1767148200", 1)
 		taskCount(t, db, "SELECT count(*) FROM task_time_blocks WHERE record_id=44 AND start_at=1767142800 AND end_at=1767146400 AND tzid='Asia/Shanghai' AND updated_at=15", 1)
 		taskCount(t, db, "SELECT count(*) FROM calendar_migrations", 5)
@@ -256,6 +274,10 @@ func TestDaybookBackupCLI(t *testing.T) {
 	for _, change := range []struct{ name, query string }{
 		{"提醒规则", "UPDATE calendar_event_reminders SET active_from=456 WHERE id=17"},
 		{"投递历史", "UPDATE calendar_deliveries SET attempts=2 WHERE rule_id=17"},
+		{"项目内容", "UPDATE link_items SET title='变更项目' WHERE id='p1'"},
+		{"关联对象", "UPDATE link_edges SET target=json_set(target,'$.id','45')"},
+		{"复盘记录", "UPDATE link_history SET memo='新复盘' WHERE item='p1'"},
+		{"关联回执", "UPDATE link_receipts SET fingerprint='changed' WHERE request='local:create-project'"},
 	} {
 		changed, err = sql.Open("sqlite", filepath.Join(dst, "daybook.db"))
 		if err != nil {
@@ -291,6 +313,9 @@ func TestDaybookBackupCLI(t *testing.T) {
 	for _, tc := range []struct{ sql, reason string }{
 		{"UPDATE prefs SET value='2' WHERE key='agent.schema'", "智能中枢数据库结构"},
 		{"UPDATE prefs SET value='2' WHERE key='notifications.schema'", "通知中心数据库结构"},
+		{"UPDATE prefs SET value='2' WHERE key='links.schema'", "跨模块关联数据库结构"},
+		{"DROP TABLE link_receipts", "跨模块关联数据库结构"},
+		{"DROP INDEX link_reverse", "跨模块关联数据库结构"},
 		{"DROP INDEX automation_history", "通知中心数据库结构"},
 		{"DROP INDEX assistant_history", "智能中枢数据库结构"},
 		{"DROP TABLE assistant_actions", "智能中枢数据库结构"},
@@ -419,6 +444,7 @@ func TestDaybookBackupCLI(t *testing.T) {
 		}
 		taskCount(t, db, "SELECT count(*) FROM task_migrations", version)
 		taskCount(t, db, "SELECT count(*) FROM sqlite_schema WHERE name GLOB 'calendar*'", 0)
+		taskCount(t, db, "SELECT count(*) FROM sqlite_schema WHERE name GLOB 'link_*'", 0)
 		taskCount(t, db, "SELECT count(*) FROM habit_entries WHERE record_id=91 AND amount=1000 AND note='原备注'", 1)
 		if err = db.Close(); err != nil {
 			t.Fatal(err)
@@ -431,6 +457,8 @@ func TestDaybookBackupCLI(t *testing.T) {
 			}
 			t.Cleanup(func() { db.Close() })
 			taskCount(t, db, "SELECT count(*) FROM task_migrations", 11)
+			taskCount(t, db, "SELECT count(*) FROM prefs WHERE key='links.schema' AND value='1'", 1)
+			taskCount(t, db, "SELECT count(*) FROM link_items", 0)
 			if version == 10 {
 				taskCount(t, db, "SELECT count(*) FROM task_segments WHERE block_id=1 AND record_id=92 AND start_at=1709164800 AND end_at=1709168400 AND tzid='UTC' AND updated_at=123", 1)
 				taskCount(t, db, "SELECT count(*) FROM task_activity WHERE action='baseline' AND record_id=92 AND estimate=70 AND version=4", 1)

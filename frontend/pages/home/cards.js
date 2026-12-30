@@ -10,6 +10,7 @@ import { todayReminders } from '../countdown/milestones.js'
 import { loadFocus, loadPriorities, renderFocus, renderPriorities } from './priorities.js'
 import { loadTimeline, renderTimeline } from './timeline.js'
 import { quickCheck, status } from '../tasks/habits-view.js'
+import { homeLinks } from '../links/entries.js'
 
 export const templates = ['阅读 30 分钟', '早睡', '冥想 10 分钟']
 const get = (path, signal) => api(path, null, undefined, signal)
@@ -179,6 +180,7 @@ const definitions = [
   ['notes','随手记','notebook-pen','note',null,({items,limit}) => rowsHTML(items('note'),limit) || btn('new:note',icon('pencil-line',17)+'写点什么，留住这一刻…','write'),'note'],
   ['countdown','倒数日','timer','count',countdown,counts,'count'],
   ['documents','最近文档','book-open','knowledge',documents],
+  ['links','项目与目标','folder-open','projects',homeLinks],
   ['finance','当日收支','wallet','ledger',finance,undefined,'expense'],
   ['notifications','未读通知','bell','',null,null],
   ['sync','同步状态','refresh-cw','',null,null],

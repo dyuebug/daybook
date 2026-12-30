@@ -78,6 +78,9 @@ func ServeHTTP(db *sql.DB, local bool, w http.ResponseWriter, r *http.Request) {
 	var result any
 	var e error
 	switch r.Method + " " + r.URL.Path {
+	case "GET /api/finance/choices":
+		serveChoices(db, w, r)
+		return
 	case "GET /api/finance/subscriptions":
 		w.Header().Set("Cache-Control", "no-store")
 		result, e = Subscriptions(db)

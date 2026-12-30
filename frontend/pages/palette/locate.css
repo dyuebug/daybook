@@ -1,0 +1,17 @@
+.palette-original {
+  padding: var(--panel-inset);
+  overflow-wrap: anywhere;
+  line-height: 1.65;
+}
+.palette-original :is(small, dt) { color: var(--sub); font-size: var(--font-small); }
+.palette-original h3 { margin: var(--space-1) 0; color: var(--heading); }
+.palette-original dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-1) var(--space-3);
+  align-items: baseline;
+  padding-block: var(--space-2);
+  border-block: 1px solid var(--line);
+}
+.palette-original dd { margin: 0; }
+.palette-original p { color: var(--ink); white-space: pre-wrap; margin: 0; }

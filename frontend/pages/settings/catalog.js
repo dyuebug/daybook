@@ -17,7 +17,7 @@ const categories = [
 const targets = {
   overview: [['queue', '离线同步队列']],
   general: [['start', '默认启动与最近访问页面'], ['date', '日期显示格式'], ['time', '时间显示格式'], ['week', '星期起始日'],
-    ['zones', '时区与业务日期'], ['shortcut', '快捷键 Ctrl K'], ['create', '默认新增操作']],
+    ['zones', '时区与业务日期'], ['shortcut', '全局搜索和快速新增快捷键 Ctrl K'], ['create', '默认新增操作']],
   appearance: [['appearance', '外观与显示 · 深色浅色主题、跟随系统、强调色、字体大小、布局密度、减少动画'], ['nav', '侧栏与手机底栏 自定义导航']],
   ai: [['assistant-models', '默认模型、服务地址、密钥、模型列表、连接测试与最近错误'], ['kb-ai', '知识库 AI 授权'],
     ['agent-settings','助手角色 Agent 微信欢迎语'], ['task-ai','待办 AI 模型授权'], ['finance-ai','记账解析和分类']],
@@ -109,6 +109,15 @@ export function mountSearch(root, local, signal) {
   }, { signal })
   if (pending?.hash === location.hash) locate(root, pending.id)
   pending = undefined
+}
+
+// 同页直接聚焦原表单，跨页交由现有挂载和离开保护处理。
+export function openSetting(key, id) {
+  const hash = '#settings/' + key
+  const root = document.querySelector('.sc')
+  if (location.hash === hash && root) return locate(root, id)
+  pending = { hash, id }
+  location.hash = hash
 }
 
 let pending

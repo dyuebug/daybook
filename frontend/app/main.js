@@ -1,3 +1,4 @@
+import { openPalette, paletteOpen, paletteDirty, leavePalette } from '../pages/palette/panel.js'
 import { general, startup } from '../shared/preferences.js'
 import { openRecordDetail, detailOpen, leaveDetail, restoreDetail } from './detail.js'
 import { $, empty, esc, icon } from '../shared/ui.js'
@@ -258,6 +259,17 @@ function staleHome() {
   return quick?.form !== form || quick.day !== s.day || quick.instance !== s.instance
 }
 
+function palette(mode,trigger) {
+  if (closeMenu) {
+    closeMenu()
+    trigger = $('#bottom [data-act=menu]')
+  }
+  openPalette({mode,trigger,go,legacy:()=>show(search()),committed:kind=>{
+    // 首页只重读受影响的卡片，独立工作区保留原草稿、选择区和滚动位置。
+    if (s.page==='home' && !modal.open) currentPage().home?.afterCapture(kind)
+  }})
+}
+
 async function action(act,trigger) {
   if (staleHome() && /^(new|edit|mark|drink|home-drink|template|jump)(:|$)/.test(act))
     return toast('页面正在切换或已失效，请刷新核对后再操作')
@@ -372,8 +384,17 @@ async function action(act,trigger) {
     case 'chart':
       s.chart = arg
       return render()
+    case 'palette':
+      return palette('search',trigger)
     case 'search':
-      return show(search())
+      if (trigger?.closest('.listing')) return show(search())
+      return palette('search',trigger)
+    case 'capture':
+      if (modal.querySelector('.chooser')) {
+        modal.close()
+        return palette('create',$('#top [data-act="new:choose"]'))
+      }
+      return palette('create',trigger)
     case 'alerts': {
       const page = currentPage(), today = s.today
       const result = await page.alerts.run(({ signal }) => Promise.all([
@@ -501,16 +522,29 @@ document.addEventListener('click', (e) => {
   // 确认层本身限制重复点击，保留触发按钮的焦点供原生 dialog 返回。
   if (button?.dataset.act === 'unpair') return run(null, () => action('unpair', button))
   // 路由按钮不执行写入。临时禁用会夺走键盘焦点，外壳重绘时无法还焦。
-  const navigation = button?.dataset.act?.startsWith('go:') && button.closest('#side,#bottom')
+  const navigation = (button?.dataset.act?.startsWith('go:') && button.closest('#side,#bottom')) ||
+    ['palette','search','capture'].includes(button?.dataset.act)
   if (button) run(navigation ? null : button, () => action(button.dataset.act,button))
 })
 document.addEventListener('keydown', (e) => {
-  if (detailOpen() || document.querySelector('#nav-editor[open]')) return
+  if (paletteOpen() || detailOpen() || document.querySelector('#nav-editor[open]')) return
   if (closeMenu) {
     if (e.key === 'Escape' && !e.isComposing) closeMenu()
     return
   }
-  if (e.isComposing || composing.has(e.target) || $('.db-confirm[open]')) return
+  if (e.defaultPrevented || e.keyCode===229 || e.isComposing || composing.has(e.target) || $('.db-confirm[open]')) return
+  const key = e.key.toLowerCase()
+  const mod = (e.ctrlKey || e.metaKey) && !e.altKey
+  const alternate = e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey
+  const quickAdd = (alternate || mod && e.shiftKey) && (key==='a' || e.code==='KeyA')
+  const command = (alternate || mod && !e.shiftKey) && (key==='k' || e.code==='KeyK')
+  if (general.shortcut==='on' && (quickAdd || command)) {
+    if (e.target.closest?.('#pairing') || (!alternate && (e.target.isContentEditable ||
+        e.target.closest?.('.kb-source,.kb-doc-title,[role=textbox]')))) return
+    e.preventDefault()
+    if (e.repeat || (command && $('dialog[open]'))) return
+    return palette(quickAdd?'create':'search',e.target)
+  }
   if (s.page === 'ledger' && !modal.open && !e.isComposing && e.key === 'n' && !e.ctrlKey && !e.altKey && !e.metaKey && !e.target.matches('input,select,textarea')) {
     e.preventDefault()
     run(null, () => action('quick-money'))
@@ -524,10 +558,6 @@ document.addEventListener('keydown', (e) => {
     e.preventDefault()
     if (!e.isComposing && !e.repeat) session.flush().catch(error)
     return
-  }
-  if (general.shortcut === 'on' && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
-    e.preventDefault()
-    if (!modal.open && !document.querySelector('#cw dialog[open],#th-dialog[open],#hp-dialog[open],.habit-shell dialog[open]')) show(search())
   }
   if (e.key === 'Escape' && !e.isComposing) {
     if (!modal.open && !document.body.classList.contains('open') && e.target.type !== 'search') activeNotebook()?.escape()
@@ -550,6 +580,7 @@ function canDiscardConnection() {
   return !unsavedConnection() || confirm('放弃尚未保存的连接配置？')
 }
 window.addEventListener('hashchange', (event) => {
+  if (!leavePalette()) return history.replaceState(history.state, '', event.oldURL)
   if (!leaveDetail(event)) return
   if (writing || !canLeave())
     return history.replaceState(null, '', event.oldURL)
@@ -574,7 +605,7 @@ modal.addEventListener('cancel', (e) => {
   if (modal.querySelector('#pairing')) e.preventDefault()
 })
 window.addEventListener('beforeunload', (e) => {
-  if (!unsavedConnection() && !writing?.changed() && !activeNotebook()?.writing()?.changed() && !dirty()) return
+  if (!paletteDirty() && !unsavedConnection() && !writing?.changed() && !activeNotebook()?.writing()?.changed() && !dirty()) return
   e.preventDefault()
   e.returnValue = true
 })
@@ -584,7 +615,7 @@ document.addEventListener('visibilitychange', () => {
 })
 
 async function refresh() {
-  if (detailOpen() || document.body.classList.contains('open') || document.querySelector('#nav-editor[open]')) return
+  if (paletteOpen() || detailOpen() || document.body.classList.contains('open') || document.querySelector('#nav-editor[open]')) return
   if ($('#assistant-models[aria-busy], #model-service')) return
   if (document.hidden || modal.open || !s.today || $('input:focus, textarea:focus, select:focus, .book input:checked, .book form[data-dirty]') || $('#quick input')?.value) return
   const counts = activeCounts()
@@ -594,7 +625,7 @@ async function refresh() {
   if (page.info.busy) return
   return page.info.run(async ({ signal, current }) => {
     const info = await api('info', null, undefined, signal)
-    if (detailOpen() || !current() || version !== page.view.version) return
+    if (paletteOpen() || detailOpen() || !current() || version !== page.view.version) return
     if (counts !== activeCounts() || workspace !== activeCalendar() || workspace?.busy() || modal.open || $('#quick input')?.value) return
     if (workspace && info.instance !== s.instance) return workspace.lock()
     if (!workspace && s.day === s.today && info.today !== s.today) selectDay(info.today)
@@ -606,7 +637,7 @@ async function refresh() {
 }
 window.addEventListener('focus', () => refresh().catch(error))
 subscribeChange('daybook:health-change', { instance: () => s.instance }, () => {
-  if ((s.page==='home' || activeCalendar()?.valid()) && !modal.open) render().catch(error)
+  if ((s.page==='home' || activeCalendar()?.valid()) && !paletteOpen() && !modal.open) render().catch(error)
 })
 setInterval(() => {
   if (!activeCounts()) refresh().catch(error)

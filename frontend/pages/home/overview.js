@@ -294,6 +294,18 @@ export function mountHome(root, reload, failed, entry) {
     }
   },{signal})
   return {
+    afterCapture(kind) {
+      const affected = {task:'tasks',note:'notes',habit:'habits',expense:'finance',income:'finance',
+        water:'water',health:'health',focus:'focus',countdown:'countdown'}
+      const ids = new Set([affected[kind]])
+      if (kind!=='knowledge') ids.add('timeline')
+      for (const id of ids) {
+        const slot = slots.get(id)
+        if (!slot || slot.body.contains(document.activeElement)) continue
+        slot.reader.cancel()
+        read(slot,true)
+      }
+    },
     defer:refreshPage,
     retry() {
       root.querySelector('[data-home-error]').innerHTML = retry('day','刷新失败，已保留上次内容')

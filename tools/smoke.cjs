@@ -747,6 +747,7 @@ async function main() {
       }
     }
     await click('search')
+    await page.click('#palette [data-command="legacy"]')
     await fill('q', '骑行')
     await submit()
     await wait('旅行灵感')

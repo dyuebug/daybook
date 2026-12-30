@@ -23,6 +23,7 @@ globalThis.addEventListener?.('storage', (e) => {
 
 // 日历只在明确访问知识库投影或关联时沿用当前知识库实例。
 function needsKnowledge(path,body) {
+  if (path === 'discover') return ['document','annotation'].includes(body?.source)
   if (path.startsWith('knowledge/')) return true
   if (!path.startsWith('calendar/')) return false
   const [route,params]=path.split('?')
@@ -33,10 +34,11 @@ function needsKnowledge(path,body) {
   return query.get('sources')?.split(',').includes('knowledge')
 }
 
-function request(path, body, { pair, signal } = {}) {
+function request(path, body, { pair, signal, instance } = {}) {
   const multipart = body instanceof FormData
   const headers = { 'X-Daybook': '1' }
-  if (s.page === 'home' && s.instance && path !== 'info') headers['X-Daybook-Instance'] = s.instance
+  const expected = instance || (s.page === 'home' && s.instance)
+  if (expected && path !== 'info') headers['X-Daybook-Instance'] = expected
   if (knowledgeInstance && needsKnowledge(path,body)) headers['X-KB-Instance'] = knowledgeInstance
   if (!multipart) headers['Content-Type'] = 'application/json'
   if (pair) headers.Authorization = 'Bearer ' + pair
@@ -52,10 +54,10 @@ function request(path, body, { pair, signal } = {}) {
   })
 }
 
-export async function api(path, body, pair = token, signal, onDelta) {
+export async function api(path, body, pair = token, signal, onDelta, instance) {
   const session = sessionVersion
-  const res = await request(path, body, { pair, signal })
-  if (!body && signal?.aborted) throw new DOMException('读取已取消', 'AbortError')
+  const res = await request(path, body, { pair, signal, instance })
+  if ((!body || path==='discover') && signal?.aborted) throw new DOMException('读取已取消', 'AbortError')
   if (res.status === 401) {
     if (session === sessionVersion) {
       forgetKnowledge()
@@ -66,7 +68,7 @@ export async function api(path, body, pair = token, signal, onDelta) {
   const streaming = onDelta && res.ok && res.headers.get('Content-Type')?.startsWith('text/event-stream')
   const data = streaming ? null : await res.json()
   // 解析响应体期间也可能被切页取消，不能再写入知识库身份。
-  if (!body && signal?.aborted) throw new DOMException('读取已取消', 'AbortError')
+  if ((!body || path==='discover') && signal?.aborted) throw new DOMException('读取已取消', 'AbortError')
   if (needsKnowledge(path,body)) {
     if (session !== sessionVersion) throw new Error('登录状态已改变，请重新加载。')
     const instance = res.headers?.get?.('X-KB-Instance')

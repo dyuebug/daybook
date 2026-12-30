@@ -61,7 +61,8 @@ function paintNav(force = false) {
     <a class="brand" href="#home" aria-label="日序首页"><img src="/brand.svg" alt=""><strong>日序</strong><span>Daybook</span></a>
     <button type="button" data-rail title="${label}" aria-label="${label}" aria-expanded="${!rail}">${icon('panel-left', 18)}</button>
     ${btn('menu', icon('x'), 'nav-close', '关闭导航')}
-    </div><nav aria-label="页面">${groups.map((g) => group(g, key)).join('')}</nav>
+    </div><nav aria-label="页面">
+      ${btn('palette',icon('search',18)+'<span>搜索与命令</span>','nav-palette','搜索与命令')}${groups.map((g) => group(g, key)).join('')}</nav>
     <div class="nav-foot"><button type="button" data-custom title="自定义导航" aria-label="自定义导航">
     ${icon('list-ordered', 18)}<span>自定义导航</span></button>
     <small>${s.local ? '本地存储' : '已配对设备'}</small></div>`
@@ -146,7 +147,7 @@ export function shell() {
   rememberPage(key, s.instance)
   const title = key === s.page ? meta[s.page][0] : entry(key)[0]
   $('#top').innerHTML = `${btn('menu', icon('menu'), 'mobile', '打开导航')}<h1>${title}</h1>
- ${btn('search', icon('search', 17) + '<span>搜索记录</span>' + (general.shortcut === 'on' ? '<kbd>Ctrl K</kbd>' : ''), 'search', '搜索记录')}
+ ${btn('search', icon('search', 17) + '<span>搜索与命令</span>' + (general.shortcut === 'on' ? '<kbd>Ctrl K</kbd>' : ''), 'search', '全局搜索、命令与快速新增')}
  ${btn('alerts', icon('bell', 21), 'plain bell', '提醒中心')}
  ${primaryActions()}`
   if (document.body.classList.contains('habit-shell')) {

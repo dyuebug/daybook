@@ -98,7 +98,7 @@ function generalPanel() {
   return section('启动与操作',
     select('start','默认启动页面','只在无指定地址时使用。最近访问只记这里列出的工作区，不记录文档和搜索内容。',starts) +
     select('create','默认新增操作','通用页头和手机底栏的新增入口。保留业务专用操作。',{choose:'选择类型', task:'待办', note:'备忘录',water:'喝水',weight:'体重'}) +
-    select('shortcut','搜索快捷键','Ctrl / ⌘ K 打开搜索。编辑器保留 Ctrl / ⌘ S，Esc 用于返回。',{on:'开启',off:'关闭'})) +
+    select('shortcut','全局快捷键','Ctrl / ⌘ K 打开命令面板，Ctrl / ⌘ Shift A 快速新增。浏览器或编辑器占用时用 Alt Shift K 或 Alt Shift A。编辑器保留原有快捷键。',{on:'开启',off:'关闭'})) +
     section('日期与时间',
     select('date','日期显示格式','首页、公共日期和记录列表。输入和导出格式保持原样。',{original:'沿用原显示',cn:'中文年月日',iso:'YYYY-MM-DD',slash:'YYYY/MM/DD'}) +
     select('time','时间显示格式','应用于公共记录列表。',{24:'24 小时',12:'12 小时'}) +

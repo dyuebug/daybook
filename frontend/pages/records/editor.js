@@ -8,7 +8,7 @@ const priorities = ['普通', '重要', '中优先级', '低优先级']
 export const chooser = () =>
   dialog(
     '新建记录',
-    `<div class="chooser">${kinds.map((k) => btn('new:' + k, badge(k) + label(k))).join('')}</div>`,
+    `${btn('capture', icon('plus',17)+'快速新增 · 日程、速记等', 'line')}<div class="chooser">${kinds.map((k) => btn('new:' + k, badge(k) + label(k))).join('')}</div>`,
   )
 export function editor(k, r = {}) {
   const when = r.date ?? s.day,

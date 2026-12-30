@@ -73,6 +73,7 @@ module.exports=async function mobile(browser,url,shots) {
     assert.match(text,/BEGIN:VCALENDAR/)
     assert.doesNotMatch(text,/NativePrivate/)
     await p.keyboard.press('Control+k')
+    await tap('#palette [data-command="legacy"]')
     await el('#find [name=q]').fill('原记录检索测试')
     await el('#find [name=q]').press('Enter')
     await el('.listing .rowbody').filter({hasText:'原记录检索测试'}).first().waitFor()

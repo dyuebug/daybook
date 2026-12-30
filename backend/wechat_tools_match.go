@@ -3,6 +3,7 @@ package backend
 import (
 	"database/sql"
 	"fmt"
+	"strconv"
 	"time"
 
 	"daybook/backend/internal/agent"
@@ -32,6 +33,21 @@ func wechatMatch(tx *sql.Tx, s *agent.PlanStep) error {
 	}, p.Title, p.ID, p.ID, p.Title)
 	if err != nil {
 		return err
+	}
+	// 真实习惯匹配优先。别名仅选择已有目标，确认时仍按原件 ID 和版本复核。
+	if len(items) == 0 && s.Tool == "habit.check" && p.ID == 0 {
+		prefs, err := readPersonal(tx)
+		if err != nil {
+			return err
+		}
+		if item := prefs.Items["habit:"+p.Title]; item.Enabled {
+			id, err := strconv.ParseInt(item.Value, 10, 64)
+			if err != nil || id <= 0 {
+				return agent.ErrInput
+			}
+			p.ID, p.Title = id, ""
+			return wechatMatch(tx, s)
+		}
 	}
 	if len(items) == 0 {
 		return agent.ErrInput

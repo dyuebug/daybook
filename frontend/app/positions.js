@@ -1,7 +1,7 @@
 // 浏览器恢复滚动时列表可能还是骨架屏。只在本标签页保存短期位置，
 // 历史项只带序号，任务、日历、知识库等内部滚动容器仍由工作区管理。
 const positions = new Map()
-const sharedPages = new Set(['home', 'stats', 'settings', 'med', 'water', 'weight', 'sport', 'expense', 'income', 'search'])
+const sharedPages = new Set(['home', 'stats', 'settings', 'notifications', 'med', 'water', 'weight', 'sport', 'expense', 'income', 'search'])
 let nextPosition = 0
 let visible
 
@@ -51,4 +51,5 @@ export function showPosition(state, saved) {
     window.scrollTo(0, saved.y)
     capture()
   }
+  return visible
 }

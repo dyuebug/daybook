@@ -60,7 +60,7 @@ func TestSystemDiagnostics(t *testing.T) {
 			var v struct {
 				Jobs []struct{ Name, State, ErrorCode string }
 			}
-			if json.Unmarshal(w.Body.Bytes(), &v) != nil || len(v.Jobs) != 6 || v.Jobs[2].ErrorCode != "INTERNAL" {
+			if json.Unmarshal(w.Body.Bytes(), &v) != nil || len(v.Jobs) != 7 || v.Jobs[2].ErrorCode != "INTERNAL" || v.Jobs[6].Name != "automation" {
 				t.Fatal(v)
 			}
 		case "/api/system/status":

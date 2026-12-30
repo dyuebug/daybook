@@ -8,7 +8,7 @@ export const groups = [
   ['library', '内容与知识', ['note', 'knowledge', 'search']],
   ['finance', '个人财务', ['ledger', 'ledger/accounts', 'income', 'expense']],
   ['reports', '数据与复盘', ['stats', 'insights', 'habit-stats', 'streak', 'awards']],
-  ['system', '系统', ['assistant', 'settings']],
+  ['system', '系统', ['assistant', 'notifications', 'settings']],
 ]
 const extra = {
   'task/inbox': ['收集箱', 'folder'],
@@ -31,6 +31,7 @@ const mobileLabels = {
   focus: '专注',
   ledger: '账本',
   assistant: '助手',
+  notifications: '通知',
   search: '搜索',
   'ledger/accounts': '资产',
   'calendar/classic': '月历',
@@ -38,7 +39,7 @@ const mobileLabels = {
   'habit-notices': '习惯提醒',
 }
 export const shortName = (key) => mobileLabels[key] || entry(key)[0]
-export const allowed = (key, local) => key !== 'assistant' || !!local
+export const allowed = (key, local) => !!local || !['assistant', 'notifications'].includes(key)
 export const storageKey = 'daybook.navigation.v1'
 const keys = groups.flatMap(([, , items]) => items)
 const defaults = ['home', 'task/inbox', 'calendar', 'task']

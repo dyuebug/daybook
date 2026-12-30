@@ -148,7 +148,7 @@ export function shell() {
   const title = key === s.page ? meta[s.page][0] : entry(key)[0]
   $('#top').innerHTML = `${btn('menu', icon('menu'), 'mobile', '打开导航')}<h1>${title}</h1>
  ${btn('search', icon('search', 17) + '<span>搜索与命令</span>' + (general.shortcut === 'on' ? '<kbd>Ctrl K</kbd>' : ''), 'search', '全局搜索、命令与快速新增')}
- ${btn('alerts', icon('bell', 21), 'plain bell', '提醒中心')}
+ ${btn(s.local ? 'go:notifications' : 'alerts', icon('bell', 21), 'plain bell', s.local ? '通知中心' : '今日提醒')}
  ${primaryActions()}`
   if (document.body.classList.contains('habit-shell')) {
     if (s.page !== 'habit') mountHabitTools($('#top'), $('#top .soft'))

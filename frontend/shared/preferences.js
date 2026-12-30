@@ -39,13 +39,21 @@ export function rememberPage(page, instance) {
 }
 export function defaultList(instance, lists) {
   try {
-    const id = Number(localStorage.getItem('daybook.defaultList.' + instance))
-    if (lists.some(item => item.id === id && !item.archivedAt)) return id
+    const entry = listMemory(instance)
+    if (entry?.enabled && lists.some(item => item.id === +entry.value && !item.archivedAt)) return +entry.value
   } catch { /* 不可读取时回到收集箱 */ }
   return 1
 }
-export function saveList(instance, id) {
-  localStorage.setItem('daybook.defaultList.' + instance, String(id))
+// 沿用设置中心的历史数字值，禁用时保留 ID，老版本也会安全回到收集箱。
+export function listMemory(instance) {
+  const saved = localStorage.getItem('daybook.defaultList.' + instance)
+  const match = /^(off:)?([1-9]\d*)$/.exec(saved)
+  return match && {value:match[2], enabled:!match[1]}
+}
+export function saveList(instance, id, enabled = true) {
+  const name = 'daybook.defaultList.' + instance
+  if (id == null) localStorage.removeItem(name)
+  else localStorage.setItem(name, (enabled ? '' : 'off:') + String(id))
 }
 export const weekNames = () => general.week === 'sun' ? '日一二三四五六' : '一二三四五六日'
 export const weekStart = () => general.week === 'sun' ? 0 : 1

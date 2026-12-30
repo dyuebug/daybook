@@ -81,7 +81,7 @@ export function mountCapture(root,{kind,text='',signal,close,back}) {
     signal.addEventListener('abort',cancel,{once:true})
     try {
       const data = await api(path,null,undefined,ctl.signal,undefined,instance)
-      if (data.instance && data.instance!==instance) throw Error('数据目录已切换，请重新加载。')
+      if (data.instance && data.instance!==instance) throw Object.assign(Error('数据目录已切换，请重新加载。'), {status:409})
       return data
     } catch(e) {
       if (ctl.signal.aborted) throw Error('读取超时，请重试。')

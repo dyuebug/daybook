@@ -53,7 +53,8 @@ export function settingsContent(key, config, tests) {
     case 'wechat':
       return '<section id="settings-wechat"></section>'
     case 'notifications':
-      return local ? notifications(config, tests) + '<section id="settings-qq-chat"></section>' +
+      return local ? section('通知中心',link('notification-center','notifications','查看通知与自动化','管理未读、延后提醒、周期规则与个人偏好')) +
+        notifications(config, tests) + '<section id="settings-qq-chat"></section>' +
         section('微信',link('notify-wechat','settings/wechat','微信助手','绑定、消息接收与微信提醒')) :
         `<section id="settings-alerts"><h2>站内提醒</h2><div><button id="browser-notify" class="line" type="button">浏览器通知</button> <small role="status"></small></div><p>从提醒中心查看当日提醒，外部渠道仅在电脑端管理。</p>
         ${btn('alerts','今日提醒','line')}${link('habit-alerts','habit-notices','习惯提醒','查看当前设备的习惯与用药提醒')}</section>`

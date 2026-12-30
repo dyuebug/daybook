@@ -11,6 +11,7 @@ import (
 
 	"daybook/internal/agentschema"
 	"daybook/internal/calendarschema"
+	"daybook/internal/notificationschema"
 
 	_ "modernc.org/sqlite"
 )
@@ -169,6 +170,16 @@ func businessDigest(db *sql.DB, version int) (string, error) {
 		queries = append(queries,
 			`SELECT json_array(id,scope,conversation,version,payload) FROM assistant_plans ORDER BY id`,
 			`SELECT json_array(scope,request,fingerprint,plan,version,operation,state,created) FROM assistant_actions ORDER BY scope,request`)
+	}
+	notifications, err := notificationschema.Check(db)
+	if err != nil {
+		return "", err
+	}
+	if notifications {
+		queries = append(queries,
+			`SELECT json_array(id,is_read,deleted,until_at,revision) FROM notification_marks ORDER BY id`,
+			`SELECT json_array(id,version,enabled,config,since,binding) FROM automation_rules ORDER BY id`,
+			`SELECT json_array(id,rule_id,version,cycle,template,at,state,message,error,channel,attempts,next_at) FROM automation_runs ORDER BY id`)
 	}
 	h := sha256.New()
 	for i, query := range queries {

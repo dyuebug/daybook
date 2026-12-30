@@ -84,17 +84,18 @@ func (j *Job) Stop() {
 }
 
 type Registry struct {
-	Records, Calendar, Finance, Backup, Wechat, Messages *Job
+	Records, Calendar, Finance, Backup, Wechat, Messages, Automation *Job
 }
 
 func NewRegistry() *Registry {
 	return &Registry{
 		Records: New("reminders"), Calendar: New("calendar"), Finance: New("finance"),
 		Backup: New("knowledgeBackup"), Wechat: New("wechatConnection"), Messages: New("wechatMessages"),
+		Automation: New("automation"),
 	}
 }
 
 func (r *Registry) Snapshot() []Status {
 	return []Status{r.Records.Snapshot(), r.Calendar.Snapshot(), r.Finance.Snapshot(),
-		r.Backup.Snapshot(), r.Wechat.Snapshot(), r.Messages.Snapshot()}
+		r.Backup.Snapshot(), r.Wechat.Snapshot(), r.Messages.Snapshot(), r.Automation.Snapshot()}
 }

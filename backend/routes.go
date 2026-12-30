@@ -28,16 +28,17 @@ type Metric = records.Metric
 
 // App 为每个监听入口固定权限。只有本机实例启动后台任务。
 type App struct {
-	devResources string
-	sharing      shareStatus
-	jobs         *jobs.Registry
-	assets       string
-	db           *sql.DB
-	local        bool
-	assistant    *assistant.Service
-	calendarAI   *calendarAIState
-	knowledgeAI  knowledge.AIService
-	reminders    *reminders.Service
+	automationGate automationControl
+	devResources   string
+	sharing        shareStatus
+	jobs           *jobs.Registry
+	assets         string
+	db             *sql.DB
+	local          bool
+	assistant      *assistant.Service
+	calendarAI     *calendarAIState
+	knowledgeAI    knowledge.AIService
+	reminders      *reminders.Service
 }
 
 func newApp(db *sql.DB, local bool) *App {
@@ -68,6 +69,22 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 	// 旧客户端可省略。首页的跨模块请求必须仍指向挂载时的数据实例。
 	if id := r.Header.Get("X-Daybook-Instance"); id != "" && id != storage.Pref(a.db, "tasks.instance") {
 		webapi.Fail(w, http.StatusConflict, "数据实例已变化，请刷新后核对")
+		return
+	}
+	switch r.URL.Path {
+	case "/api/notifications", "/api/automation", "/api/preferences":
+		if !a.local {
+			webapi.Fail(w, http.StatusForbidden, "通知管理与个人偏好仅限本机使用")
+			return
+		}
+		switch r.URL.Path {
+		case "/api/notifications":
+			a.notificationsHTTP(w, r)
+		case "/api/automation":
+			a.automationHTTP(w, r)
+		case "/api/preferences":
+			a.preferencesHTTP(w, r)
+		}
 		return
 	}
 	if r.URL.Path == "/api/agent" {

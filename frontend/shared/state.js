@@ -24,6 +24,7 @@ export const meta = {
   expense: ['支出', 'arrow-up-right'],
   income: ['收入', 'arrow-down-left'],
   assistant: ['微信助手', 'headset'],
+  notifications: ['通知中心', 'bell'],
   settings: ['设置', 'settings'],
   search: ['搜索结果', 'search'],
 }

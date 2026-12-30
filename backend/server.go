@@ -102,7 +102,8 @@ func (c Config) Serve(wrap func(api http.Handler, local bool) http.Handler) erro
 	ctx, cancel := context.WithCancel(context.Background())
 	var workers sync.WaitGroup
 	defer func() { cancel(); workers.Wait() }()
-	workers.Add(3)
+	workers.Add(4)
+	go func() { defer workers.Done(); a.runAutomation(ctx) }()
 	go func() { defer workers.Done(); a.reminders.Run(ctx, a.assistant.SendReminder, a.jobs) }()
 	go func() { defer workers.Done(); finance.Scheduler(ctx, db, a.jobs.Finance) }()
 	go func() { defer workers.Done(); knowledge.BackupScheduler(ctx, db, assets, a.jobs.Backup) }()

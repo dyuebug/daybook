@@ -10,6 +10,7 @@ const jobNames = new Map([
   ['knowledgeBackup', '知识库自动备份'],
   ['wechatConnection', '微信连接'],
   ['wechatMessages', '微信消息'],
+  ['automation', '自动化规则'],
 ])
 const states = new Map([
   ['ok', '最近成功'], ['idle', '等待执行'], ['running', '执行中'], ['stopped', '已停止'], ['failed', '失败'],
@@ -39,6 +40,7 @@ function storage(v, system) {
   if (system) return facts([
     ['SQLite', v.sqlite],
     ...(Number.isInteger(v.agentVersion) ? [['智能中枢', 'v' + v.agentVersion]] : []),
+    ...(Number.isInteger(v.notificationVersion) ? [['通知中心', 'v' + v.notificationVersion]] : []),
     ['任务 · 日历', `v${taskVersion} · v${calendarVersion}`],
     ['知识库 · 财务', `v${knowledgeVersion} · ${financeVersion ? 'v' + financeVersion : '旧账待迁移'}`],
   ]) + '<p>各模块独立记录迁移版本。查看版本不会触发升级。</p>'

@@ -11,17 +11,18 @@ import (
 
 // 按各模块真实迁移链读取，不把任务版本视为整库版本。旧账待迁移时没有财务表。
 type storageSummary struct {
-	AgentVersion     int    `json:"agentVersion"`
-	SQLite           string `json:"sqlite"`
-	DatabaseBytes    int64  `json:"databaseBytes"`
-	TaskVersion      int    `json:"taskVersion"`
-	CalendarVersion  int    `json:"calendarVersion"`
-	KnowledgeVersion int    `json:"knowledgeVersion"`
-	FinanceVersion   int    `json:"financeVersion"`
-	AttachmentCount  int64  `json:"attachmentCount"`
-	AttachmentBytes  int64  `json:"attachmentBytes"`
-	ReceiptCount     int64  `json:"receiptCount"`
-	ReceiptBytes     int64  `json:"receiptBytes"`
+	NotificationVersion int    `json:"notificationVersion"`
+	AgentVersion        int    `json:"agentVersion"`
+	SQLite              string `json:"sqlite"`
+	DatabaseBytes       int64  `json:"databaseBytes"`
+	TaskVersion         int    `json:"taskVersion"`
+	CalendarVersion     int    `json:"calendarVersion"`
+	KnowledgeVersion    int    `json:"knowledgeVersion"`
+	FinanceVersion      int    `json:"financeVersion"`
+	AttachmentCount     int64  `json:"attachmentCount"`
+	AttachmentBytes     int64  `json:"attachmentBytes"`
+	ReceiptCount        int64  `json:"receiptCount"`
+	ReceiptBytes        int64  `json:"receiptBytes"`
 }
 
 func (a *App) storageInfo(w http.ResponseWriter, r *http.Request) {
@@ -31,13 +32,14 @@ func (a *App) storageInfo(w http.ResponseWriter, r *http.Request) {
 	var finance bool
 	// 统计登记的文件字节，不扫描磁盘或在单连接内读取附件正文。
 	err := a.db.QueryRowContext(ctx, `SELECT sqlite_version(),(SELECT value FROM prefs WHERE key='agent.schema'),
+		(SELECT value FROM prefs WHERE key='notifications.schema'),
 		(SELECT page_count FROM pragma_page_count)*(SELECT page_size FROM pragma_page_size),
 		(SELECT max(version) FROM task_migrations),
 		(SELECT max(version) FROM calendar_migrations),
 		(SELECT max(version) FROM kb_migrations),
 		EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='finance_migrations'),
 		count(*),coalesce(sum(size),0) FROM kb_attachments`).Scan(
-		&v.SQLite, &v.AgentVersion, &v.DatabaseBytes, &v.TaskVersion, &v.CalendarVersion, &v.KnowledgeVersion,
+		&v.SQLite, &v.AgentVersion, &v.NotificationVersion, &v.DatabaseBytes, &v.TaskVersion, &v.CalendarVersion, &v.KnowledgeVersion,
 		&finance, &v.AttachmentCount, &v.AttachmentBytes)
 	if err == nil && finance {
 		err = a.db.QueryRowContext(ctx, `SELECT (SELECT max(version) FROM finance_migrations),

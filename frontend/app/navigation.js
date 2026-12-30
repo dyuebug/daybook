@@ -28,10 +28,12 @@ import { ledger, setLedgerPage } from '../pages/ledger/ledger.js'
 
 let closeAssistant, knowledge, models, notes, counts, tasks, center
 let efficiency, efficiencyRoute, health, healthRoute, report
-let workspace, calendarRoute
+let workspace, calendarRoute, notifications
 // 快速输入只在当前标签页内暂存。跨日、跨实例不能把旧标题提交给新记录。
 const quickDrafts = new Map()
 window.addEventListener('daybook:unpair', () => {
+  notifications?.close()
+  notifications = null
   if (pageReads.home) {
     pageReads.home.abort()
     // 配对失效后不保留旧业务卡片，待办输入仍留在原表单以便复制。
@@ -59,7 +61,7 @@ function settingsChanged() {
 // Hash 切换会保留原表单，整页退出则会清空当前标签中所有日期的未提交输入。
 window.addEventListener('beforeunload', event => {
   const unsaved = quick => quick?.instance === s.instance && quick?.form.elements.title.value
-  if (!(s.page === 'settings' && s.local && settingsChanged()) &&
+  if (!notifications?.changed() && !(s.page === 'settings' && s.local && settingsChanged()) &&
       !unsaved(pageReads.quick) && !Array.from(quickDrafts.values()).some(unsaved)) return
   event.preventDefault()
   event.returnValue = true
@@ -178,6 +180,33 @@ async function renderPage({ signal, current }, offset = s.offset) {
     shell()
     s.rows = []
     knowledge = openKnowledge($('#view'), $('#top'), location.hash.slice(1).split('/').slice(1))
+    return
+  }
+  if (page === 'notifications') {
+    if (!s.local || (notifications && notifications.instance !== s.instance)) {
+      notifications?.close()
+      notifications = null
+      $('#view').innerHTML = '<p role="alert">实例或权限已变化，请重新加载并核对当前数据目录。</p>'
+      return
+    }
+    if (notifications) return notifications.refresh()
+    shell()
+    s.rows = []
+    $('#view').innerHTML = skeleton('正在打开通知中心…')
+    const { mountNotifications } = await import('../pages/notifications/center.js')
+    if (!current()) return
+    const saved = pageReads.position
+    const position = showPosition(s, saved)
+    pageReads.position = undefined
+    position.center = saved?.center || {}
+    const mounted = notifications = mountNotifications($('#view'), s.instance, position.center)
+    // 列表读取完成后再恢复滚动，用户已切换分区或滚动时不抢回位置。
+    const initial = position.center.section
+    if (saved?.y) {
+      await mounted.ready
+      if (current() && notifications === mounted && position.center.section === initial && !window.scrollY)
+        window.scrollTo(0,saved.y)
+    }
     return
   }
   if (page === 'assistant') {
@@ -345,6 +374,16 @@ async function renderPage({ signal, current }, offset = s.offset) {
 }
 
 export async function navigate(page, connectionDraft = false) {
+  if (notifications) {
+    if (page === pageReads.route && s.local) return notifications.refresh()
+    if (s.local && !notifications.leave()) {
+      history.replaceState(history.state, '', '#' + pageReads.route)
+      document.body.classList.remove('open')
+      return
+    }
+    notifications.close()
+    notifications = null
+  }
   if (s.page === 'settings' && s.local && pageReads.goalInstance === s.instance) {
     if (page === pageReads.route) return render()
     if ((connectionDraft || settingsChanged()) && !confirm('设置或连接中还有未保存的修改，确定放弃并离开？')) {
@@ -470,7 +509,7 @@ export async function navigate(page, connectionDraft = false) {
   keepQuickDraft(pageReads.quick)
   pageReads = createPage()
   pageReads.route = route
-  s.page = Object.hasOwn(meta, page) && (page !== 'assistant' || s.local) ? page : 'home'
+  s.page = Object.hasOwn(meta, page) && (!['assistant','notifications'].includes(page) || s.local) ? page : 'home'
   pageReads.position = enterPosition(s)
   s.offset = pageReads.position?.offset ?? 0
   if (validDay(ledgerDay)) {

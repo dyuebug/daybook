@@ -23,6 +23,9 @@ func backupWALFixture(t *testing.T, dir string) {
 	taskSQL(t, db, `PRAGMA wal_autocheckpoint=0; PRAGMA wal_checkpoint(TRUNCATE);
         INSERT INTO assistant_plans VALUES('sample','local','conv',1,'{"text":"fixture-private-agent"}');
         INSERT INTO assistant_actions VALUES('local','sample-request','fingerprint','sample',1,'send','succeeded',100);
+        INSERT INTO notification_marks VALUES('sample',0,0,123,1);
+        INSERT INTO automation_rules VALUES('sample',1,0,'{}',123,'');
+        INSERT INTO automation_runs VALUES(1,'sample',1,'2026-01-01','tasks',123,'unknown','fixture-private-message','','local',1,0);
         INSERT INTO records VALUES
         (42,'habit','测试习惯','2025-12-31','','','',0,0,0,0,0,12),
         (43,'water','饮水','2025-12-31','16:53','','',250,0,0,0,0,13),
@@ -121,6 +124,8 @@ func TestDaybookBackupCLI(t *testing.T) {
 		}
 		taskCount(t, db, "SELECT count(*) FROM assistant_actions a JOIN assistant_plans p ON p.id=a.plan WHERE a.request='sample-request' AND json_extract(p.payload,'$.text')='fixture-private-agent'", 1)
 		taskCount(t, db, "SELECT count(*) FROM task_migrations", 10)
+		taskCount(t, db, "SELECT count(*) FROM notification_marks WHERE id='sample' AND until_at=123", 1)
+		taskCount(t, db, "SELECT count(*) FROM automation_runs r JOIN automation_rules a ON a.id=r.rule_id WHERE r.state='unknown' AND a.enabled=0", 1)
 		taskCount(t, db, "SELECT count(*) FROM task_time_blocks WHERE record_id=44 AND start_at=1767142800 AND end_at=1767146400 AND tzid='Asia/Shanghai' AND updated_at=15", 1)
 		taskCount(t, db, "SELECT count(*) FROM calendar_migrations", 5)
 		checkCalendarReminderFixture(t, db)
@@ -271,6 +276,8 @@ func TestDaybookBackupCLI(t *testing.T) {
 	run("完整性校验失败", "create", "-data", invalid, "-backup", rejected)
 	for _, tc := range []struct{ sql, reason string }{
 		{"UPDATE prefs SET value='2' WHERE key='agent.schema'", "智能中枢数据库结构"},
+		{"UPDATE prefs SET value='2' WHERE key='notifications.schema'", "通知中心数据库结构"},
+		{"DROP INDEX automation_history", "通知中心数据库结构"},
 		{"DROP INDEX assistant_history", "智能中枢数据库结构"},
 		{"DROP TABLE assistant_actions", "智能中枢数据库结构"},
 		{"DELETE FROM task_migrations WHERE version=5", "迁移序列"},

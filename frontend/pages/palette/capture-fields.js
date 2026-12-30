@@ -1,7 +1,9 @@
 import { knowledgeScope } from '../../shared/api.js'
 import { add } from '../../shared/dates.js'
 import { defaultList } from '../../shared/preferences.js'
+import { s } from '../../shared/state.js'
 import { esc } from '../../shared/ui.js'
+import { clock, minute } from '../tasks/calendar-time.js'
 import { recordForm, recordBody } from '../health/forms.js'
 import { catOptions, itemOptions, select } from '../ledger/api.js'
 
@@ -16,7 +18,7 @@ const title = (text,label='标题') => field('title',label,text,'text','required
 const day = (value,label='日期',name='date') => field(name,label,value,'date')
 const content = text => `<label>正文<textarea name="body" rows="5" required>\n${esc(text)}</textarea></label>`
 const pair = (a,b) => '<div class="qc-pair">'+a+b+'</div>'
-const options = (key,label,rows) => select(key,label,'',[['','请选择'],...rows],'required')
+const options = (key,label,rows,value='') => select(key,label,value,[['','请选择'],...rows],'required')
 const numeric = (value,valid) => valid.test(value) ? value : ''
 
 // 仅解析用户明示的数值，不根据描述推测金额、分类或账户。
@@ -25,27 +27,50 @@ export function expenseArgs(text) {
   return hit ? { amount:hit[1], title:hit[2] || '' } : { amount:'', title:text }
 }
 
-function ledgerFields(base,kind,text) {
+// 偏好仅用于预填。旧服务缺少接口时保留原有录入流程，不能吞掉实例或身份变化。
+async function defaults(scope,instance,read) {
+  if (!s.local || !instance) return {}
+  let data
+  try { data = await read('preferences?scope='+scope) }
+  catch (e) {
+    if (e.status===409 || e.message==='PAIR' || e.name==='AbortError') throw e
+    return {}
+  }
+  if (data?.instance!==instance) throw Error('数据目录已切换，请重新加载。')
+  return Object.fromEntries(Object.entries(data.items || {}).filter(([,item]) => item.enabled).map(([k,v])=>[k,v.value]))
+}
+
+function ledgerFields(base,kind,text,account) {
   const {amount,title:label} = expenseArgs(text)
   const accounts = itemOptions(base.accounts)
   const categories = catOptions(base,base.categories.filter(c => c.direction === kind))
   if (!accounts.length || !categories.length) throw Error('请先在账本设置可用账户与分类。')
   return pair(field('amount','金额（元）',amount,'text','required inputmode="decimal"'),title(label,'用途')) +
-    pair(options('accountId','账户',accounts),options('categoryId','分类',categories)) +
+    pair(options('accountId','账户',accounts,accounts.some(([id])=>String(id)===account) ? account : ''),options('categoryId','分类',categories)) +
     pair(day(base.today),field('time','时间',base.clock,'time')) +
     '<small>按账本时区记录，计入统计。'+(kind==='expense'?'此笔支出计入预算。':'')+'</small>'
 }
 
-function eventFields(prefs,calendars,info,text) {
+function suggestedEnd(start, duration, limit) {
+  if (!start) return ''
+  const end = minute(start) + duration
+  return end < 1440 && end <= minute(limit) ? clock(end) : ''
+}
+
+function eventFields(prefs,calendars,info,text,{work,meeting}) {
   const zone = prefs.timezone==='Local' ? '' : prefs.timezone
   const date = zone ? new Intl.DateTimeFormat('sv-SE',{ timeZone:zone }).format(new Date()) : info.today
   const available = calendars.filter(c => !c.archived)
   if (!available.length) throw Error('找不到可用的日历，请先在日历页检查。')
+  const [start,limit] = work ? work.split('-') : meeting ? [prefs.workStart,prefs.workEnd] : ['','']
+  const duration = Number(meeting || prefs.defaultMinutes)
+  const end = suggestedEnd(start,duration,limit)
   return '<div class="qc-event-name">'+title(text)+select('calendarId','日历',prefs.defaultCalendarId,itemOptions(available),'required')+'</div>' +
     pair(day(date,'开始日期','startDate'),day(date,'结束日期（含）','endDate')) +
     '<label class="qc-checkbox"><input type="checkbox" name="allDay" checked>全天日程</label>' +
     '<fieldset data-timed hidden disabled>' +
-    pair(field('startTime','开始时间','','time'),field('endTime','结束时间','','time')) +
+    pair(field('startTime','开始时间',start,'time'),field('endTime','结束时间',end,'time')) +
+    (start ? `<small data-duration="${duration}" data-limit="${esc(limit)}" ${end ? 'hidden' : ''}>默认时长超出工作时间，请手动填写结束时间和日期。</small>` : '') +
     field('timezone','日程时区',zone,'text','required placeholder="如 Asia/Shanghai 或 UTC"') +
     '</fieldset>'
 }
@@ -53,13 +78,19 @@ function eventFields(prefs,calendars,info,text) {
 export async function fields(kind,text,instance,read) {
   switch (kind) {
     case 'task': {
-      const data = await read('tasks?limit=1')
+      const hit = text.match(/^#(\S{1,24})\s+(\S[\s\S]*)$/u)
+      const [data,prefs] = await Promise.all([read('tasks?limit=1'),hit ? defaults('task',instance,read) : {}])
+      const project = hit && prefs['project:'+hit[1]]
+      if (project && project.length+hit[2].length+3<=120) text = '['+project+'] '+hit[2]
       const lists = data.lists.filter(l=>!l.archivedAt)
       return { html:title(text) + pair(select('listId','清单',defaultList(instance,lists),itemOptions(lists),'required'),
         field('dueDate','截止日期（可选）',data.today,'date','')) }
     }
     case 'expense':
-    case 'income': return { html:ledgerFields(await read('finance/choices'),kind,text) }
+    case 'income': {
+      const [base,prefs] = await Promise.all([read('finance/choices'),defaults('ledger',instance,read)])
+      return { html:ledgerFields(base,kind,text,prefs.account) }
+    }
     case 'knowledge': {
       const scope = await read('knowledge/scope')
       if (!knowledgeScope() || scope.userId!==knowledgeScope().userId || scope.instanceId!==knowledgeScope().instanceId)
@@ -74,8 +105,8 @@ export async function fields(kind,text,instance,read) {
         '<small>只用于这次番茄专注，不改变默认时长。</small>', version:focus.version }
     }
     case 'event': {
-      const [prefs,list,info] = await Promise.all([read('calendar/preferences'),read('calendar/calendars'),read('info')])
-      return { html:eventFields(prefs,list.calendars,info,text) }
+      const [prefs,list,info,memory] = await Promise.all([read('calendar/preferences'),read('calendar/calendars'),read('info'),defaults('event',instance,read)])
+      return { html:eventFields(prefs,list.calendars,info,text,memory) }
     }
     case 'health': {
       const data = await read('health?instance='+encodeURIComponent(instance)+'&metric=weight')
@@ -86,8 +117,8 @@ export async function fields(kind,text,instance,read) {
         '<div data-measurement>'+recordForm(data)+'</div>' }
     }
     case 'water': {
-      const info = await read('info')
-      return { html:field('amount','饮水量（mL）',numeric(text,/^\d+$/),'number','required min="1" max="1000000" step="1"')+
+      const [info,prefs] = await Promise.all([read('info'),text ? {} : defaults('water',instance,read)])
+      return { html:field('amount','饮水量（mL）',numeric(text || prefs.drink || '',/^\d+$/),'number','required min="1" max="1000000" step="1"')+
         field('date','记录日期',info.habitToday,'date','required max="'+esc(info.habitToday)+'"') }
     }
     case 'habit': return { html:title(text,'习惯名称') + day((await read('info')).habitToday,'开始日期')+
@@ -110,6 +141,19 @@ export function bindFields(form,kind,{data}) {
       if (!f.startDate.value) return
       if (f.endDate.value<f.startDate.value || f.endDate.value===start) f.endDate.value = f.startDate.value
       start = f.startDate.value
+    }
+    const hint = form.querySelector('[data-duration]')
+    if (!hint) return
+    // 仅联动自动预填项。手动调整结束日期或时刻后，保留用户的选择。
+    const manual = () => {
+      f.startTime.oninput = null
+      hint.hidden = true
+    }
+    f.endDate.oninput = f.endTime.oninput = manual
+    f.startTime.oninput = () => {
+      const from = f.startTime.value
+      f.endTime.value = suggestedEnd(from,Number(hint.dataset.duration),hint.dataset.limit)
+      hint.hidden = !from || !!f.endTime.value
     }
   }
   if (kind==='health') {

@@ -25,22 +25,30 @@ type wechatClient interface {
 
 // 网页只接收显示状态。密钥、游标和对话令牌随本机账号加密保存。
 type wechatView struct {
-	Status       string `json:"status"`
-	Bound        bool   `json:"bound"`
-	Online       bool   `json:"online"`
-	Revision     string `json:"revision"`
-	MessageAt    int64  `json:"messageAt,omitempty"`
-	MessageState string `json:"messageState,omitempty"`
-	QR           string `json:"qr,omitempty"`
-	Error        string `json:"error,omitempty"`
-	Notify       bool   `json:"notify"`
-	CanNotify    bool   `json:"canNotify"`
+	Status       string       `json:"status"`
+	Bound        bool         `json:"bound"`
+	Online       bool         `json:"online"`
+	Revision     string       `json:"revision"`
+	MessageAt    int64        `json:"messageAt,omitempty"`
+	MessageState string       `json:"messageState,omitempty"`
+	QR           string       `json:"qr,omitempty"`
+	Error        string       `json:"error,omitempty"`
+	Notify       bool         `json:"notify"`
+	CanNotify    bool         `json:"canNotify"`
+	Identity     string       `json:"identity,omitempty"`
+	Policy       wechatPolicy `json:"policy"`
+	History      []wechatLog  `json:"history"`
+	Pending      []wechatLog  `json:"pending"`
 }
 
 type wechatSession struct {
 	Account                     weixin.Account
 	Cursor, Context, ReminderID string
 	Seen                        []string
+	Received                    bool
+	Subject, Instance           string
+	Policy                      wechatPolicy
+	History                     []wechatLog
 }
 
 type wechatRuntime struct {
@@ -61,11 +69,18 @@ type wechatRuntime struct {
 	generation             uint64
 	cancel                 context.CancelFunc
 	running                context.Context
+	business               context.Context
+	cancelBusiness         context.CancelFunc
 }
 
 func (w *wechatRuntime) transport() wechatClient {
 	if w.client == nil {
-		return weixin.Client{}
+		return weixin.Client{AllowAttachment: func() bool {
+			w.Lock()
+			defer w.Unlock()
+			p := w.session.Policy
+			return p.Enabled && p.Mode == "convenient" && p.Grants["attachment"]
+		}}
 	}
 	return w.client
 }
@@ -75,6 +90,7 @@ func (w *wechatRuntime) reset(expired bool) {
 		w.cancel()
 	}
 	w.cancel = nil
+	w.business, w.cancelBusiness = nil, nil
 	w.running = nil
 	w.generation++
 	w.session = wechatSession{}
@@ -99,12 +115,16 @@ func (a *Service) wechatStatus() wechatView {
 		w.revision = rand.Text()
 	}
 	view := wechatView{Status: "disconnected", Error: w.problem, Revision: w.revision}
+	w.session.fillPolicyView(&view, time.Now())
 	switch {
 	case w.running != nil:
 		view.Status = "connected"
 		view.Bound = w.session.Account.UserID != "" && w.session.Account.Token != ""
 		view.Online = w.online
 		view.MessageAt, view.MessageState = w.messageAt, w.messageState
+		if w.messageState == "running" && len(view.History) > 0 && view.History[0].At == w.messageAt {
+			view.History[0].State, view.History[0].Error = "processing", ""
+		}
 		view.Notify = w.session.ReminderID != ""
 		view.CanNotify = w.session.Context != ""
 	case w.pending.Code != "":
@@ -213,7 +233,7 @@ func (a *Service) loginWechat(ctx context.Context, in input) error {
 		w.pending = login
 		return nil
 	}
-	if err = a.saveWechat(wechatSession{Account: login.Account}, true); err != nil {
+	if err = a.saveWechat(wechatSession{Account: login.Account, Policy: defaultWechatPolicy()}, true); err != nil {
 		return err
 	}
 	a.startWechat()
@@ -222,11 +242,29 @@ func (a *Service) loginWechat(ctx context.Context, in input) error {
 
 // 调用方持有微信锁。提醒目标随连接一起切换，防止旧队列转给新账号。
 func (a *Service) saveWechat(s wechatSession, changeChannel bool) error {
+	return a.persistWechat(s, changeChannel, "")
+}
+
+func (a *Service) persistWechat(s wechatSession, changeChannel bool, request string) error {
 	tx, err := a.DB.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	// 消息占位与接收上下文一起提交。只长期保留不可逆摘要，避免正文和授权世代影响去重。
+	if request != "" {
+		r, err := tx.Exec("INSERT OR IGNORE INTO prefs(key,value) VALUES(?, '')", "assistant.wechat.seen."+request)
+		if err != nil {
+			return err
+		}
+		n, err := r.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return errWechatDuplicate
+		}
+	}
 	if s.Account.Token == "" {
 		_, err = tx.Exec("DELETE FROM prefs WHERE key='assistant.wechat'")
 	} else {
@@ -282,6 +320,10 @@ func (a *Service) RestoreWechat() {
 		w.problem = "无法恢复微信连接，请在原系统账户下启动或重新扫码"
 		return
 	}
+	// 旧版会话没有策略，恢复时与设置页统一采用默认脱敏和最小授权。
+	if !s.Policy.valid() {
+		s.Policy = defaultWechatPolicy()
+	}
 	w.session = s
 	a.startWechat()
 }
@@ -293,6 +335,7 @@ func (a *Service) startWechat() {
 	w.expired = false
 	w.revision = rand.Text()
 	w.running, w.cancel = context.WithCancel(context.Background())
+	w.business, w.cancelBusiness = context.WithCancel(w.running)
 	a.Messages.Resume()
 	w.receivers.Add(1)
 	go func(ctx context.Context, client wechatClient, account weixin.Account, cursor string) {
@@ -328,16 +371,26 @@ func (a *Service) SendReminder(ctx context.Context, kind string, c notify.Config
 	w := &a.wx
 	w.Lock()
 	s, run, client := w.session, w.running, w.transport()
+	business := w.business
 	w.Unlock()
 	if run == nil || s.Context == "" || !webapi.Match(c.Target, s.ReminderID) {
 		return errors.New("微信提醒连接已变更")
 	}
-	send, cancel := context.WithCancel(run)
+	if s.Policy.quietAt(time.Now()) {
+		return errors.New("微信免打扰时段，未投递提醒")
+	}
+	if s.Policy.Mask {
+		text = "日序有一条提醒，请打开应用查看。"
+	}
+	if business == nil {
+		business = run
+	}
+	send, cancel := context.WithCancel(business)
 	defer cancel()
 	stop := context.AfterFunc(ctx, cancel)
 	defer stop()
 	err := client.Send(send, s.Account, s.Account.UserID, s.Context, text)
-	if err != nil {
+	if err != nil && business.Err() == nil {
 		a.wechatFailure(run, err, "微信提醒投递失败，请先向助手发一条消息")
 	}
 	return err

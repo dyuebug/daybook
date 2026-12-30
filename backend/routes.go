@@ -45,6 +45,7 @@ func newApp(db *sql.DB, local bool) *App {
 	if local {
 		a.jobs = jobs.NewRegistry()
 		a.assistant = &assistant.Service{DB: db, Connection: a.jobs.Wechat, Messages: a.jobs.Messages}
+		a.assistant.WechatHandle = a.handleWechat
 		a.calendarAI = &calendarAIState{clock: time.Now}
 		a.reminders = reminders.New(db)
 		a.reminders.QQBindingChanged = a.assistant.RefreshQQBinding

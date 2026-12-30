@@ -85,9 +85,11 @@ func bindTestWechat(t *testing.T, a *Service, m *mockWechat) {
 
 func TestWechatSession(t *testing.T) {
 	a := testApp(t)
+	useLegacyTestHandler(a)
 	a.Connection, a.Messages = jobs.New("connection"), jobs.New("messages")
 	m := &mockWechat{inbox: make(chan []weixin.Message, 4), replies: make(chan string, 10)}
 	bindTestWechat(t, a, m)
+	authorizeTestWechat(t, a)
 	msg := weixin.Message{From: "only-owner", ID: "1", ContextToken: "context-1", Text: "/task 复习"}
 	other := weixin.Message{From: "stranger", ID: "2", Text: "/task 不应创建"}
 	doc := weixin.Message{From: "only-owner", ID: "3", ContextToken: "context-3", Name: "笔记.md", Data: []byte("/task 文档内容"), MIME: "text/plain"}
@@ -180,11 +182,13 @@ func TestWechatCursorRetry(t *testing.T) {
 
 func TestWechatSessionWriteFailure(t *testing.T) {
 	a := testApp(t)
+	useLegacyTestHandler(a)
 	a.Messages = jobs.New("messages")
 	ctx := t.Context()
 	a.wx.running = ctx
 	account := weixin.Account{Token: "test", UserID: "owner"}
 	a.wx.session = wechatSession{Account: account}
+	authorizeTestWechat(t, a)
 	m := &mockWechat{replies: make(chan string, 2)}
 	if _, err := a.DB.Exec(`CREATE TEMP TRIGGER fail_session BEFORE INSERT ON prefs WHEN NEW.key='assistant' BEGIN SELECT RAISE(ABORT,'test'); END`); err != nil {
 		t.Fatal(err)

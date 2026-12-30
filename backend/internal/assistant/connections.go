@@ -22,6 +22,7 @@ func (a *Service) serveConnections(w http.ResponseWriter, r *http.Request, wecha
 		var p struct {
 			Instance, Action, Code, Revision string
 			Enabled                          bool
+			Policy                           wechatPolicy
 		}
 		if err := webapi.Decode(w, r, &p); err != nil {
 			webapi.Fail(w, 400, "请检查连接操作参数")
@@ -40,6 +41,8 @@ func (a *Service) serveConnections(w http.ResponseWriter, r *http.Request, wecha
 				return
 			}
 			switch action {
+			case "policy", "revoke", "end-session":
+				err = a.updateWechatPolicy(p.Instance, p.Revision, action, p.Policy)
 			case "login", "poll", "cancel", "disconnect", "notify":
 				err = a.wechatAction(r.Context(), input{Action: action, Code: p.Code, Enabled: p.Enabled, connectionRevision: p.Revision})
 			case "test":
@@ -62,7 +65,7 @@ func (a *Service) serveConnections(w http.ResponseWriter, r *http.Request, wecha
 		if err != nil {
 			if errors.Is(err, errSessionChanged) {
 				webapi.Fail(w, 409, err.Error())
-			} else if action == "test" {
+			} else if action == "test" || errors.Is(err, errWechatPolicy) {
 				webapi.Fail(w, 400, err.Error())
 			} else if wechat {
 				webapi.Fail(w, 400, "未能完成微信操作，请检查网络、扫码状态和配对码后刷新")
@@ -82,8 +85,16 @@ func (a *Service) serveConnections(w http.ResponseWriter, r *http.Request, wecha
 	}
 	set, err := readModels(a.DB, "")
 	model := ""
+	if wechat && err == nil && !set.Disabled {
+		err = set.validateRoutes(true)
+	}
 	if err == nil && !set.Disabled {
 		model = set.Model
+		if wechat {
+			if profile := set.find(set.Routes["agent"].ModelID); profile != nil {
+				model = profile.Model
+			}
+		}
 	}
 	webapi.Reply(w, map[string]any{"instance": instance, "wechat": wx, "qq": qq, "model": model, "modelError": err != nil, "action": action})
 }

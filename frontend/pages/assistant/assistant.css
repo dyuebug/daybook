@@ -90,7 +90,7 @@ body.assistant-open #view { max-width: none; }
   top: 8px;
   bottom: 8px;
 }
-.wx-side [aria-current] svg, #assistant h2 svg, .wx-lookup span, .wx-row svg { color: var(--blue); }
+.wx-side [aria-current] svg, #assistant h2 svg, .wx-row svg { color: var(--blue); }
 .wx-side [data-tab='help'][aria-current] svg { color: var(--danger); }
 .wx-state {
   background: var(--paper);
@@ -179,12 +179,10 @@ body.assistant-open #view { max-width: none; }
   white-space: pre-wrap;
   font-size: 13px;
 }
-#assistant .wx-lookup { margin-top: 50px; }
-.wx-lookup span {
-  font:
-    16px Consolas,
-    monospace;
-}
+#assistant .wx-lookup { margin-top: var(--space-6); }
+.wx-content hr { border: 0; border-top: 1px solid var(--line); margin-block: var(--space-5); }
+.wx-content .wx-settings-link { color: var(--green); text-decoration: underline; text-underline-offset: 3px; }
+.wx-actions .wx-settings-link { display: inline-flex; align-items: center; min-height: 44px; }
 .wx-commands {
   border-collapse: collapse;
   width: 100%;
@@ -364,7 +362,7 @@ body.assistant-open #view { max-width: none; }
   }
   .wx-actions small, #assistant .wx-bar h2 { flex-basis: 100%; }
   .wx-bar { gap: 6px; }
-  #assistant .wx-actions button { min-height: 42px; }
+  #assistant .wx-actions button { min-height: 44px; }
 }
 @media (max-width: 560px) {
   .wx-steps { grid-template-columns: minmax(0, 1fr); }

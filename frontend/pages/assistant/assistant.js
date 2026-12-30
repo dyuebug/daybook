@@ -165,13 +165,19 @@ export function openAssistant(view, initialTab = 'help') {
         body.requestId = retry.requestId
       }
       if (body?.action === 'configure') body.expected = expected
-      const data = await api('assistant', body, undefined, signal)
+      const connection = ['login', 'poll', 'cancel', 'disconnect', 'notify'].includes(body?.action)
+      if (connection) body = { ...body, instance, revision: state.wechat.revision }
+      const data = await api(connection ? 'assistant?view=wechat' : 'assistant', body, undefined, signal)
       if (signal.aborted) return
       if (body?.action === 'configure' && (data?.agent !== body.agent || data?.welcome !== body.welcome.trim()))
         throw new Error('未确认助手设置保存结果，请保留输入并刷新核对。')
       if (!data?.wechat || !data?.qq) throw new Error('助手状态读取失败，请刷新后重试。')
+      if (connection && (instance !== s.instance || data.instance !== instance || data.action !== body.action ||
+        !data.wechat.revision || (body.action === 'disconnect' && data.wechat.bound) ||
+        (body.action === 'notify' && data.wechat.notify !== body.enabled)))
+        throw new Error('未确认微信操作结果，请刷新连接状态。')
       const old = state
-      state = data
+      state = connection ? { ...state, wechat:data.wechat, qq:data.qq } : data
       if (background && tab === 'connect') {
         if (find('.wx-feedback').getAttribute('role') === 'alert') feedback()
         if (JSON.stringify(old.wechat) !== JSON.stringify(data.wechat) || JSON.stringify(old.qq) !== JSON.stringify(data.qq)) {
@@ -251,7 +257,7 @@ export function openAssistant(view, initialTab = 'help') {
     if (!wx) return
     if (wx === 'refresh') return run()
     if (wx === 'chat' || Object.hasOwn(tabs, wx)) return select(wx)
-    if (wx === 'disconnect' && !confirm('断开微信并停止接收微信消息和发送微信提醒？')) return
+    if (wx === 'disconnect' && !confirm('解除微信绑定？将停止接收消息、关闭提醒并使未确认计划失效。')) return
     if (wx === 'qq-disconnect' && !confirm('停止 QQ 对话接收？QQ 通知提醒仍保持可用。')) return
     if (wx === 'clear' && !confirm('确定清空当前对话上下文？本次对话不会归档。')) return
     if (wx === 'new' || wx === 'clear') return run({ action: 'chat', text: '/' + wx }, false, true)

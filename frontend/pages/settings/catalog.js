@@ -21,7 +21,13 @@ const targets = {
   appearance: [['appearance', '外观与显示 · 深色浅色主题、跟随系统、强调色、字体大小、布局密度、减少动画'], ['nav', '侧栏与手机底栏 自定义导航']],
   ai: [['assistant-models', '默认模型、服务地址、密钥、模型列表、连接测试与最近错误'], ['kb-ai', '知识库 AI 授权'],
     ['agent-settings','助手角色 Agent 微信欢迎语'], ['task-ai','待办 AI 模型授权'], ['finance-ai','记账解析和分类']],
-  wechat: [['settings-wechat', '微信绑定、扫码重连、身份、消息测试与提醒']],
+  wechat: [
+    ['settings-wechat', '微信绑定、扫码重连、身份、指令模型、消息测试与提醒'],
+    ['wechat-access', '业务授权、待办、饮水、习惯、财务、模型处理和导入附件'],
+    ['wechat-mode', '执行模式、谨慎、均衡、便捷和脱敏回复'],
+    ['wechat-session', '免打扰、会话有效期和消息记录保留'],
+    ['wechat-pending', '待确认计划、执行历史和错误记录'],
+  ],
   notifications: [['settings-alerts', '站内提醒'], ['browser-notify','浏览器系统通知权限'], ['channel-wecom', '企业微信', true], ['channel-dingtalk', '钉钉', true],
     ['channel-feishu', '飞书', true], ['channel-email', '邮箱 SMTP', true], ['channel-qq', 'QQ 机器人 · 自定义与助手绑定', true],
     ['settings-qq-chat', 'QQ 对话连接', true]],
@@ -124,8 +130,20 @@ let pending
 export function cancelLocation() { pending = undefined }
 function locate(root, id) {
   const item = id && root.querySelector('#' + id)
+  // 跨分类搜索时微信策略尚在异步加载，先聚焦入口，待渲染后再定位。
+  const panel = root.querySelector('#settings-wechat')
+  if (!item && panel && id?.startsWith('wechat-')) {
+    if (panel.hasAttribute('aria-busy')) panel.dataset.locate = id
+    return locate(root, panel.id)
+  }
   const target = (item?.disabled ? item.closest('.sc-row') : item) || root.querySelector('.sc-heading h2')
   if (!target.matches('input,select,button,a')) target.tabIndex = -1
   target.focus({ preventScroll: true })
   target.scrollIntoView({ block: 'center' })
+}
+
+export function finishWechatLocation(panel) {
+  const id = panel.dataset.locate
+  delete panel.dataset.locate
+  if (id && document.activeElement === panel && panel.querySelector('#' + id)) locate(panel, id)
 }

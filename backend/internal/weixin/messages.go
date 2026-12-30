@@ -34,13 +34,21 @@ type incoming struct {
 
 func (in incoming) id() string {
 	id := string(in.ID)
-	if id == "" || id == "null" || id == "0" {
-		return in.ClientID
-	}
-	if id[0] == '"' {
+	if strings.HasPrefix(id, "\"") {
 		if json.Unmarshal(in.ID, &id) != nil {
 			return ""
 		}
+	} else if id != "null" && strings.Trim(id, "0123456789") != "" {
+		return ""
+	}
+	if id == "" || id == "null" || id == "0" {
+		if strings.TrimSpace(in.ClientID) == "" || in.ClientID == "0" {
+			return ""
+		}
+		return "client:" + in.ClientID
+	}
+	if strings.TrimSpace(id) == "" || strings.HasPrefix(id, "client:") {
+		return ""
 	}
 	return id
 }
@@ -89,7 +97,7 @@ func (c Client) Updates(ctx context.Context, account Account, cursor string) ([]
 				}
 				m.Name = "附件"
 				// 控制单轮轮询占用；失败保留名称供上层提示重新上传。
-				if downloads < 4 {
+				if downloads < 4 && (c.AllowAttachment == nil || c.AllowAttachment()) {
 					downloads++
 					m.Name, m.MIME, m.Data = c.attachment(ctx, part)
 				}

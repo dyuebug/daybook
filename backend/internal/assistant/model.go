@@ -70,6 +70,9 @@ func (a *Service) importImage(ctx context.Context, model, name, data string) err
 	if err != nil {
 		return err
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	_, err = a.importDocument(name, text)
 	return err
 }

@@ -1,5 +1,22 @@
 # Daybook 3.0 阶段交接
 
+## Phase 08 独立复审与界面验收
+
+2026-12-30 · **CONDITIONAL_PASS**，停止在 Phase 08。基线 fd9db19 的未提交工作区。08.01–08.04 限隔离 VERIFIED。103 项中 92 验证、3 部分、1 实现待验、1 受阻、6 延期。[最终报告](reviews/Phase-08-最终审查报告.md)及[测试执行记录](reviews/Phase-08-测试执行报告.md)为当前依据。
+
+- PH08-BUG-001–015 已复验。旧绑定脱敏、规划模型、处理状态、财务草稿、撤销、长回复、搜索、轮询焦点与保存体验已修正。未知状态仍须核账，不能重发整组。
+- 最新隔离构建 artifacts/release-b81a9d166e7a46a59395c6b0ee3c5515，缓存 v27。artifacts/phase-review/phase-08 下 ui-before、ui-after、ui-split 各 41 张。旧构建号和 v26 为历史记录。
+- [人工验收](reviews/Phase-08-人工验收清单.md)待明确授权。未调用真实平台或模型，未执行正式替换、提交、推送或 Phase 09。
+
+## Phase 08 微信智能助手
+
+2026-12-30 · **停在 Phase 08，隔离验证通过，真实平台未验收**。分支 daybook-3-upgrade，基线 fd9db19f90d7fd1db6ecb54e82507f9eb3c06944。08.01–08.04 隔离 VERIFIED，累计 38/62，余 24 TODO。未提交、推送、安装或启动 Phase 09。
+
+- 先读[微信契约](15-微信智能助手.md)。本机扫码后需明确授权，默认全关。入口 #settings/wechat，前端缓存 v26。微信复用 Phase 07 计划与回执，未新增迁移。旧微信指令适配范围见契约，QQ 和网页维持原入口。
+- 复核路径为 weixin → assistant/inbox → backend/wechat_agent.go → internal/agent → wechat_tools → 领域服务。策略变更会使旧确认失效。确认后逐项提交，出错即停。回复失败不得重复执行业务，占位成功但无结果时先人工核账。
+- 最终隔离构建为 artifacts/release-c194dabc0edf4c52be0d10ccca9ae203，四目标校验通过。[测试与截图](06-测试与验收策略.md#phase-08)包括两个启动模式、模拟通信和真实临时库断言。无真实微信或外部模型调用。
+- [真实微信人工清单](reviews/Phase-08-真实微信人工验收清单.md)待用户授权。优先验证消息编号稳定性、扫码恢复、主动窗口、提醒目的地与撤权。不可直接连接正式库。以下为历史记录。
+
 ## Phase 07　独立复审与 UI 验收
 
 2026-12-30 · **CONDITIONAL_PASS**。07.01–07.04 的 VERIFIED 限隔离验证。复审 98 项，95 项已验证，3 项待充分验证。PH07-BUG-001 至 016 均已修复复测。停在 Phase 07。 累计 34/62，28 TODO，未提交、推送或安装。以下开发记录的 v24 和旧构建号仅供追溯。

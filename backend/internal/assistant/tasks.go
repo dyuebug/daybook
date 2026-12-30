@@ -110,13 +110,21 @@ func parseHour(text string) int {
 }
 
 func (a *Service) createReminder(parts []string, now time.Time) (string, bool, error) {
+	args, err := reminderArgs(parts, now)
+	if err != nil {
+		return "", true, err
+	}
+	return a.createTask(args, now)
+}
+
+func reminderArgs(parts []string, now time.Time) (string, error) {
 	hour := parseHour(parts[3])
 	minute, _ := strconv.Atoi(strings.TrimSuffix(parts[4]+parts[5], "分"))
 	if parts[4] == "半" {
 		minute = 30
 	}
 	if parts[2] != "" && (hour < 1 || hour > 12) {
-		return "", true, errors.New("请检查时段与小时，或使用 24 小时制")
+		return "", errors.New("请检查时段与小时，或使用 24 小时制")
 	}
 	day := parts[1]
 	switch {
@@ -130,12 +138,20 @@ func (a *Service) createReminder(parts []string, now time.Time) (string, bool, e
 		hour += 12
 	}
 	args := fmt.Sprintf("%s %02d:%02d %s", day, hour, minute, parts[6])
-	return a.createTask(strings.TrimSpace(args), now)
+	return strings.TrimSpace(args), nil
 }
 
 var dayOffset = map[string]int{"今天": 0, "明天": 1, "后天": 2}
 
 func (a *Service) createTask(args string, now time.Time) (string, bool, error) {
+	r, err := parseTaskArgs(args, now)
+	if err != nil {
+		return "", true, err
+	}
+	return a.saveTask(r, now)
+}
+
+func parseTaskArgs(args string, now time.Time) (records.Record, error) {
 	today := now.Format(time.DateOnly)
 	r := records.Record{Kind: "task", Date: today}
 	if day := datePattern.FindStringSubmatch(args); day != nil {
@@ -150,12 +166,12 @@ func (a *Service) createTask(args string, now time.Time) (string, bool, error) {
 		clock, title, _ := strings.Cut(args, " ")
 		t, err := time.Parse("15:04", strings.ReplaceAll(clock, "：", ":"))
 		if err != nil {
-			return "", true, errors.New("时间无效，请使用 HH:mm 格式")
+			return r, errors.New("时间无效，请使用 HH:mm 格式")
 		}
 		r.Time, r.Remind, args = t.Format("15:04"), true, title
 	}
 	r.Title = strings.TrimSpace(args)
-	return a.saveTask(r, now)
+	return r, nil
 }
 
 // 指令解析和模型提取共用写入校验，结构化字段不再重新解释为指令。

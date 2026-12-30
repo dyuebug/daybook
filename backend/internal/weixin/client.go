@@ -31,7 +31,10 @@ var (
 	pin        = regexp.MustCompile(`^[0-9]{1,12}$`)
 )
 
-type Client struct{ transport http.RoundTripper }
+type Client struct {
+	transport       http.RoundTripper
+	AllowAttachment func() bool
+}
 
 type Account struct {
 	Token, BaseURL, BotID, UserID string

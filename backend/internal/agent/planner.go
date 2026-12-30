@@ -252,6 +252,11 @@ func rules(text string) (Intent, bool, error) {
 	return out, true, nil
 }
 
+func LocalSteps(text string) ([]PlanStep, bool) {
+	intent, known, _ := rules(text)
+	return intent.Steps, known
+}
+
 var errModel = errors.New("模型不可用或输出不合规，未执行业务。可改用本地指令")
 
 // 已识别的缺参指令始终由本机规则继续解析，避免把中间补充的金额等单独发给模型。

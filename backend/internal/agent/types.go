@@ -15,21 +15,24 @@ var (
 )
 
 type Args struct {
-	Title      string `json:"title,omitempty"`
-	Body       string `json:"body,omitempty"`
-	Date       string `json:"date,omitempty"`
-	From       string `json:"from,omitempty"`
-	To         string `json:"to,omitempty"`
-	Amount     string `json:"amount,omitempty"`
-	Unit       string `json:"unit,omitempty"`
-	Category   string `json:"category,omitempty"`
-	Kind       string `json:"kind,omitempty"`
-	ID         int64  `json:"id,omitempty"`
-	Version    int64  `json:"version,omitempty"`
-	ListID     int64  `json:"listId,omitempty"`
-	AccountID  int64  `json:"accountId,omitempty"`
-	CategoryID int64  `json:"categoryId,omitempty"`
-	ML         int    `json:"ml,omitempty"`
+	Time          string `json:"time,omitempty"`
+	Minutes       int    `json:"minutes,omitempty"`
+	OriginRequest string `json:"originRequest,omitempty"`
+	Title         string `json:"title,omitempty"`
+	Body          string `json:"body,omitempty"`
+	Date          string `json:"date,omitempty"`
+	From          string `json:"from,omitempty"`
+	To            string `json:"to,omitempty"`
+	Amount        string `json:"amount,omitempty"`
+	Unit          string `json:"unit,omitempty"`
+	Category      string `json:"category,omitempty"`
+	Kind          string `json:"kind,omitempty"`
+	ID            int64  `json:"id,omitempty"`
+	Version       int64  `json:"version,omitempty"`
+	ListID        int64  `json:"listId,omitempty"`
+	AccountID     int64  `json:"accountId,omitempty"`
+	CategoryID    int64  `json:"categoryId,omitempty"`
+	ML            int    `json:"ml,omitempty"`
 }
 
 type PlanStep struct {
@@ -38,6 +41,11 @@ type PlanStep struct {
 	Preview string `json:"preview"`
 	Binding string `json:"-"`
 }
+
+type ChoicesError struct{ Options []PlanStep }
+
+func (*ChoicesError) Error() string { return "匹配到多个对象，请选择" }
+
 type Domain interface {
 	Prepare(context.Context, PlanStep) (PlanStep, error)
 	Execute(context.Context, PlanStep, string) (string, error)
@@ -69,6 +77,7 @@ type Receipt struct {
 	Message string `json:"message"`
 }
 type Plan struct {
+	Choices        []PlanStep `json:"choices,omitempty"`
 	ID             string     `json:"id"`
 	Channel        string     `json:"channel"`
 	Subject        string     `json:"subject"`

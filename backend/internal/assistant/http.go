@@ -22,6 +22,7 @@ import (
 
 // Service 由本机服务创建并长期持有。网页和微信共用一份会话写锁。
 type Service struct {
+	WechatHandle         func(context.Context, WechatInput) (WechatResult, error)
 	Connection, Messages *jobs.Job
 	DB                   *sql.DB
 	mu                   sync.Mutex

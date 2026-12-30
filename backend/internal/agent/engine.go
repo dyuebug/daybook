@@ -12,6 +12,7 @@ import (
 )
 
 type Engine struct {
+	Wechat *WechatPolicy
 	Identity
 	DB     *sql.DB
 	Domain Domain
@@ -40,6 +41,9 @@ func (x Execution) requestID() string { return fmt.Sprintf("agent:%s:%d", x.Plan
 var requestID = regexp.MustCompile(`^[a-zA-Z0-9_.:-]{1,96}$`)
 
 func (e Engine) Handle(ctx context.Context, m Message) (Plan, error) {
+	if !e.validChannel() {
+		return Plan{}, ErrForbidden
+	}
 	m.Text = strings.TrimSpace(m.Text)
 	if m.Instance != e.Instance {
 		return Plan{}, ErrConflict
@@ -96,12 +100,12 @@ func safe(err error) string {
 	return "服务暂不可用，请核对业务状态"
 }
 func (e Engine) prepare(ctx context.Context, p *Plan, m Message) error {
-	if control(m.Text) {
+	if control(m.Text) && (e.Wechat == nil || len(e.Wechat.Steps) == 0) {
 		p.State = "waiting_input"
 		p.Reply = "请在对应的计划卡片上确认或取消。撤销已完成的任务请输入「撤销任务 编号」"
 		return nil
 	}
-	intent, err := e.interpret(ctx, m)
+	intent, err := e.plan(ctx, m)
 	if err != nil {
 		return err
 	}
@@ -111,13 +115,30 @@ func (e Engine) prepare(ctx context.Context, p *Plan, m Message) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		t, ok := lookup(s.Tool)
-		if !ok || t.Identity != e.Subject || s.Tool == "finance.confirm" {
+		t, ok := e.allowed(s)
+		if !ok || s.Tool == "finance.confirm" {
 			return ErrForbidden
+		}
+		if e.Channel == "wechat" && s.Tool == "calendar.remind" {
+			if i == 0 || p.Steps[i-1].Tool != "calendar.create" {
+				return ErrInput
+			}
+			s.Args.OriginRequest = Execution{p.ID, i - 1}.requestID()
 		}
 		prepared, err := e.Domain.Prepare(ctx, s)
 		if err != nil {
+			var choices *ChoicesError
+			if e.Channel == "wechat" && len(p.Steps) == 1 && errors.As(err, &choices) && len(choices.Options) > 0 {
+				p.Choices = choices.Options
+				p.State, p.Reply = "waiting_input", err.Error()
+				return nil
+			}
 			return err
+		}
+		if e.Wechat != nil {
+			if _, allowed := e.allowed(prepared); !allowed {
+				return ErrForbidden
+			}
 		}
 		if s.Tool == "finance.preview" {
 			prepared.Tool = "finance.confirm"
@@ -132,6 +153,9 @@ func (e Engine) prepare(ctx context.Context, p *Plan, m Message) error {
 			p.State = "waiting_input"
 			p.Reply = "同一个任务或习惯包含多次修改，请分开发送并逐次核对。"
 			return nil
+		}
+		if e.canAuto(*p, m) {
+			return e.run(ctx, p, true)
 		}
 		p.State = "waiting_confirmation"
 		p.Reply = "请核对所有步骤。确认后依次执行，已完成的步骤不会自动回滚。"
@@ -159,9 +183,14 @@ func (e Engine) confirm(ctx context.Context, p *Plan, c Confirmation) error {
 	if c.PlanID != p.ID || c.ConversationID != p.ConversationID || p.Version != c.Version+1 || len(p.Steps) == 0 || repeatedTarget(p.Steps) {
 		return ErrConflict
 	}
-	for _, s := range p.Steps {
-		t, ok := lookup(s.Tool)
-		if !ok || t.Identity != e.Subject || s.Tool == "finance.preview" {
+	if !e.validSelection(p.Steps) {
+		return ErrInput
+	}
+	for i, s := range p.Steps {
+		if e.skip(i) {
+			continue
+		}
+		if _, ok := e.allowed(s); !ok || s.Tool == "finance.preview" {
 			return ErrForbidden
 		}
 		fresh, err := e.Domain.Prepare(ctx, s)
@@ -176,17 +205,22 @@ func (e Engine) confirm(ctx context.Context, p *Plan, c Confirmation) error {
 }
 func (e Engine) run(ctx context.Context, p *Plan, confirmed bool) error {
 	p.State = "executing"
+	completed := false
 	for i, s := range p.Steps {
 		if i > 0 {
 			if err := e.save(*p); err != nil {
 				return ErrUnknown
 			}
 		}
-		t, ok := lookup(s.Tool)
-		if !ok || t.Confirmation && !confirmed || t.Identity != e.Subject {
-			return ErrForbidden
+		if e.skip(i) {
+			p.Receipts = append(p.Receipts, Receipt{s.Tool, "skipped", "按选择跳过"})
+			continue
 		}
+		t, ok := e.allowed(s)
 		err := e.authorized(e.DB)
+		if !ok || t.Confirmation && !confirmed {
+			err = ErrForbidden
+		}
 		if err == nil {
 			err = ctx.Err()
 		}
@@ -204,7 +238,7 @@ func (e Engine) run(ctx context.Context, p *Plan, confirmed bool) error {
 			}
 			p.State = state
 			p.Reply = safe(err)
-			if i > 0 && state == "failed" {
+			if completed && state == "failed" {
 				p.State = "partial"
 				p.Reply = "部分步骤已完成，后续已停止。请先核对回执。"
 			}
@@ -215,6 +249,7 @@ func (e Engine) run(ctx context.Context, p *Plan, confirmed bool) error {
 			result = string(r[:t.Limit-1]) + "…"
 		}
 		p.Receipts = append(p.Receipts, Receipt{s.Tool, "succeeded", result})
+		completed = true
 	}
 	p.State = "succeeded"
 	p.Reply = "已完成，详见回执"

@@ -58,7 +58,7 @@ func (e Engine) scope() string { return e.Channel + "/" + e.Subject + "/" + e.In
 type reader interface{ QueryRow(string, ...any) *sql.Row }
 
 func (e Engine) authorized(db reader) error {
-	if e.Channel != "web" || e.Subject != "local" || e.Instance == "" {
+	if !e.identityAllowed() || e.Instance == "" {
 		return ErrForbidden
 	}
 	var current string
@@ -133,6 +133,10 @@ func (e Engine) begin(m *Message) (Plan, bool, error) {
 		return Plan{}, false, err
 	}
 	raw, _ := json.Marshal(m)
+	if e.Channel == "wechat" {
+		extra, _ := json.Marshal(e.Wechat.Selected)
+		raw = append(raw, extra...)
+	}
 	fp := fmt.Sprintf("%x", sha256.Sum256(raw))
 	if prev, err := e.replay(tx, m.RequestID, fp); err != sql.ErrNoRows {
 		return prev, false, err
@@ -172,12 +176,16 @@ func (e Engine) begin(m *Message) (Plan, bool, error) {
 	p.RequestID = m.RequestID
 	switch m.Action {
 	case "edit", "send":
+		p.Choices = nil
 		p.Text = m.Text
 		p.ModelID = m.ModelID
 		p.Steps = []PlanStep{}
 		p.Receipts = []Receipt{}
 		p.CreatedAt = e.now().UTC()
 		p.ExpiresAt = p.CreatedAt.Add(15 * time.Minute)
+		if e.Channel == "wechat" {
+			p.ExpiresAt = p.CreatedAt.Add(e.Wechat.TTL)
+		}
 		p.State = "processing"
 		p.Reply = "正在生成候选"
 	case "cancel":

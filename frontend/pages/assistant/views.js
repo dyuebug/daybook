@@ -71,7 +71,7 @@ export function sidebar(tab, wechat, qq) {
 
 function help({ welcome, commands }) {
   const steps = [
-    ['connect', '扫码连接', '在「微信 bot 连接」页扫码登录'],
+    ['connect', '扫码连接', '在「消息渠道」扫码，再到微信助手设置授权'],
     ['agent', '选择 Agent', '在「Agent 助手」页选择日程或学习'],
     ['chat', '发送消息', '在微信向 Bot 发消息，或在本机对话'],
     ['docs', '导入文件', '导入文本、链接或用视觉模型识别图片'],
@@ -85,8 +85,11 @@ function help({ welcome, commands }) {
       .join('')}</div>
     <h3>Bot 首条自动回复</h3>
     <div class="wx-welcome">${esc(welcome) || '尚未设置欢迎语'}</div>
-    <p>${welcome ? '微信或 QQ 私聊收到首条消息时，助手会发送这段引导语。' : '可以在「Agent 助手」中设置首条自动回复。'}</p>
-    <h2 class="wx-lookup"><span aria-hidden="true">›_</span>指令速查</h2>
+    <p>${welcome ? '首条自动回复适用于 QQ 私聊。微信还需启用助手并关闭回复脱敏。' : '可以在「Agent 助手」中设置首条自动回复。'}</p>
+    <h2 class="wx-lookup">微信私聊</h2>
+    <p>先在<a class="wx-settings-link" href="#settings/wechat">微信助手设置</a>开启所需权限。可以试试“明天有什么安排？”或“喝水300毫升”。多笔记账请先核对计划再确认。</p>
+    <h2 class="wx-lookup">本机对话指令速查</h2>
+    <p>以下指令适用于本机对话。微信的 /note 写入备忘录，私聊可发送“帮助”查看用法。</p>
     <table class="wx-commands"><thead><tr><th scope="col">指令</th><th scope="col">说明</th></tr></thead>
     <tbody>${(commands || []).map((c) => `<tr><td><code>${esc(c.command)}</code></td><td>${esc(c.description)}</td></tr>`).join('')}</tbody></table>`
 }
@@ -96,13 +99,15 @@ function connection({ wechat: w, qq }) {
   const waiting = ['wait', 'scaned', 'need_verifycode'].includes(w.status)
   const verify = w.status === 'need_verifycode'
   return `${heading('smartphone', '微信助手')}
-    <p>请使用自己的微信账号。连接后，该账号可以通过私聊查询日程、操作待办、记账、查询收支和查看助手资料。请保持日序后端运行。</p>
+    <p>仅接收扫码账号的私聊。新绑定默认关闭业务操作。</p>
     ${active ? `<p role="status">微信接收 · ${connectionLabel(w)}</p>` : ''}
     ${w.error ? `<p role="alert">${esc(w.error)}</p>` : ''}
     ${waiting && w.qr ? '<canvas class="wx-qr" role="img" aria-label="微信登录二维码"></canvas>' : ''}
     ${waiting ? `<p role="status">${verify ? '请输入微信提示的配对码' : w.status === 'scaned' ? '已扫码，请在微信中确认连接。' : '请用微信扫描二维码，请勿转发或截图分享。'}</p>` : ''}
     ${verify ? `<form id="wx-verify"><label>配对码<input name="code" required autocomplete="off" inputmode="numeric" pattern="[0-9]{1,12}" maxlength="12"></label>${send('确认配对')}</form>` : ''}
-    <div class="wx-actions">${active ? action('disconnect', '断开微信', 'wx-danger') : waiting ? action('cancel', '取消连接') : action('login', '获取登录二维码', 'wx-primary')}</div>
+    <div class="wx-actions">${active ? action('disconnect', '断开微信', 'wx-danger') : waiting ? action('cancel', '取消连接') : action('login', '获取登录二维码', 'wx-primary')}
+      <a class="wx-settings-link" href="#settings/wechat">管理微信授权、会话与执行历史</a>
+    </div>
     ${
       active
         ? `<h3>微信任务提醒</h3><p>${w.canNotify ? '开启后，日序将通过微信发送已开启提醒的事项。' : '请先给微信助手发一条私聊消息，再刷新连接状态。'}</p>

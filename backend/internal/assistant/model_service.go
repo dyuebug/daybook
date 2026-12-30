@@ -80,7 +80,7 @@ func (a *Service) fetchModels(ctx context.Context, c modelServiceConfig) ([]stri
 			return nil, errors.New("模型列表格式无效")
 		}
 		for _, item := range body.Data {
-			if modelapi.ValidModelID(item.ID) {
+			if modelapi.ValidModelID(item.ID) && !containsCredential(item.ID, c.APIKey) {
 				names = append(names, item.ID)
 			}
 		}
@@ -94,7 +94,7 @@ func (a *Service) fetchModels(ctx context.Context, c modelServiceConfig) ([]stri
 			return nil, errors.New("模型列表格式无效")
 		}
 		for _, item := range body.Models {
-			if modelapi.ValidModelID(item.Name) {
+			if modelapi.ValidModelID(item.Name) && !containsCredential(item.Name, c.APIKey) {
 				names = append(names, item.Name)
 			}
 		}

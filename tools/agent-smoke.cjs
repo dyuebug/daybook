@@ -124,7 +124,8 @@ module.exports = async function agentSmoke(page, snap) {
     await page.locator('[data-wx="done"]').filter({ hasText: '整理学习计划' }).waitFor()
     await page.click('#assistant a[href="#home"]')
     await page.click('#side [data-act="go:note"]')
-    await page.getByText('间隔复习笔记', { exact: true }).click()
+    // 等待切入备忘录，避免命中首页时间轴与最近备忘录中的同名记录。
+    await page.locator('.memo-list .note-card').getByText('间隔复习笔记', { exact: true }).click()
     assert.equal(await page.inputValue('#writer textarea'), noteBody)
     await snap('assistant-natural-language-note')
     await page.keyboard.press('Escape')

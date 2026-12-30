@@ -374,3 +374,208 @@ body.assistant-open #view { max-width: none; }
 @media (max-width: 360px) {
   .wx-brand span, .wx-state svg, .wx-side a svg { display: none; }
 }
+
+/* 本机会话独立滚动，长计划不挤出编辑区。 */
+#assistant .wx-start[aria-current] { background: var(--light); }
+#assistant .wx-start {
+  color: var(--green);
+  margin-bottom: 6px;
+  flex-shrink: 0;
+}
+/* 由实际导航和栏头高度分配剩余空间，避免手机横屏出现第二条滚动条。 */
+#assistant:has(.aw) {
+  height: 100dvh;
+  align-items: stretch;
+}
+.wx-main:has(.aw) {
+  position: relative;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+}
+.wx-content:has(.aw) {
+  min-height: 0;
+  width: 100%;
+  max-width: 900px;
+  padding-block: 0;
+  margin-inline: auto;
+}
+.wx-page:has(.aw), .aw { height: 100%; }
+.aw {
+  display: flex;
+  flex-direction: column;
+  padding-bottom: max(16px, env(safe-area-inset-bottom));
+  gap: var(--space-2);
+}
+#assistant .aw [hidden] { display: none; }
+.aw-line, .aw-params {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+.aw-line select {
+  margin: 0;
+  padding-block: 6px;
+  flex: 1;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+.aw-toolbar {
+  padding-bottom: var(--space-3);
+  border-bottom: 1px solid var(--line);
+  flex-wrap: nowrap;
+}
+.aw-toolbar select { max-width: 360px; }
+#assistant .aw details, #assistant .aw summary { margin: 0; }
+#assistant .aw details { margin-left: auto; }
+.aw details { position: relative; }
+.aw ul {
+  position: absolute;
+  right: 0;
+  top: 100%;
+  z-index: var(--z-menu);
+  width: min(330px, 80vw);
+  max-height: 50dvh;
+  margin: 6px 0 0;
+  padding: var(--space-2) var(--space-4);
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  overflow-y: auto;
+  list-style: none;
+}
+.aw ul li { padding: 6px 0; }
+.aw ul strong { padding-right: 8px; }
+.aw-chat {
+  min-height: 0;
+  flex: 1;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  padding: var(--space-3) 4px;
+}
+.aw-empty { margin-block: clamp(12px, 10vh, 120px); }
+.aw article:focus-visible { outline-offset: -2px; }
+.aw-reload { align-self: flex-start; }
+.aw-toolbar summary, .aw-send a {
+  display: flex;
+  align-items: center;
+  min-height: var(--control-height);
+  gap: var(--space-1);
+}
+.aw-toolbar summary::before { content: '▸'; }
+.aw-toolbar details[open] summary::before { content: '▾'; }
+.aw-toolbar summary::-webkit-details-marker { display: none; }
+.aw-empty .aw-line { margin: var(--space-4) 0 var(--space-2); }
+.aw-user {
+  margin: var(--space-3) 0 var(--space-4) auto;
+  width: fit-content;
+  max-width: 84%;
+  padding: 10px 14px;
+  border-radius: var(--panel-radius) var(--panel-radius) 0 var(--panel-radius);
+  background: var(--light);
+}
+.aw-text { white-space: pre-wrap; font-size: 1rem; }
+.aw-result {
+  display: grid;
+  gap: var(--space-2);
+  margin-bottom: var(--space-4);
+}
+.aw-result > .aw-line:first-child { color: var(--sub); }
+.aw-result > .aw-line:first-child small { font-size: var(--font-small); }
+.aw-result strong, .aw a, .aw-link { color: var(--green); }
+.aw-result ol { margin: 0; padding-left: 1.4em; }
+.aw-result li + li { margin-top: var(--space-2); }
+.aw-result li strong, .aw-receipt strong { color: var(--ink); }
+.aw-params {
+  margin-top: 4px;
+  color: var(--sub);
+  font-size: var(--font-small);
+}
+.aw-params b { font-weight: 500; color: var(--ink); white-space: pre-wrap; }
+.aw-receipt { padding-left: var(--space-3); border-left: 2px solid var(--green); }
+.aw [data-state=waiting_confirmation] .aw-result {
+  border: 1px solid var(--edge);
+  border-radius: var(--panel-radius);
+  padding: var(--space-3);
+}
+.aw :is([data-state=expired],[data-state=failed],[data-state=unknown],[data-state=partial]) .aw-line strong {
+  color: var(--danger);
+}
+.aw [data-state=waiting_confirmation] .aw-line strong { color: var(--warning); }
+.aw [data-state=cancelled] .aw-line strong { color: var(--sub); }
+.aw-receipt[data-state=failed], .aw-receipt[data-state=unknown] { border-color: var(--danger); }
+.aw-link { margin-right: auto; }
+.aw-notice:empty { display: none; }
+.aw-notice { color: var(--sub); font-size: var(--font-small); }
+#assistant .aw form {
+  max-width: none;
+  padding: 10px 12px;
+  border: 1px solid var(--edge);
+  border-radius: var(--panel-radius);
+}
+.aw form:focus-within { border-color: var(--focus); }
+#assistant .aw textarea {
+  border: 0;
+  padding: 0;
+  margin: 0 0 8px;
+  max-height: 22dvh;
+  font-size: 1rem;
+  outline: none;
+}
+.aw-send select { max-width: 45%; }
+.aw-send button { margin-left: auto; }
+.aw-send a:hover { text-decoration: underline; }
+.aw-scope {
+  margin-top: 6px;
+  max-height: 4.8em;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.aw-edit { justify-content: space-between; }
+.aw-edit button { margin: 0; }
+@media (max-width: 760px) {
+  .wx-brand { display: none; }
+  #assistant .wx-start { margin-bottom: 0; padding-inline: 6px; }
+  #assistant:has(.aw) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .wx-main:has(.aw) { grid-template-rows: minmax(0, 1fr); }
+  .wx-main:has(.aw) .wx-head {
+    position: absolute;
+    right: 8px;
+    top: 6px;
+    padding: 0;
+    height: auto;
+  }
+  .wx-main:has(.aw) .wx-head small { display: none; }
+  .wx-main:has(.aw) .wx-head h1 { position: absolute; clip-path: inset(50%); width: 1px; }
+  #assistant .wx-main:has(.aw) .wx-head button { width: 40px; min-height: 40px; }
+  .aw-toolbar { padding: 6px 42px 6px 0; }
+  .aw ul { right: -38px; width: min(330px, 90vw); }
+  #assistant .aw :is(button, select) { min-height: 40px; }
+  #assistant .aw button { padding-inline: 8px; }
+  .aw .aw-line { gap: 6px; }
+  .aw-result > .aw-line:last-child { justify-content: flex-end; }
+  #assistant .aw-result button { font-size: var(--font-small); padding-inline: 6px; }
+  .aw-send select { max-width: none; }
+  .aw-send a, .aw-toolbar summary { font-size: var(--font-small); }
+}
+@media (max-height: 540px) {
+  .aw { padding-bottom: max(4px, env(safe-area-inset-bottom)); gap: 4px; }
+  .aw-chat { padding-block: 4px; }
+  .aw-toolbar { padding-bottom: 4px; }
+  .aw-empty { margin-block: 6px; }
+  #assistant .aw textarea { height: 1.7em; margin: 0 0 4px; }
+  #assistant .aw form { padding: 5px 9px; }
+  .aw-scope { margin-top: 3px; }
+  .aw ul { max-height: 46dvh; }
+  #assistant .aw [role=alert] { padding: 4px 8px; }
+  .aw-scope { max-height: 3.2em; }
+  .aw:has(.aw-recover:not([hidden])) .aw-send { display: none; }
+  .aw:has(.aw-recover:not([hidden])) .aw-scope { display: none; }
+}

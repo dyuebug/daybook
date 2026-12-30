@@ -21,6 +21,8 @@ func backupWALFixture(t *testing.T, dir string) {
 		t.Fatal(err)
 	}
 	taskSQL(t, db, `PRAGMA wal_autocheckpoint=0; PRAGMA wal_checkpoint(TRUNCATE);
+        INSERT INTO assistant_plans VALUES('sample','local','conv',1,'{"text":"fixture-private-agent"}');
+        INSERT INTO assistant_actions VALUES('local','sample-request','fingerprint','sample',1,'send','succeeded',100);
         INSERT INTO records VALUES
         (42,'habit','测试习惯','2025-12-31','','','',0,0,0,0,0,12),
         (43,'water','饮水','2025-12-31','16:53','','',250,0,0,0,0,13),
@@ -117,6 +119,7 @@ func TestDaybookBackupCLI(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		taskCount(t, db, "SELECT count(*) FROM assistant_actions a JOIN assistant_plans p ON p.id=a.plan WHERE a.request='sample-request' AND json_extract(p.payload,'$.text')='fixture-private-agent'", 1)
 		taskCount(t, db, "SELECT count(*) FROM task_migrations", 10)
 		taskCount(t, db, "SELECT count(*) FROM task_time_blocks WHERE record_id=44 AND start_at=1767142800 AND end_at=1767146400 AND tzid='Asia/Shanghai' AND updated_at=15", 1)
 		taskCount(t, db, "SELECT count(*) FROM calendar_migrations", 5)
@@ -146,7 +149,7 @@ func TestDaybookBackupCLI(t *testing.T) {
 	if bytes.Contains(original, []byte("fixture-private")) {
 		t.Fatal("明文信息进入清单")
 	}
-	// 在恢复目录中仅修改事件标题，验证日历内容也计入业务摘要。
+	// 在恢复目录分别修改事件和中枢回执，验证它们均计入业务摘要。
 	digest := func(dir string) string {
 		t.Helper()
 		run("", "create", "-data", dst, "-backup", dir)
@@ -175,12 +178,36 @@ func TestDaybookBackupCLI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	taskSQL(t, changed, "UPDATE assistant_actions SET state='unknown' WHERE request='sample-request'")
+	if err = changed.Close(); err != nil {
+		t.Fatal(err)
+	}
+	actionDigest := digest(filepath.Join(root, "回执变更后"))
+	if actionDigest == after {
+		t.Fatal("中枢回执未纳入业务摘要")
+	}
+	changed, err = sql.Open("sqlite", filepath.Join(dst, "daybook.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	taskSQL(t, changed, `UPDATE assistant_plans SET payload='{"text":"fixture-private-agent-2"}' WHERE id='sample'`)
+	if err = changed.Close(); err != nil {
+		t.Fatal(err)
+	}
+	planDigest := digest(filepath.Join(root, "计划变更后"))
+	if planDigest == actionDigest {
+		t.Fatal("中枢计划未纳入业务摘要")
+	}
+	changed, err = sql.Open("sqlite", filepath.Join(dst, "daybook.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	taskSQL(t, changed, "UPDATE task_time_blocks SET end_at=end_at+60 WHERE record_id=44")
 	if err := changed.Close(); err != nil {
 		t.Fatal(err)
 	}
 	blockDigest := digest(filepath.Join(root, "执行块变更后"))
-	if blockDigest == after {
+	if blockDigest == planDigest {
 		t.Fatal("执行块结束时间未纳入业务摘要")
 	}
 	changed, err = sql.Open("sqlite", filepath.Join(dst, "daybook.db"))
@@ -243,6 +270,9 @@ func TestDaybookBackupCLI(t *testing.T) {
 	write(filepath.Join(invalid, "daybook.db"), []byte("invalid sqlite file"))
 	run("完整性校验失败", "create", "-data", invalid, "-backup", rejected)
 	for _, tc := range []struct{ sql, reason string }{
+		{"UPDATE prefs SET value='2' WHERE key='agent.schema'", "智能中枢数据库结构"},
+		{"DROP INDEX assistant_history", "智能中枢数据库结构"},
+		{"DROP TABLE assistant_actions", "智能中枢数据库结构"},
 		{"DELETE FROM task_migrations WHERE version=5", "迁移序列"},
 		{"INSERT INTO task_migrations VALUES(11,1)", "迁移序列"},
 		{"DELETE FROM task_migrations WHERE version=10", "任务执行块结构"},

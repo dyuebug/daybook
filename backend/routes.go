@@ -69,6 +69,10 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 		webapi.Fail(w, http.StatusConflict, "数据实例已变化，请刷新后核对")
 		return
 	}
+	if r.URL.Path == "/api/agent" {
+		a.agentHTTP(w, r)
+		return
+	}
 	if r.URL.Path == "/api/discover" {
 		a.discover(w, r)
 		return

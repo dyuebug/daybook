@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"daybook/backend/internal/finance"
+	"daybook/internal/agentschema"
 
 	_ "modernc.org/sqlite"
 )
@@ -227,6 +228,9 @@ func initRecordMetadata(db *sql.DB) error {
 		return err
 	}
 	if err := migrateTasks(tx); err != nil {
+		return err
+	}
+	if err := agentschema.Init(tx); err != nil {
 		return err
 	}
 	if err := initMoodMetric(tx); err != nil {

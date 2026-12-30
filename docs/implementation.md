@@ -64,3 +64,7 @@ node --test tools/almanac.test.mjs tools/holidays.test.mjs
 ```
 
 支持竞态检测的环境还可执行 `go test -race ./...`。Go 测试使用临时数据库，浏览器脚本使用 `artifacts/` 下的隔离数据。模拟客户端可验证本地行为，第三方送达与实际手机证书信任需要独立验证。
+
+## 智能工作区的调用链
+
+`frontend/pages/assistant/workspace.js` 通过共享 api 访问 `GET /api/agent`、`GET /api/agent?requestId=…` 与 `POST /api/agent`。后端入口 `backend/agent_http.go` 只允许本机，`internal/agent` 位于 backend 下，planner 校验候选，store 占用操作编号，engine 调用 App 的 Prepare、Execute。发送、修改、确认、取消各用独立 requestId，重试复用同一请求。设置中心复用 `/api/assistant/models` 并增 routes 和 probe 操作。完整[参数、状态、迁移及兼容协议](daybook-3-upgrade/14-统一AI智能中枢.md)。

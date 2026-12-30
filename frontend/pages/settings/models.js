@@ -11,7 +11,63 @@ const defaults = {
 const button = (action, text, kind = 'line') =>
   `<button type="button" class="${kind}" data-am="${action}">${text}</button>`
 
-function modelRow(m, selected) {
+const scenes = { agent: '智能中枢', chat: '助手问答', image: '图片转写' }
+const usageLabels = { ...scenes, default: '默认助手调用', test: '连接测试', probe: '能力检测' }
+
+function usageView(group, unavailable) {
+  if (unavailable) return '<small>用量暂不可用</small>'
+  return Object.entries(group || {}).map(([scene, u]) => {
+    const tokens = u.reported ? ' · ' + u.totalTokens + ' Token（输入 ' + u.promptTokens + '，输出 ' +
+      u.completionTokens + '，' + u.reported + ' 次有用量）' : ' · 未返回用量'
+    const last = u.lastCode ? ' · 最近一次 ' + u.lastCode : ''
+    return `<small>${esc(usageLabels[scene] || scene)} · ${esc(u.calls)} 次，失败 ${esc(u.failed)} 次${esc(tokens + last)}</small>`
+  }).join('')
+}
+
+function routeEditor({ models, routes }) {
+  const options = (id, empty) => `<option value="">${empty}</option>` + models.map(m =>
+    `<option value="${esc(m.id)}" ${id === m.id ? 'selected' : ''}>${m.local ? '本机' : '远程'} · ${esc(m.model)} · ${esc(m.name)}</option>`).join('')
+  const field = (label, key, id, empty) => `<div>
+    <label>${label}<select name="${key}" aria-describedby="am-${key}">${options(id, empty)}</select></label>
+    <small id="am-${key}"></small>
+  </div>`
+  return `<div id="model-routes">
+    <strong>分配场景模型</strong>
+    <p>留空跟随默认。备用仅在已指定主模型且网络、限流、超时或服务不可用时尝试一次，可能额外计费。
+      需相同服务类型、地址、密钥及发送范围。手动指定模型时不切换。</p>
+    <div class="am-grid">${Object.entries(scenes).map(([scene, label]) => `
+      ${field(label, scene, routes?.[scene]?.modelId, '跟随默认')}
+      ${field(label + '备用', scene + 'Fallback', routes?.[scene]?.fallbackId, '不使用备用')}`).join('')}
+    </div>
+    <div class="am-line am-actions">${button('routes', '保存场景', 'primary')}${button('close', '取消', 'plain')}</div>
+    <output role="status"></output>
+  </div>`
+}
+
+// 原生下拉框在窄屏只能显示开头，保留可换行的当前选择供核对。
+function showRouteChoice(select, models) {
+  const m = models.find(item => item.id === select.value)
+  select.closest('div').querySelector('small').textContent = m ? `${m.name} · ${m.model} · ${m.baseUrl}` : ''
+}
+
+function readRoutes(box, models) {
+  const routes = {}
+  const targets = []
+  for (const [scene, label] of Object.entries(scenes)) {
+    const modelId = box.querySelector(`[name="${scene}"]`).value
+    const fallbackId = box.querySelector(`[name="${scene}Fallback"]`).value
+    if (fallbackId && (!modelId || modelId === fallbackId)) throw Error(label + '需选择不同的主模型和备用模型')
+    if (!modelId) continue
+    const m = models.find(model => model.id === modelId)
+    if (!m.local) targets.push(`${label} · ${m.name} · ${m.baseUrl}`)
+    routes[scene] = { modelId, fallbackId }
+  }
+  if (targets.length && !confirm('以下场景将使用远程服务\n' + targets.join('\n') +
+    '\n中枢可能发送本次请求，问答可能发送对话、任务和资料，转写会发送图片。是否同意？')) return
+  return { routes, confirmRemote: targets.length > 0 }
+}
+
+function modelRow(m, selected, state) {
   const protocol = m.provider === 'ollama' ? 'Ollama' : 'OpenAI 兼容'
   return `<div class="am-model" data-id="${esc(m.id)}">
     <div class="am-line">
@@ -25,10 +81,11 @@ function modelRow(m, selected) {
       </div>
       <div class="am-line am-controls">
         ${selected ? '' : button('default', '设为默认', 'soft')}
-        ${button('test', '测试连接')}${button('edit', icon('square-pen', 15) + '编辑')}
+        ${button('test', '测试连接')}${button('probe', '检测能力')}${button('edit', icon('square-pen', 15) + '编辑')}
         ${button('delete', '删除', 'danger')}
       </div>
     </div>
+    <div class="am-usage">${usageView(state.usage?.[m.id], state.usageUnavailable)}</div>
     <output role="status"></output>
   </div>`
 }
@@ -104,7 +161,8 @@ function confirmTarget(action, m) {
   const description = {
     list: '将请求可用模型列表，使用配置的密钥认证。不会发送个人记录。',
     test: '将发送测试文字「OK」、模型名称和参数，使用配置的密钥认证。不会发送个人记录。可能产生费用。',
-    save: '保存后，作为启用的默认模型时，助手可能发送对话、任务、学习资料、图片和记账相关内容。',
+    probe: '将发送固定 JSON 测试文字和参数，使用配置的密钥认证。不会发送个人记录。可能产生费用。',
+    save: '保存后，作为默认或场景模型时，助手可能发送对话、任务、学习资料、图片和记账相关内容。',
     default: '设为默认后，启用的助手可能发送对话、任务、学习资料、图片和记账相关内容。',
     enable: '启用后，助手可能发送对话、任务、学习资料、图片和记账相关内容。',
   }
@@ -119,7 +177,7 @@ function report(out, text, failed = false) {
 function lastFailure(issue) {
   const operation = {
     get: '读取', save: '保存', default: '切换默认模型', enable: '启停',
-    list: '获取模型列表', test: '连接测试', delete: '删除',
+    list: '获取模型列表', test: '连接测试', probe: '能力检测', delete: '删除', routes: '场景分配', usage: '统计记录',
   }[issue?.operation]
   if (!operation || !issue.at) return '暂无记录'
   const when = new Date(issue.at * 1000).toLocaleString('zh-CN')
@@ -185,6 +243,12 @@ function matchesSettings(result, data, previous) {
   const old = previous.models
   if (data.action === 'enable') return result.enabled === data.enabled && result.defaultId === previous.defaultId
   if (data.action === 'default') return result.defaultId === data.id
+  if (data.action === 'routes') {
+    const actual = result.routes || {}
+    return Object.keys(actual).length === Object.keys(data.routes).length &&
+      Object.entries(data.routes).every(([scene, route]) =>
+        actual[scene]?.modelId === route.modelId && actual[scene]?.fallbackId === route.fallbackId)
+  }
   if (data.action === 'delete') return !ids.has(data.id) && ids.size === old.length - 1
   const edit = data.model
   const saved = result.models.find(m => edit.id ? m.id === edit.id : !old.some(p => p.id === m.id))
@@ -201,6 +265,18 @@ export function mountModels(panel) {
   let state, editing, active
   const dispose = new AbortController()
 
+  function modelRowFor(id) {
+    return [...panel.querySelectorAll('.am-model')].find(item => item.dataset.id === id)
+  }
+
+  function restoreFocus(action, id) {
+    if (document.activeElement !== document.body && !panel.contains(document.activeElement)) return
+    const target = (id && modelRowFor(id)?.querySelector('[data-am=edit]')) ||
+      panel.querySelector(`[data-am="${action}"]`) || panel.querySelector('[data-am=new]')
+    target.focus({ preventScroll: true })
+    target.scrollIntoView({ block: 'nearest' })
+  }
+
   function render(message = '') {
     const { enabled, models, defaultId } = state
     const chosen = models.find((m) => m.id === defaultId)
@@ -210,18 +286,28 @@ export function mountModels(panel) {
         <span></span>${enabled ? '已启用' : '已关闭'}</button>` : ''}
       ${button('new', icon('plus', 16) + '添加模型', 'primary')}
     </div>
-    <p>日程与学习问答、图片识别及记账辅助共用默认模型。图片识别需模型支持视觉输入。
-      启用后，相关对话、记录和资料可能发送至所选服务。密钥保存在本机，不会回显。</p>
+    <p>中枢可发送本次请求，助手问答可能发送对话、待办和资料，图片转写会发送图片。记账辅助另需业务授权。
+      知识库单独配置。密钥不回显。请确认本机代理是否转发至外部。</p>
+    ${chosen ? `<div class="am-line am-scenes">
+      ${button('assign', '分配场景模型', 'soft')}${button('refresh', '刷新统计', 'plain')}
+      ${Object.entries(scenes).map(([scene, label]) => {
+        const route = state.routes?.[scene]
+        const name = id => esc(models.find(m => m.id === id)?.name || '未找到')
+        return `<small>${label} · ${route ? name(route.modelId) : '默认'}${route?.fallbackId ? ' → ' + name(route.fallbackId) : ''}</small>`
+      }).join('')}
+    </div>
+    <small>下方累计助手与中枢调用，含已保存配置的测试。仅统计服务返回的用量，不含独立日历、待办及知识库调用。</small>` : ''}
     <small class="am-history">本次服务启动以来，模型设置最近错误 · ${lastFailure(state.lastError)}</small>
     <output role="status">${esc(message)}</output>
-    <div class="am-list">${chosen ? modelRow(chosen, true) : '<small>还没有模型，保存首个模型后将自动启用。</small>'}
-      ${models.filter((m) => m.id !== defaultId).map((m) => modelRow(m, false)).join('')}</div>`
+    <div class="am-list">${chosen ? modelRow(chosen, true, state) : '<small>还没有模型，保存首个模型后将自动启用。</small>'}
+      ${models.filter((m) => m.id !== defaultId).map((m) => modelRow(m, false, state)).join('')}</div>`
     editing = null
   }
 
   function edit(m = defaults) {
     editing = m
-    const row = [...panel.querySelectorAll('.am-model')].find((item) => item.dataset.id === m.id)
+    const row = modelRowFor(m.id)
+    report(panel.querySelector('output'), '')
     const anchor = row || panel.querySelector('.am-list')
     anchor.insertAdjacentHTML(row ? 'afterend' : 'beforebegin', formMarkup(m, !state.models.length))
     const form = panel.querySelector('form')
@@ -233,22 +319,23 @@ export function mountModels(panel) {
     }
   }
 
-  async function request(action, data, box) {
+  async function request(action, data, box, refreshing = false) {
+    const initiator = document.activeElement
     const controller = new AbortController()
     active = controller
     const out = box.querySelector('output')
-    const check = action === 'test' || action === 'list'
+    const check = ['test', 'probe', 'list'].includes(action)
     const trigger = check && box.querySelector(`[data-am="${action}"]`)
-    const timer = setTimeout(() => controller.abort('timeout'), action === 'test' ? 95000 : 30000)
+    const timer = setTimeout(() => controller.abort('timeout'), check && action !== 'list' ? 95000 : 30000)
     panel.setAttribute('aria-busy', 'true')
     const controls = [...panel.querySelectorAll('button:not(:disabled), input:not(:disabled), select:not(:disabled)')]
     for (const control of controls) control.disabled = true
     panel.querySelector('[data-am=reload]')?.remove()
-    const progress = { load: '正在加载模型…', list: '正在获取模型列表…', test: '正在测试连接…' }
+    const progress = { load: '正在加载模型…', list: '正在获取模型列表…', test: '正在测试连接…', probe: '正在检测能力…' }
     report(out, progress[action] || '正在保存…')
     if (check) {
       trigger.hidden = true
-      trigger.insertAdjacentHTML('afterend', button('cancel', action === 'test' ? '取消测试' : '取消获取'))
+      trigger.insertAdjacentHTML('afterend', button('cancel', action === 'list' ? '取消获取' : '取消测试'))
     }
     try {
       const result = await api(endpoint, data, undefined, controller.signal)
@@ -258,6 +345,10 @@ export function mountModels(panel) {
           throw new Error('模型列表回执不完整，请检查服务。')
         showChoices(box, result.models)
         report(out, `已获取 ${result.models.length} 个模型，请选择或手动输入。`)
+      } else if (action === 'probe') {
+        if (result?.textResponse !== true || ['stream', 'jsonResponse', 'usageReported'].some(k => typeof result[k] !== 'boolean'))
+          throw new Error('模型检测回执不完整。')
+        report(out, `本次检测 · ${result.stream ? '流式文本' : '普通文本'}已收到 · JSON ${result.jsonResponse ? '符合预期' : '未通过'} · ${result.usageReported ? '已返回用量' : '未返回用量'}`)
       } else if (action === 'test') {
         if (typeof result?.text !== 'string' || !result.text.trim())
           throw new Error('模型测试未返回文字，请检查服务。')
@@ -266,8 +357,24 @@ export function mountModels(panel) {
       } else {
         if (!instance || s.instance !== instance || result?.instance !== instance || !matchesSettings(result, data, state))
           throw new Error('模型配置回执不完整，请重新加载。')
+        const savedId = action === 'save' && (data.model.id ||
+          result.models.find(item => !state.models.some(old => old.id === item.id))?.id)
         state = result
-        render(action === 'load' ? '' : '已保存')
+        render(action === 'load' || savedId ? '' : '已保存')
+        if (savedId) {
+          const status = modelRowFor(savedId).querySelector('output')
+          report(status, '已保存')
+          restoreFocus('new', savedId)
+          status.scrollIntoView({ block: 'nearest' })
+        } else if (action !== 'load') {
+          restoreFocus(action === 'routes' ? 'assign' : 'enable')
+          panel.querySelector('output').scrollIntoView({ block: 'nearest' })
+        } else if (refreshing) {
+          restoreFocus('refresh')
+          const usageError = !!state.usageUnavailable
+          report(panel.querySelector('output'), usageError ? '统计暂不可用，请稍后重试。' : '已刷新统计', usageError)
+          panel.querySelector('output').scrollIntoView({ block: 'nearest' })
+        }
         if (action === 'load' && !state.models.length) edit()
       }
     } catch (err) {
@@ -290,14 +397,26 @@ export function mountModels(panel) {
         panel.querySelector('[data-am=cancel]')?.remove()
         for (const control of controls) control.disabled = false
         if (trigger) trigger.hidden = false
-        if (action === 'list' && !box.querySelector('#model-choice').parentElement.hidden)
-          box.querySelector('#model-choice').focus()
-        else if (out.isConnected && action !== 'load') out.scrollIntoView({ block: 'nearest' })
+        if (out.isConnected && (action !== 'load' || refreshing) && document.activeElement === document.body) {
+          const reload = box.querySelector('[data-am=reload]')
+          const picker = action === 'list' && box.querySelector('#model-choice')
+          const target = reload || (picker && !picker.parentElement.hidden ? picker : initiator)
+          if (box.contains(target)) {
+            target.focus({ preventScroll: true })
+            target.scrollIntoView({ block: 'nearest' })
+          }
+          out.scrollIntoView({ block: 'nearest' })
+        }
       }
     }
   }
 
   function run(action, box) {
+    if (action === 'routes') {
+      const config = readRoutes(box, state.models)
+      if (config) return request(action, { instance, revision: state.revision, action, ...config }, box)
+      return
+    }
     const form = box.matches('form')
     const m = form ? readForm(box, editing, action) : state.models.find((m) => m.id === (box.dataset.id || state.defaultId))
     if (!m) return
@@ -308,6 +427,9 @@ export function mountModels(panel) {
     if (action === 'delete') {
       const impact = m.id === state.defaultId && state.enabled ? '删除默认模型将关闭助手模型服务。' : ''
       if (!confirm(`删除「${m.name}」及其密钥？${impact}`)) return
+    } else if (data.enabled && Object.values(state.routes || {}).some(route => !state.models.find(item => item.id === route.modelId)?.local)) {
+      if (!confirm('已分配远程场景模型。启用后，助手可能向默认及场景服务发送对话、任务、学习资料、图片和记账相关内容。是否继续？')) return
+      data.confirmRemote = true
     } else if (data.enabled !== false) {
       data.confirmRemote = confirmTarget(action, m)
       if (data.confirmRemote === null) return
@@ -321,9 +443,9 @@ export function mountModels(panel) {
   }
 
   function changed() {
-    const form = panel.querySelector('#model-service')
+    const form = panel.querySelector('#model-service, #model-routes')
     if (!form) return false
-    return [...form.querySelectorAll('input, select[name=provider]')].some(field => {
+    return [...form.querySelectorAll('input, select[name=provider], #model-routes select')].some(field => {
       if (field.type === 'checkbox') return field.checked !== field.defaultChecked
       if (field.tagName === 'SELECT') return field.value !== (field.querySelector('[selected]') || field.options[0]).value
       return field.value !== field.defaultValue
@@ -337,9 +459,30 @@ export function mountModels(panel) {
       if (changed() && !confirm('重新加载会放弃尚未保存的模型参数，确定继续？')) return
       return load()
     }
+    if (action === 'refresh') return request('load', undefined, panel, true)
+    if (action === 'assign') {
+      editing = true
+      report(panel.querySelector('output'), '')
+      panel.querySelector('.am-list').insertAdjacentHTML('beforebegin', routeEditor(state))
+      const editor = panel.querySelector('#model-routes')
+      for (const select of editor.querySelectorAll('select')) showRouteChoice(select, state.models)
+      editor.onchange = event => {
+        showRouteChoice(event.target, state.models)
+        const out = editor.querySelector('output')
+        if (!editor.querySelector('[data-am=reload]')) report(out, '')
+      }
+      editor.querySelector('select').focus()
+      return
+    }
     if (action === 'new') return edit()
-    if (action === 'close') return render()
-    const box = element.closest('form, .am-model') || panel
+    if (action === 'close') {
+      const assigned = !!panel.querySelector('#model-routes')
+      const id = editing?.id
+      render()
+      restoreFocus(assigned ? 'assign' : 'new', id)
+      return
+    }
+    const box = element.closest('form, .am-model, #model-routes') || panel
     if (action === 'edit') return edit(state.models.find((m) => m.id === box.dataset.id))
     try {
       run(action, box)

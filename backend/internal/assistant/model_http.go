@@ -2,8 +2,10 @@ package assistant
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	"daybook/backend/internal/modelapi"
@@ -29,7 +31,7 @@ func (s modelSet) view() any {
 	for _, m := range s.Others {
 		models = append(models, m.summary())
 	}
-	return map[string]any{"revision": s.Revision, "enabled": s.ID != "" && !s.Disabled, "defaultId": s.ID, "models": models}
+	return map[string]any{"revision": s.Revision, "enabled": s.ID != "" && !s.Disabled, "defaultId": s.ID, "models": models, "routes": s.Routes}
 }
 
 // 仅记录本次服务运行期间模型设置的错误分类，不保存地址或原始报错。
@@ -53,14 +55,14 @@ func (a *Service) modelFailure(w http.ResponseWriter, action string, err error) 
 		status = 500
 	}
 	switch action {
-	case "get", "list", "test", "save", "enable", "default", "delete":
+	case "get", "list", "test", "probe", "save", "enable", "default", "delete", "routes":
 		a.lastModelIssue.Store(&modelIssue{At: time.Now().Unix(), Status: status, Operation: action})
 	}
 	webapi.Fail(w, status, err.Error())
 }
 
 func (a *Service) modelSettings(ctx context.Context, p modelAction) (any, error) {
-	if p.Action != "get" && p.Action != "list" && p.Action != "test" {
+	if p.Action != "get" && p.Action != "list" && p.Action != "test" && p.Action != "probe" {
 		set, err := a.changeModels(ctx, func(set *modelSet) error {
 			if set.Revision != p.Revision {
 				return errModelsChanged
@@ -94,8 +96,29 @@ func (a *Service) modelSettings(ctx context.Context, p modelAction) (any, error)
 		return map[string]any{"models": names}, err
 	}
 	cfg := m.config()
-	cfg.MaxTokens = min(cfg.MaxTokens, 8)
-	return modelapi.Generate(ctx, a.modelTransport, cfg, []modelLine{{Role: "user", Content: "OK"}}, nil)
+	message := "OK"
+	limit := 8
+	if p.Action == "probe" {
+		message = `请只返回 JSON 对象 {"daybook":true}`
+		limit = 32
+	}
+	cfg.MaxTokens = min(cfg.MaxTokens, limit)
+	out, err := modelapi.Generate(ctx, a.modelTransport, cfg, []modelLine{{Role: "user", Content: message}}, nil)
+	if err == nil && containsCredential(out.Text, cfg.APIKey) {
+		err = errors.New("模型返回了敏感内容，已拒绝本次响应")
+	}
+	if p.Model == nil {
+		a.recordModelUsage(m.ID, p.Action, out.Usage, err)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if p.Action == "probe" {
+		var check map[string]any
+		exact := json.Unmarshal([]byte(strings.TrimSpace(out.Text)), &check) == nil && len(check) == 1 && check["daybook"] == true
+		return map[string]any{"textResponse": true, "stream": cfg.Stream, "jsonResponse": exact, "usageReported": out.Usage != nil}, nil
+	}
+	return out, nil
 }
 
 func (a *Service) serveModels(w http.ResponseWriter, r *http.Request) {
@@ -111,6 +134,10 @@ func (a *Service) serveModels(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		// 历史客户端未携带实例。新版应同时匹配数据目录和配置版本。
+		if (p.Action == "routes" || p.Action == "probe") && p.Instance == nil {
+			webapi.Fail(w, 400, "缺少数据实例")
+			return
+		}
 		if p.Instance != nil && !webapi.Match(*p.Instance, instance) {
 			webapi.Fail(w, 409, "数据实例已变化，请保留输入并刷新页面核对")
 			return
@@ -124,7 +151,13 @@ func (a *Service) serveModels(w http.ResponseWriter, r *http.Request) {
 		a.modelFailure(w, p.Action, err)
 		return
 	}
-	if view, ok := result.(map[string]any); ok && p.Action != "list" {
+	if view, ok := result.(map[string]any); ok && p.Action != "list" && p.Action != "probe" {
+		totals, usageErr := a.modelUsage()
+		if usageErr == nil {
+			view["usage"] = totals
+		} else {
+			view["usageUnavailable"] = true
+		}
 		view["instance"] = instance
 		if issue := a.lastModelIssue.Load(); issue != nil {
 			view["lastError"] = issue

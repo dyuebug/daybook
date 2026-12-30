@@ -33,9 +33,10 @@ type modelProfile struct {
 // 默认连接仍保留在原凭据顶层，知识库的复制功能只读取这四个旧字段。
 type modelSet struct {
 	modelProfile
-	Others   []modelProfile `json:"others,omitempty"`
-	Disabled bool           `json:"disabled"`
-	Revision int64          `json:"revision"`
+	Routes   map[string]modelRoute `json:"routes,omitempty"`
+	Others   []modelProfile        `json:"others,omitempty"`
+	Disabled bool                  `json:"disabled"`
+	Revision int64                 `json:"revision"`
 }
 
 type modelEdit struct {
@@ -45,6 +46,7 @@ type modelEdit struct {
 
 type modelAction struct {
 	Action, ID    string
+	Routes        map[string]modelRoute
 	Revision      int64
 	Enabled       *bool
 	ConfirmRemote bool
@@ -160,6 +162,9 @@ func (s *modelSet) resolve(p modelAction) (modelProfile, error) {
 			}
 		}
 	}
+	if m.APIKey != "" && (inputContainsSecret(m.BaseURL, m.APIKey) || inputContainsSecret(m.Model, m.APIKey) || inputContainsSecret(m.Name, m.APIKey)) {
+		return m, errors.New("请勿将 API Key 写入服务地址、模型名称或显示名")
+	}
 	if p.Action != "list" && !m.valid() {
 		return m, errModelConfig
 	}
@@ -168,6 +173,12 @@ func (s *modelSet) resolve(p modelAction) (modelProfile, error) {
 
 func (s *modelSet) apply(p modelAction) error {
 	switch p.Action {
+	case "routes":
+		if p.Routes == nil || p.Model != nil || p.ID != "" || p.Enabled != nil {
+			return errModelRoute
+		}
+		s.Routes = p.Routes
+		return s.validateRoutes(p.ConfirmRemote)
 	case "save":
 		if p.Model == nil {
 			return errModelConfig
@@ -181,7 +192,7 @@ func (s *modelSet) apply(p modelAction) error {
 		}
 		if m.ID != "" {
 			*s.find(m.ID) = m
-			return nil
+			return s.validateRoutes(true)
 		}
 		if len(s.Others) >= 31 {
 			return errors.New("最多保存 32 个模型配置")
@@ -197,6 +208,11 @@ func (s *modelSet) apply(p modelAction) error {
 		if p.Enabled == nil || s.ID == "" {
 			return errModelConfig
 		}
+		if *p.Enabled {
+			if err := s.validateRoutes(p.ConfirmRemote); err != nil {
+				return err
+			}
+		}
 		if *p.Enabled && !s.local() && !p.ConfirmRemote {
 			return errModelRemote
 		}
@@ -211,6 +227,11 @@ func (s *modelSet) apply(p modelAction) error {
 		}
 		s.modelProfile, *m = *m, s.modelProfile
 	case "delete":
+		for _, route := range s.Routes {
+			if p.ID != "" && (route.ModelID == p.ID || route.FallbackID == p.ID) {
+				return errors.New("请先在场景设置中解除该模型的分配")
+			}
+		}
 		if p.ID == "" || s.find(p.ID) == nil {
 			return errModelsChanged
 		}

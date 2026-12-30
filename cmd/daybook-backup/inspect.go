@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"daybook/internal/agentschema"
 	"daybook/internal/calendarschema"
 
 	_ "modernc.org/sqlite"
@@ -159,6 +160,15 @@ func businessDigest(db *sql.DB, version int) (string, error) {
 			 FROM calendar_event_reminders ORDER BY id`,
 			`SELECT json_array(event_id,original_key,rule_id,channel,fire_at,event_version,state,attempts,next_at,lease_id,lease_until)
 			 FROM calendar_deliveries ORDER BY event_id,original_key,rule_id,channel,fire_at`)
+	}
+	enabled, err := agentschema.Check(db)
+	if err != nil {
+		return "", err
+	}
+	if enabled {
+		queries = append(queries,
+			`SELECT json_array(id,scope,conversation,version,payload) FROM assistant_plans ORDER BY id`,
+			`SELECT json_array(scope,request,fingerprint,plan,version,operation,state,created) FROM assistant_actions ORDER BY scope,request`)
 	}
 	h := sha256.New()
 	for i, query := range queries {

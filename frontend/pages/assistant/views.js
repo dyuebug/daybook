@@ -1,6 +1,8 @@
 import { esc, icon } from '../../shared/ui.js'
 import { s } from '../../shared/state.js'
 
+export const workspaceTab = ['智能工作区', 'sparkle', '本机会话 · 写入前确认']
+
 export const tabs = {
   connect: ['消息渠道', 'link-2', '微信与 QQ 对话连接'],
   agent: ['Agent 助手', 'brain', '日程管理与学习问答'],
@@ -55,6 +57,7 @@ export function sidebar(tab, wechat, qq) {
             : '读取中'
   const available = active ? '对话助手可用' : '本机对话可用'
   return `<div class="wx-brand">${chatIcon}日序助手<span>Beta</span></div>
+    <button type="button" class="wx-start" data-tab="workspace" ${tab === 'workspace' ? 'aria-current="page"' : ''}>${icon(workspaceTab[1], 16)}${workspaceTab[0]}</button>
     <nav aria-label="日序助手导航">${Object.entries(tabs)
       .map(
         ([id, [label, name]]) =>

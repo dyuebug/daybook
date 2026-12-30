@@ -2,7 +2,8 @@ import { api } from '../../shared/api.js'
 import { s } from '../../shared/state.js'
 import { icon } from '../../shared/ui.js'
 import { base64, paintQR } from '../../shared/images.js'
-import { messages, pages, sidebar, tabs } from './views.js'
+import { messages, pages, sidebar, tabs, workspaceTab } from './views.js'
+import { openWorkspace } from './workspace.js'
 
 async function attachment({ name, text, file }, model) {
   name = name.trim() || file.name || text.trim().split('\n')[0].slice(0, 60)
@@ -49,7 +50,7 @@ export function openAssistant(view, initialTab = 'help') {
   const find = (selector) => root.querySelector(selector)
   const panel = find('.wx-page')
   const instance = s.instance
-  let state, request, timer, retry, expected
+  let state, request, timer, retry, expected, workspace
   let tab = initialTab,
     pending = false
 
@@ -69,7 +70,7 @@ export function openAssistant(view, initialTab = 'help') {
       messages(hits.slice().reverse()) || `<p>${query ? '未找到匹配的消息。' : '还没有消息记录。'}</p>`
   }
   function chrome() {
-    const [label, symbol, description] = tabs[tab]
+    const [label, symbol, description] = tab === 'workspace' ? workspaceTab : tabs[tab]
     find('.wx-side').innerHTML = sidebar(tab, state?.wechat, state?.qq)
     find('.wx-head').innerHTML = `<h1>${icon(symbol, 15)}${label}</h1><small>${description}</small>
       <button type="button" data-wx="refresh" aria-label="刷新助手" title="刷新助手">${icon('refresh-cw', 15)}</button>`
@@ -79,10 +80,16 @@ export function openAssistant(view, initialTab = 'help') {
   function alignMenu() {
     const nav = find('.wx-side nav')
     const selected = find('[aria-current=page]')
-    if (nav.scrollWidth > nav.clientWidth)
+    if (nav.contains(selected) && nav.scrollWidth > nav.clientWidth)
       nav.scrollLeft = selected.offsetLeft - nav.offsetLeft - (nav.clientWidth - selected.offsetWidth) / 2
   }
   function changed() {
+    if (workspace) return workspace.changed()
+    const taskDate = find('#wx-task [name=date]')
+    if (taskDate && taskDate.value !== taskDate.defaultValue) return true
+    if (find('#wx-chat textarea')?.value || find('#wx-task [name=title]')?.value ||
+        find('#wx-task [name=time]')?.value || find('#wx-import input[name=name]')?.value ||
+        find('#wx-import textarea')?.value || find('#wx-import [type=file]')?.files.length) return true
     const form = find('#wx-config')
     return form && (form.elements.agent.value !== form.querySelector('[selected]')?.value ||
       form.elements.welcome.value !== form.elements.welcome.defaultValue)
@@ -92,7 +99,7 @@ export function openAssistant(view, initialTab = 'help') {
     event.preventDefault()
     event.returnValue = ''
   }
-  const leave = () => !changed() || confirm('放弃尚未保存的助手角色或欢迎语？')
+  const leave = () => workspace ? workspace.leave() : !changed() || confirm('放弃尚未发送的消息或未保存的助手表单？')
   function updateChat(old) {
     const form = find('#wx-config')
     if (form.elements.agent.value === old.agent && old.agent !== state.agent) {
@@ -108,6 +115,10 @@ export function openAssistant(view, initialTab = 'help') {
   function paint() {
     const draft = find('#wx-chat textarea')?.value
     chrome()
+    if (tab === 'workspace') {
+      workspace = openWorkspace(panel, instance)
+      return
+    }
     if (!state) return
     panel.innerHTML = pages[tab](state)
     const canvas = find('.wx-qr')
@@ -203,6 +214,8 @@ export function openAssistant(view, initialTab = 'help') {
   }
   function select(key) {
     stop()
+    workspace?.destroy()
+    workspace = undefined
     tab = key === 'chat' ? 'agent' : key
     feedback()
     if (state) {
@@ -211,6 +224,7 @@ export function openAssistant(view, initialTab = 'help') {
       delete state.document
     }
     paint()
+    if (tab === 'workspace') return
     if (!state) return run()
     if (key === 'chat') find('#wx-chat textarea').focus()
     if (['connect', 'logs', 'tasks', 'docs', 'sessions'].includes(tab))
@@ -223,12 +237,15 @@ export function openAssistant(view, initialTab = 'help') {
     const { wx, id, tab: page } = btn.dataset
     // 首次读取已包含全部页签数据。保留最新选择，避免请求未完成时点击无效。
     if (pending) {
-      if (!state && page && Object.hasOwn(tabs, page)) {
+      if (!state && page && (Object.hasOwn(tabs, page) || page === 'workspace')) {
         tab = page
         chrome()
       }
       return
     }
+    if (workspace && (wx === 'refresh' || page === 'workspace')) return workspace.refresh()
+    if (page === tab && changed()) return
+    if ((wx === 'document' || wx === 'done') && !leave()) return
     if ((page || wx === 'refresh' || wx === 'chat' || Object.hasOwn(tabs, wx)) && !leave()) return
     if (page) return select(page)
     if (!wx) return
@@ -277,6 +294,7 @@ export function openAssistant(view, initialTab = 'help') {
   window.addEventListener('beforeunload', beforeUnload)
   function close() {
     window.removeEventListener('beforeunload', beforeUnload)
+    workspace?.destroy()
     stop()
     window.removeEventListener('resize', alignMenu)
     root.remove()
